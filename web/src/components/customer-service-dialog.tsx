@@ -16,8 +16,11 @@ import { Button } from '@/components/ui/button'
 import { useStatus } from '@/hooks/use-status'
 
 export function CustomerServiceDialog() {
-  const { t } = useTranslation()
+  const { i18n } = useTranslation()
   const { status } = useStatus()
+  // The contact-support dialog always uses simplified Chinese, matching the
+  // support flow regardless of the current interface language.
+  const zh = i18n.getFixedT('zhCN')
   const [open, setOpen] = useState(false)
   const account = String(status?.customer_service_qq ?? '').trim()
   const qrCode = String(status?.customer_service_qr_code ?? '').trim()
@@ -32,21 +35,21 @@ export function CustomerServiceDialog() {
         size='sm'
         className='gap-1.5'
         onClick={() => setOpen(true)}
-        aria-label={t('Contact support')}
+        aria-label={zh('Contact support')}
       >
         <MessageCircle className='size-4' />
-        <span className='hidden sm:inline'>{t('Contact support')}</span>
+        <span className='hidden sm:inline'>{zh('Contact support')}</span>
       </Button>
       <Dialog
         open={open}
         onOpenChange={setOpen}
-        title={t('Contact support')}
-        description={t('Scan the QR code or copy the customer service account to contact support')}
+        title={zh('Contact support')}
+        description={zh('Scan the QR code or copy the customer service account to contact support')}
         contentClassName='sm:max-w-md'
         contentHeight='auto'
         footer={
           <Button variant='outline' onClick={() => setOpen(false)}>
-            {t('Close')}
+            {zh('Close')}
           </Button>
         }
       >
@@ -55,7 +58,7 @@ export function CustomerServiceDialog() {
             <div className='bg-muted/30 flex size-56 items-center justify-center rounded-lg border p-3'>
               <img
                 src={qrCode}
-                alt={t('Customer service QR code')}
+                alt={zh('Customer service QR code')}
                 className='size-full object-contain'
               />
             </div>
@@ -67,16 +70,16 @@ export function CustomerServiceDialog() {
           {account ? (
             <div className='flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2'>
               <div className='min-w-0'>
-                <div className='text-muted-foreground text-xs'>{t('Customer service account')}</div>
+                <div className='text-muted-foreground text-xs'>{zh('Customer service account')}</div>
                 <div className='truncate text-sm font-medium'>{account}</div>
               </div>
               <CopyButton
                 value={account}
                 variant='outline'
                 size='sm'
-                tooltip={t('Copy customer service account')}
+                tooltip={zh('Copy customer service account')}
               >
-                {t('Copy')}
+                {zh('Copy')}
               </CopyButton>
             </div>
           ) : null}
