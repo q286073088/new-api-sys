@@ -141,6 +141,18 @@ export function useUsersColumns(): ColumnDef<User>[] {
         meta: { mobileTitle: true },
       },
       {
+        accessorKey: 'email',
+        header: t('Email'),
+        cell: ({ row }) => (
+          <LongText className='max-w-[240px] text-sm'>
+            {row.original.email || '—'}
+          </LongText>
+        ),
+        enableSorting: false,
+        size: 240,
+        meta: { mobileOrder: 25 },
+      },
+      {
         accessorKey: 'status',
         header: t('Status'),
         cell: ({ row }) => {
