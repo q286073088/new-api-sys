@@ -61,10 +61,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import {
-  parseNodeChannelPolicies,
-  isValidNodeName,
-} from '@/features/system-info/channel-policy'
+import { isValidNodeName } from '@/features/system-info/channel-policy'
 import { useSystemInstances } from '@/features/system-info/use-system-instances'
 import { getBgColorClass } from '@/lib/colors'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -72,7 +69,6 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
-import { NodeChannelPolicies } from './node-channel-policies'
 
 type ApiInfo = {
   node_names?: string[]
@@ -84,7 +80,6 @@ type ApiInfo = {
 }
 
 type ApiInfoSectionProps = {
-  nodeChannelPolicies: string
   enabled: boolean
   data: string
 }
@@ -135,11 +130,7 @@ function parseApiInfoList(data: string): ApiInfo[] {
   }
 }
 
-export function ApiInfoSection({
-  enabled,
-  data,
-  nodeChannelPolicies,
-}: ApiInfoSectionProps) {
+export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
   const instances = useSystemInstances()
@@ -169,7 +160,6 @@ export function ApiInfoSection({
       ...(instances.data ?? []).map((instance) => instance.node_name),
       ...parsedApiInfoList.flatMap((item) => item.node_names ?? []),
       ...apiInfoList.flatMap((item) => item.node_names ?? []),
-      ...Object.keys(parseNodeChannelPolicies(nodeChannelPolicies) ?? {}),
     ]),
   ].sort()
 
@@ -622,7 +612,6 @@ export function ApiInfoSection({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <NodeChannelPolicies value={nodeChannelPolicies} nodeNames={nodeNames} />
     </SettingsSection>
   )
 }

@@ -31,3 +31,23 @@ export async function savePolicyConfig(options: Record<string, string>) {
   )
   return requireServerSuccess(response.data).data
 }
+
+export type NodeChannelPolicyGap = {
+  node: string
+  group: string
+  model: string
+}
+export type NodeChannelPolicyUpdate = {
+  policies: Record<string, number[]>
+  gaps: NodeChannelPolicyGap[]
+}
+/** `null` removes a node override and restores its environment fallback. */
+export async function patchNodeChannelPolicies(
+  changes: Record<string, number[] | null>
+) {
+  const response = await api.patch<Response<NodeChannelPolicyUpdate>>(
+    '/api/option/node_channel_policies',
+    { changes }
+  )
+  return requireServerSuccess(response.data).data
+}

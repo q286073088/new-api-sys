@@ -429,7 +429,6 @@ describe('model cards', () => {
             avg_tps: 49.13,
             success_rate: 86.5,
             best_group: {
-              group: 'default',
               avg_ttft_ms: 10_500,
               avg_tps: 44.5,
             },

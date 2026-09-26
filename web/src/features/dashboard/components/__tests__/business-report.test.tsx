@@ -49,7 +49,7 @@ test('shows current-week paid and registered user counts in revenue periods', as
           week: 20,
           month: 30,
           total: 40,
-          week_new_paid_users: 1234,
+          week_paid_users: 1234,
           week_registered_users: 5678,
         },
         trend: [],
@@ -60,7 +60,7 @@ test('shows current-week paid and registered user counts in revenue periods', as
           team_rebate: 1,
           total_rebate: 3,
         },
-        gifts: { amount: 0, quota_orders: 0 },
+        gifts: { amount: 0, quota_orders: 3 },
       },
     },
   })
@@ -76,11 +76,12 @@ test('shows current-week paid and registered user counts in revenue periods', as
   expect(card).not.toBeNull()
   const reportCard = card as HTMLElement
   expect(
-    within(reportCard).getByText('New paid users this week')
+    within(reportCard).getByText('Paid users this week')
   ).toBeInTheDocument()
   expect(
     within(reportCard).getByText('New registered users this week')
   ).toBeInTheDocument()
   expect(within(reportCard).getByText('1,234')).toBeInTheDocument()
   expect(within(reportCard).getByText('5,678')).toBeInTheDocument()
+  expect(screen.getByText('Gift orders: 3')).toBeInTheDocument()
 })

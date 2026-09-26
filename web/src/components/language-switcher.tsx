@@ -29,6 +29,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import {
   INTERFACE_LANGUAGE_OPTIONS,
+  markInterfaceLanguageChosen,
   normalizeInterfaceLanguage,
 } from '@/i18n/languages'
 import { api } from '@/lib/api'
@@ -41,6 +42,9 @@ export function LanguageSwitcher() {
   const currentLanguage = normalizeInterfaceLanguage(i18n.language)
   const handleChangeLanguage = useCallback(
     async (code: string) => {
+      // Mark first: changeLanguage re-renders, and language-aware defaults
+      // (such as the support dialog) must already see the explicit choice.
+      markInterfaceLanguageChosen()
       await i18n.changeLanguage(code)
       if (user) {
         try {

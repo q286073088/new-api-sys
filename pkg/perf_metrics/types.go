@@ -67,8 +67,10 @@ type SuccessRatePoint struct {
 	SuccessRate float64 `json:"success_rate"`
 }
 
+// BestGroupPerformance is published on the public model square. The group name
+// is only used for deterministic selection and must never be serialized.
 type BestGroupPerformance struct {
-	Group     string  `json:"group"`
+	Group     string  `json:"-"`
 	AvgTtftMs int64   `json:"avg_ttft_ms"`
 	AvgTps    float64 `json:"avg_tps"`
 }

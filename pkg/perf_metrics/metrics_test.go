@@ -227,6 +227,7 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotContains(t, string(encoded), "request_count")
 			assert.NotContains(t, string(encoded), "success_count")
+			assert.NotContains(t, string(encoded), `"group"`, "the public summary must not reveal the best group's name")
 
 			flushCompletedBuckets()
 			flushCompletedBuckets()

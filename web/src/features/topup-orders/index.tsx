@@ -39,6 +39,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
+import { useDebounce } from '@/hooks/use-debounce'
 import { formatLocalCurrencyAmount } from '@/lib/currency'
 import { formatQuota, formatTimestampToDate } from '@/lib/format'
 
@@ -99,13 +100,13 @@ function OrderDetailDialog({
             {t('Order information and the user lifetime recharge summary.')}
           </DialogDescription>
         </DialogHeader>
-        {detail.isError ? (
-          <ErrorState onRetry={() => void detail.refetch()} />
-        ) : detail.isLoading || !order ? (
+        {detail.isError && <ErrorState onRetry={() => void detail.refetch()} />}
+        {!detail.isError && !order && (
           <div className='text-muted-foreground py-10 text-center text-sm'>
             {t('Loading...')}
           </div>
-        ) : (
+        )}
+        {!detail.isError && order && (
           <div className='space-y-5'>
             <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
               <DetailField label={t('User')}>
@@ -150,13 +151,15 @@ function OrderDetailDialog({
               <h4 className='mb-3 text-sm font-semibold'>
                 {t('Lifetime recharge summary')}
               </h4>
-              {summary.isError ? (
+              {summary.isError && (
                 <ErrorState onRetry={() => void summary.refetch()} />
-              ) : summary.isLoading || !totals ? (
+              )}
+              {!summary.isError && !totals && (
                 <div className='text-muted-foreground py-6 text-center text-sm'>
                   {t('Loading...')}
                 </div>
-              ) : (
+              )}
+              {!summary.isError && totals && (
                 <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
                   <DetailField label={t('Paid recharge amount')}>
                     {formatLocalCurrencyAmount(totals.total_paid_money, {
@@ -173,6 +176,9 @@ function OrderDetailDialog({
                   </DetailField>
                   <DetailField label={t('Successful orders')}>
                     {totals.success_count}
+                  </DetailField>
+                  <DetailField label={t('Gift orders')}>
+                    {totals.gift_count}
                   </DetailField>
                 </div>
               )}
@@ -193,11 +199,14 @@ export function TopupOrders() {
   const [to, setTo] = useState('')
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 20 })
   const [orderId, setOrderId] = useState<number | null>(null)
+  const debouncedKeyword = useDebounce(keyword.trim(), 300)
   const filters = {
-    keyword: keyword || undefined,
+    keyword: debouncedKeyword || undefined,
     status: status || undefined,
     from: from ? Math.floor(new Date(from).getTime() / 1000) : undefined,
-    to: to ? Math.ceil(new Date(to).getTime() / 1000) + 1 : undefined,
+    // The picker has minute precision and the API end bound is exclusive,
+    // so include every second of the selected end minute.
+    to: to ? Math.floor(new Date(to).getTime() / 1000) + 60 : undefined,
   }
   const query = useTopupOrders(
     pagination.pageIndex + 1,
@@ -359,15 +368,17 @@ export function TopupOrders() {
               <ErrorState onRetry={() => void query.refetch()} />
             ) : (
               <>
-                {query.isLoading ? (
+                {query.isLoading && (
                   <div className='text-muted-foreground flex h-24 items-center justify-center text-sm'>
                     {t('Loading...')}
                   </div>
-                ) : orders.length === 0 ? (
+                )}
+                {!query.isLoading && orders.length === 0 && (
                   <div className='text-muted-foreground flex h-24 items-center justify-center text-sm'>
                     {t('No recharge orders match the current filters.')}
                   </div>
-                ) : (
+                )}
+                {!query.isLoading && orders.length > 0 && (
                   <StaticDataTable
                     data={orders}
                     getRowKey={(order) => order.id}

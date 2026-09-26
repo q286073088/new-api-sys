@@ -20,10 +20,10 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm, useFormContext } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { z } from 'zod'
 
 import { ErrorState } from '@/components/error-state'
-import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -207,9 +207,15 @@ export function QualityTaskForm({
         task ? 'put' : 'post',
         values
       ),
-    onSuccess: () => {
+    onSuccess: (_, values) => {
       void queryClient.invalidateQueries({ queryKey: ['quality-tests'] })
-      toast.success(t('Edit quality test saved note'))
+      // Creating an enabled test or enabling a paused one queues a first run.
+      const queuedNow = values.enabled && !task?.enabled
+      toast.success(
+        queuedNow
+          ? t('Quality test saved; the first run starts now')
+          : t('Edit quality test saved note')
+      )
       onClose()
     },
     onError: (error) => handleServerError(error),

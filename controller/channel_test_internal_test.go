@@ -970,6 +970,39 @@ func TestNodeChannelPoliciesPersistenceAndRouting(t *testing.T) {
 	update("console_setting.api_info", `[]`, true)
 	assert.True(t, common.IsChannelExcludedOnNode(second))
 
+	// Per-node patches apply on top of the latest stored policies, so saving
+	// one node never drops another administrator's change to a different node.
+	patch := func(changes string) (bool, string) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(response)
+		c.Request = httptest.NewRequest(http.MethodPatch, "/api/option/node_channel_policies", strings.NewReader(changes))
+		UpdateNodeChannelPolicies(c)
+		return gjson.Get(response.Body.String(), "success").Bool(), response.Body.String()
+	}
+	ok, body := patch(fmt.Sprintf(`{"changes":{"us-1":[%d]}}`, first))
+	require.True(t, ok, body)
+	var auditLog model.AuditLog
+	require.NoError(t, db.Order("id desc").First(&auditLog).Error)
+	encodedAudit, err := common.Marshal(auditLog.Other)
+	require.NoError(t, err)
+	assert.Contains(t, string(encodedAudit), common.NodeChannelPoliciesOptionKey, "per-node saves are audited like full option saves")
+	assert.NotContains(t, string(encodedAudit), "us-1", "audit records the key, never the policy value")
+	assert.JSONEq(t, fmt.Sprintf(`{"cn-1":[%d],"us-1":[%d]}`, second, first), gjson.Get(body, "data.policies").Raw, "the untouched cn-1 policy is preserved")
+	assert.Empty(t, gjson.Get(body, "data.gaps").Array(), "us-1 still has another channel for the model")
+	ok, body = patch(fmt.Sprintf(`{"changes":{"cn-1":[%d,%d]}}`, second, first))
+	require.True(t, ok, body)
+	assert.JSONEq(t, `[{"node":"cn-1","group":"default","model":"gpt-4o-mini"}]`, gjson.Get(body, "data.gaps").Raw, "excluding every channel of a model is reported")
+	ok, body = patch(`{"changes":{"cn-1":null}}`)
+	require.True(t, ok, body)
+	assert.JSONEq(t, fmt.Sprintf(`{"us-1":[%d]}`, first), gjson.Get(body, "data.policies").Raw)
+	assert.True(t, common.IsChannelExcludedOnNode(first), "removing the cn-1 override restores its environment fallback")
+	ok, _ = patch(`{"changes":{" cn-1":[]}}`)
+	assert.False(t, ok, "patches are validated like full saves")
+	require.NoError(t, db.Where(&model.Option{Key: common.NodeChannelPoliciesOptionKey}).First(&saved).Error)
+	assert.JSONEq(t, fmt.Sprintf(`{"us-1":[%d]}`, first), saved.Value)
+	update(common.NodeChannelPoliciesOptionKey, policies, true)
+
 	// A failed database transaction must never publish a new live policy.
 	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("node-policy-write-failure", func(tx *gorm.DB) { tx.AddError(errors.New("write unavailable")) }))
 	t.Cleanup(func() { _ = db.Callback().Update().Remove("node-policy-write-failure") })

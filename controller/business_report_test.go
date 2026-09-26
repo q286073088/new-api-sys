@@ -50,49 +50,13 @@ func TestBusinessReportGlobalFieldsAndWeeklyUserCounts(t *testing.T) {
 
 	loc, err := time.LoadLocation("Asia/Shanghai")
 	require.NoError(t, err)
-	today := time.Now().In(loc)
-	dayStart := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, loc)
-	weekStart := dayStart.AddDate(0, 0, -(int(dayStart.Weekday())+6)%7)
+	// A fixed Wednesday keeps week and month boundaries deterministic.
+	now := time.Date(2026, 9, 23, 12, 0, 0, 0, loc)
+	previousNow := businessReportNow
+	businessReportNow = func() time.Time { return now }
+	t.Cleanup(func() { businessReportNow = previousNow })
+	weekStart := time.Date(2026, 9, 21, 0, 0, 0, 0, loc)
 	oldRangeDay := weekStart.AddDate(0, 0, -10)
-	start, end := weekStart.Unix(), dayStart.AddDate(0, 0, 1).Add(-time.Nanosecond).Unix()
-
-	var registeredBefore, referralsBefore, newRegistrationsBefore, paidUsersBefore int64
-	require.NoError(t, db.Model(&model.User{}).Count(&registeredBefore).Error)
-	require.NoError(t, db.Model(&model.User{}).Where("inviter_id > 0").Count(&referralsBefore).Error)
-	require.NoError(t, db.Model(&model.User{}).Where("created_at >= ? AND created_at <= ?", start, end).Count(&newRegistrationsBefore).Error)
-	require.NoError(t, db.Model(&model.TopUp{}).Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND money > 0 AND complete_time >= ? AND complete_time <= ?", common.TopUpStatusSuccess, false, start, end).Distinct("user_id").Count(&paidUsersBefore).Error)
-
-	createUser := func(name string, createdAt int64, inviterID int) model.User {
-		t.Helper()
-		user := model.User{
-			Username: name, Password: "test-password", DisplayName: name,
-			AffCode: name, Role: common.RoleCommonUser, Status: common.UserStatusEnabled,
-			Group: "default", CreatedAt: createdAt, InviterId: inviterID,
-		}
-		require.NoError(t, db.Create(&user).Error)
-		return user
-	}
-	inviter := createUser("report-inviter-"+common.GetRandomString(8), oldRangeDay.AddDate(0, 0, -30).Unix(), 0)
-	newUnreferred := createUser("report-new-"+common.GetRandomString(8), today.Unix(), 0)
-	deletedInvitee := createUser("report-deleted-"+common.GetRandomString(8), today.Unix(), inviter.Id)
-	newInvitee := createUser("report-invite-"+common.GetRandomString(8), today.Unix(), inviter.Id)
-	require.NoError(t, db.Delete(&deletedInvitee).Error)
-
-	for _, topUp := range []model.TopUp{
-		{UserId: inviter.Id, Money: 10, Status: common.TopUpStatusSuccess, CompleteTime: today.Unix()},
-		{UserId: inviter.Id, Money: 20, Status: common.TopUpStatusSuccess, CompleteTime: today.Unix()},
-		{UserId: newUnreferred.Id, Money: 5, Status: common.TopUpStatusSuccess, CompleteTime: today.Unix()},
-		{UserId: newInvitee.Id, Money: 100, Status: common.TopUpStatusSuccess, CompleteTime: today.Unix(), IsGift: true},
-		{UserId: newInvitee.Id, Money: 100, Status: "pending", CompleteTime: today.Unix()},
-	} {
-		topUp.TradeNo = common.GetRandomString(32)
-		require.NoError(t, db.Create(&topUp).Error)
-	}
-	require.NoError(t, db.Create(&model.ReferralReward{
-		UserID: inviter.Id, InviteeID: newInvitee.Id, DirectInviteeID: newInvitee.Id,
-		Level: 1, Quota: int(common.QuotaPerUnit), Status: model.ReferralRewardSettled,
-		CreatedAt: today.Unix(),
-	}).Error)
 
 	type reportResponse struct {
 		Success bool `json:"success"`
@@ -104,12 +68,12 @@ func TestBusinessReportGlobalFieldsAndWeeklyUserCounts(t *testing.T) {
 				Revenue         float64 `json:"revenue"`
 			} `json:"overview"`
 			Periods struct {
-				Today              float64 `json:"today"`
-				Week               float64 `json:"week"`
-				Month              float64 `json:"month"`
-				Total              float64 `json:"total"`
-				NewPaidUsers       int64   `json:"week_new_paid_users"`
-				NewRegisteredUsers int64   `json:"week_registered_users"`
+				Today           float64 `json:"today"`
+				Week            float64 `json:"week"`
+				Month           float64 `json:"month"`
+				Total           float64 `json:"total"`
+				PaidUsers       int64   `json:"week_paid_users"`
+				RegisteredUsers int64   `json:"week_registered_users"`
 			} `json:"periods"`
 			Trend []struct {
 				Date    string  `json:"date"`
@@ -145,13 +109,58 @@ func TestBusinessReportGlobalFieldsAndWeeklyUserCounts(t *testing.T) {
 		require.True(t, response.Success)
 		return response
 	}
+	// MySQL/PostgreSQL runs may reuse a database, so assert report deltas.
+	before := runReport(weekStart, now).Data
 
-	response := runReport(weekStart, dayStart)
+	createUser := func(name string, createdAt int64, inviterID int) model.User {
+		t.Helper()
+		user := model.User{
+			Username: name, Password: "test-password", DisplayName: name,
+			AffCode: name, Role: common.RoleCommonUser, Status: common.UserStatusEnabled,
+			Group: "default", CreatedAt: createdAt, InviterId: inviterID,
+		}
+		require.NoError(t, db.Create(&user).Error)
+		return user
+	}
+	today := now.Unix()
+	inviter := createUser("report-inviter-"+common.GetRandomString(8), oldRangeDay.AddDate(0, 0, -30).Unix(), 0)
+	newUnreferred := createUser("report-new-"+common.GetRandomString(8), today, 0)
+	deletedInvitee := createUser("report-deleted-"+common.GetRandomString(8), today, inviter.Id)
+	newInvitee := createUser("report-invite-"+common.GetRandomString(8), today, inviter.Id)
+	for _, topUp := range []model.TopUp{
+		{UserId: inviter.Id, Money: 15, Status: common.TopUpStatusSuccess, CompleteTime: oldRangeDay.Unix()},
+		{UserId: inviter.Id, Money: 10, Status: common.TopUpStatusSuccess, CompleteTime: today},
+		{UserId: inviter.Id, Money: 20, Status: common.TopUpStatusSuccess, CompleteTime: today},
+		{UserId: newUnreferred.Id, Money: 5, Status: common.TopUpStatusSuccess, CompleteTime: today},
+		{UserId: deletedInvitee.Id, Money: 7, Status: common.TopUpStatusSuccess, CompleteTime: today},
+		{UserId: newInvitee.Id, Amount: int64(2 * common.QuotaPerUnit), PaymentMethod: model.PaymentMethodAdmin, PaymentProvider: model.PaymentProviderAdmin, Status: common.TopUpStatusSuccess, CompleteTime: today, IsGift: true},
+		{UserId: newInvitee.Id, Money: 100, Status: "pending", CompleteTime: today},
+	} {
+		topUp.TradeNo = common.GetRandomString(32)
+		require.NoError(t, db.Create(&topUp).Error)
+	}
+	require.NoError(t, db.Delete(&deletedInvitee).Error)
+	require.NoError(t, db.Create(&model.ReferralReward{
+		UserID: inviter.Id, InviteeID: newInvitee.Id, DirectInviteeID: newInvitee.Id,
+		Level: 1, Quota: int(common.QuotaPerUnit), Status: model.ReferralRewardSettled,
+		CreatedAt: today,
+	}).Error)
+
+	response := runReport(weekStart, now)
 	oldRangeResponse := runReport(oldRangeDay, oldRangeDay)
-	assert.Equal(t, registeredBefore+3, response.Data.Overview.RegisteredUsers, "registered user total excludes soft-deleted accounts")
-	assert.Equal(t, referralsBefore+1, response.Data.Referral.Registrations, "global referral registrations exclude soft-deleted invitees")
-	assert.Equal(t, paidUsersBefore+2, response.Data.Periods.NewPaidUsers, "weekly paid users count distinct paying users and excludes gifts and pending top-ups")
-	assert.Equal(t, newRegistrationsBefore+2, response.Data.Periods.NewRegisteredUsers, "weekly registrations exclude soft-deleted accounts")
+	after := response.Data
+	assert.Equal(t, before.Overview.RegisteredUsers+3, after.Overview.RegisteredUsers, "registered user total excludes soft-deleted accounts")
+	assert.Equal(t, before.Overview.PaidUsers+2, after.Overview.PaidUsers, "paid users exclude soft-deleted accounts, gifts and pending top-ups")
+	assert.InDelta(t, before.Overview.Revenue+57, after.Overview.Revenue, 1e-9, "cumulative revenue keeps deleted accounts' payments")
+	assert.InDelta(t, float64(after.Overview.PaidUsers)*100/float64(after.Overview.RegisteredUsers), after.Overview.PaidConversion, 1e-9)
+	activeRevenue := before.PaymentQuality.Arppu*float64(before.PaymentQuality.PaidUsers) + 50
+	assert.InDelta(t, activeRevenue/float64(after.PaymentQuality.PaidUsers), after.PaymentQuality.Arppu, 1e-6, "ARPPU uses active payers' revenue only")
+	assert.InDelta(t, activeRevenue/float64(after.Overview.RegisteredUsers), after.PaymentQuality.Arpu, 1e-6, "ARPU uses active users' revenue only")
+	assert.Equal(t, before.Referral.Registrations+1, after.Referral.Registrations, "global referral registrations exclude soft-deleted invitees")
+	assert.Equal(t, before.Periods.PaidUsers+2, after.Periods.PaidUsers, "weekly paid users include returning payers once and exclude deleted accounts")
+	assert.Equal(t, before.Periods.RegisteredUsers+2, after.Periods.RegisteredUsers, "weekly registrations exclude soft-deleted accounts")
+	assert.InDelta(t, before.Gifts.Amount+2, after.Gifts.Amount, 1e-9, "gift amount is the credited gift quota, not the empty Money field")
+	assert.Equal(t, before.Gifts.QuotaOrders+1, after.Gifts.QuotaOrders)
 	assert.Equal(t, response.Data.Overview, oldRangeResponse.Data.Overview, "overview fields are independent of the revenue trend range")
 	assert.Equal(t, response.Data.Periods, oldRangeResponse.Data.Periods, "revenue period fields are independent of the revenue trend range")
 	assert.Equal(t, response.Data.PaymentQuality, oldRangeResponse.Data.PaymentQuality, "payment quality fields are independent of the revenue trend range")

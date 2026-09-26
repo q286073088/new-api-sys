@@ -83,26 +83,27 @@ func GetReferralInvitees(userID, parentID int, page *common.PageInfo) ([]Referra
 	for i := range items {
 		ids[i] = items[i].ID
 	}
-	var topUps []struct {
-		UserID int
-		Quota  decimal.Decimal
-	}
-	// Provider order amounts have different units. Manual credits store exact
-	// quota units; subscription/balance records are not wallet top-ups.
-	if err := DB.Model(&TopUp{}).Where("user_id IN ? AND status = ? AND amount > 0 AND payment_provider <> ? AND payment_method <> ?",
-		ids, common.TopUpStatusSuccess, PaymentProviderBalance, PaymentMethodBalance).Where("(is_gift = ? OR is_gift IS NULL)", false).
-		Select("user_id, SUM(CASE WHEN payment_provider = ? OR (payment_provider = '' AND payment_method = ?) THEN money * ? WHEN payment_provider IN ? OR (payment_provider = '' AND payment_method IN ?) THEN amount ELSE amount * ? END) AS quota",
-			PaymentProviderStripe, PaymentMethodStripe, common.QuotaPerUnit, []string{PaymentProviderCreem, PaymentProviderAdmin}, []string{PaymentMethodCreem, PaymentMethodAdmin}, common.QuotaPerUnit).
-		Group("user_id").Scan(&topUps).Error; err != nil {
+	var topUps []TopUp
+	// Subscription/balance records are not wallet top-ups. Orders use the same
+	// conversion as settlement and are rounded once per invitee.
+	if err := DB.Select("user_id", "amount", "money", "payment_method", "payment_provider").
+		Where("user_id IN ? AND status = ? AND amount > 0 AND payment_provider <> ? AND payment_method <> ?",
+			ids, common.TopUpStatusSuccess, PaymentProviderBalance, PaymentMethodBalance).
+		Where("(is_gift = ? OR is_gift IS NULL)", false).
+		Find(&topUps).Error; err != nil {
 		return nil, 0, err
 	}
-	topUpTotals := make(map[int]int, len(topUps))
+	topUpSums := make(map[int]decimal.Decimal, len(ids))
 	for _, topUp := range topUps {
-		quota, err := common.WalletQuotaFromDecimalStrict(topUp.Quota)
+		topUpSums[topUp.UserId] = topUpSums[topUp.UserId].Add(topUp.creditedQuotaAmount())
+	}
+	topUpTotals := make(map[int]int, len(topUpSums))
+	for userID, sum := range topUpSums {
+		quota, err := common.WalletQuotaFromDecimalStrict(sum)
 		if err != nil {
 			return nil, 0, err
 		}
-		topUpTotals[topUp.UserID] = quota
+		topUpTotals[userID] = quota
 	}
 	var rewards []struct {
 		InviteeID int

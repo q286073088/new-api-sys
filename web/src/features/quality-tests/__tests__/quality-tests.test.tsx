@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -105,6 +106,29 @@ test('editing preserves interval and switches and submits the selected local key
   expect(close).toHaveBeenCalledOnce()
 })
 
+test('enabling a paused test reports that its first run starts now', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const success = vi.spyOn(toast, 'success')
+  render(
+    <QueryClientProvider client={client()}>
+      <QualityTaskForm task={task} options={options} onClose={vi.fn()} />
+    </QueryClientProvider>
+  )
+  fireEvent.click(
+    screen.getByRole('switch', { name: 'Enable scheduled tests' })
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(success).toHaveBeenCalledWith(
+      'Quality test saved; the first run starts now'
+    )
+  )
+  put.mockRestore()
+  success.mockRestore()
+})
+
 test('public board displays real counts, separate latest status, slot history and safe text answers', async () => {
   const start = Math.floor(Date.now() / 1000) - 86400
   const slots = Array.from({ length: 48 }, (_, i) => ({
@@ -131,9 +155,10 @@ test('public board displays real counts, separate latest status, slot history an
     finished_at: start + 1,
   }
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
-    if (url === '/api/quality-test-results')
+    if (url === '/api/quality-test-results') {
       return { data: { success: true, data: [task] } }
-    if (url === '/api/quality-test-results/summary')
+    }
+    if (url === '/api/quality-test-results/summary') {
       return {
         data: {
           success: true,
@@ -146,13 +171,15 @@ test('public board displays real counts, separate latest status, slot history an
           },
         },
       }
-    if (url === '/api/quality-test-results/results')
+    }
+    if (url === '/api/quality-test-results/results') {
       return {
         data: {
           success: true,
           data: { items: [result], total: 21, page: 1, page_size: 20 },
         },
       }
+    }
     throw new Error(`Unexpected ${url}`)
   })
   render(

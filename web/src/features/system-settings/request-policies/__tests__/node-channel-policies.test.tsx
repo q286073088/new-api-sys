@@ -17,14 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  act,
-  cleanup,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -38,35 +31,31 @@ import { SystemInstancesPanel } from '@/features/system-info/components/system-i
 import type { SystemInstance } from '@/features/system-info/types'
 import { api } from '@/lib/api'
 
-import { ApiInfoSection } from '../api-info-section'
+import { NodeChannelPolicies } from '../node-channel-policies'
 
-const address = {
-  id: 1,
-  url: 'https://api.example.com',
-  route: 'Primary',
-  description: 'API',
-  color: 'blue',
-  node_names: ['saved-node'],
-}
+const PATCH_URL = '/api/option/node_channel_policies'
 const now = Math.floor(Date.now() / 1000)
 let instances: SystemInstance[]
 let clients: QueryClient[] = []
 
-function renderSettings(policies = '{}', addresses = [address]) {
+function renderPolicies(policies = '{}') {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   clients.push(client)
   const view = render(
     <QueryClientProvider client={client}>
-      <ApiInfoSection
-        enabled
-        data={JSON.stringify(addresses)}
-        nodeChannelPolicies={policies}
-      />
+      <NodeChannelPolicies value={policies} />
     </QueryClientProvider>
   )
   return { ...view, client }
+}
+
+function patchResponse(
+  policies: Record<string, number[]>,
+  gaps: Array<{ node: string; group: string; model: string }> = []
+) {
+  return { data: { success: true, data: { policies, gaps } } }
 }
 
 beforeEach(() => {
@@ -78,6 +67,7 @@ beforeEach(() => {
       last_seen_at: now,
       started_at: now - 100,
       info: {
+        node: { name: 'cn-1', manually_configured: true },
         channel_policy: { source: 'environment', excluded_channel_ids: [12] },
       },
     },
@@ -102,6 +92,7 @@ beforeEach(() => {
     }
     throw new Error(`Unexpected GET: ${url}`)
   })
+  vi.spyOn(api, 'patch').mockResolvedValue(patchResponse({}))
   vi.spyOn(api, 'put').mockResolvedValue({ data: { success: true } })
 })
 
@@ -112,9 +103,12 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('saves an explicit empty override, waits for a fresh heartbeat, and deletes the key to restore environment fallback', async () => {
+it('saves an explicit empty override, waits for a fresh heartbeat, and removes the override to restore environment fallback', async () => {
   const user = userEvent.setup()
-  const { client } = renderSettings()
+  vi.mocked(api.patch)
+    .mockResolvedValueOnce(patchResponse({ 'cn-1': [] }))
+    .mockResolvedValueOnce(patchResponse({}))
+  const { client } = renderPolicies()
   const toggle = await screen.findByRole('switch', {
     name: 'Override environment exclusions',
   })
@@ -123,9 +117,8 @@ it('saves an explicit empty override, waits for a fresh heartbeat, and deletes t
   await screen.findByRole('combobox', { name: 'Excluded channels' })
   await user.click(screen.getByRole('button', { name: 'Save node policies' }))
   await waitFor(() =>
-    expect(api.put).toHaveBeenCalledWith('/api/option/', {
-      key: 'NodeChannelPolicies',
-      value: '{"cn-1":[]}',
+    expect(api.patch).toHaveBeenCalledWith(PATCH_URL, {
+      changes: { 'cn-1': [] },
     })
   )
   expect(
@@ -147,9 +140,8 @@ it('saves an explicit empty override, waits for a fresh heartbeat, and deletes t
   await user.click(toggle)
   await user.click(screen.getByRole('button', { name: 'Save node policies' }))
   await waitFor(() =>
-    expect(api.put).toHaveBeenLastCalledWith('/api/option/', {
-      key: 'NodeChannelPolicies',
-      value: '{}',
+    expect(api.patch).toHaveBeenLastCalledWith(PATCH_URL, {
+      changes: { 'cn-1': null },
     })
   )
   expect(
@@ -170,14 +162,18 @@ it('saves an explicit empty override, waits for a fresh heartbeat, and deletes t
   expect(
     await screen.findByText('Reported policy matches saved settings')
   ).toBeInTheDocument()
+  expect(api.put).not.toHaveBeenCalled()
 })
 
 it.each(['constructor', 'toString', '__proto__'])(
   'handles %s as an ordinary node key, never as an inherited override',
   async (node) => {
     instances = [{ ...instances[0], node_name: node }]
+    vi.mocked(api.patch)
+      .mockResolvedValueOnce(patchResponse(JSON.parse(`{"${node}":[]}`)))
+      .mockResolvedValueOnce(patchResponse({}))
     const user = userEvent.setup()
-    renderSettings('{}', [])
+    renderPolicies('{}')
     const toggle = await screen.findByRole('switch', {
       name: 'Override environment exclusions',
     })
@@ -185,28 +181,28 @@ it.each(['constructor', 'toString', '__proto__'])(
     await user.click(toggle)
     await user.click(screen.getByRole('button', { name: 'Save node policies' }))
     await waitFor(() =>
-      expect(api.put).toHaveBeenCalledWith('/api/option/', {
-        key: 'NodeChannelPolicies',
-        value: JSON.stringify({ [node]: [] }),
-      })
+      expect(JSON.stringify(vi.mocked(api.patch).mock.calls[0][1])).toBe(
+        JSON.stringify({ changes: { [node]: [] } })
+      )
     )
     await user.click(toggle)
     await user.click(screen.getByRole('button', { name: 'Save node policies' }))
     await waitFor(() =>
-      expect(api.put).toHaveBeenLastCalledWith('/api/option/', {
-        key: 'NodeChannelPolicies',
-        value: '{}',
-      })
+      expect(JSON.stringify(vi.mocked(api.patch).mock.calls[1][1])).toBe(
+        JSON.stringify({ changes: { [node]: null } })
+      )
     )
   }
 )
 
-it('retains selected exclusions after business failure and preserves unrelated node policies on retry', async () => {
+it('retains selected exclusions after business failure and retries with only the edited node', async () => {
   const user = userEvent.setup()
-  vi.mocked(api.put).mockResolvedValueOnce({
-    data: { success: false, message: 'Storage unavailable' },
-  })
-  renderSettings('{"us-1":[99]}')
+  vi.mocked(api.patch)
+    .mockResolvedValueOnce({
+      data: { success: false, message: 'Storage unavailable' },
+    })
+    .mockResolvedValueOnce(patchResponse({ 'us-1': [99], 'cn-1': [34] }))
+  renderPolicies('{"us-1":[99]}')
   await user.click(
     await screen.findByRole('switch', {
       name: 'Override environment exclusions',
@@ -232,60 +228,72 @@ it('retains selected exclusions after business failure and preserves unrelated n
   expect(screen.getByText('Backup provider (#34)')).toBeInTheDocument()
   await user.click(save)
   await waitFor(() =>
-    expect(api.put).toHaveBeenLastCalledWith('/api/option/', {
-      key: 'NodeChannelPolicies',
-      value: '{"us-1":[99],"cn-1":[34]}',
+    expect(api.patch).toHaveBeenLastCalledWith(PATCH_URL, {
+      changes: { 'cn-1': [34] },
     })
   )
 })
 
-it('saves multi-node associations separately, retains address drafts on failure, and does not delete policies with an address', async () => {
+it('does not overwrite a node another administrator saved while this draft was open', async () => {
   const user = userEvent.setup()
-  renderSettings('{"cn-1":[12]}')
-  await screen.findByRole('switch', { name: 'Override environment exclusions' })
-  await user.click(screen.getByRole('button', { name: 'Edit' }))
-  const dialog = await screen.findByRole('dialog')
-  const association = within(dialog).getByRole('combobox', {
-    name: 'Associated nodes',
-  })
-  await user.click(association)
-  await user.click(await screen.findByRole('option', { name: 'cn-1' }))
-  await user.keyboard('{Escape}')
-  await user.click(within(dialog).getByRole('button', { name: 'Update' }))
-  vi.mocked(api.put).mockRejectedValueOnce(new Error('Network unavailable'))
-  const save = screen.getByRole('button', { name: 'Save Settings' })
-  await user.click(save)
-  await waitFor(() => expect(save).toBeEnabled())
-  expect(screen.getByText('saved-node, cn-1')).toBeInTheDocument()
-  await user.click(save)
-  await waitFor(() =>
-    expect(api.put).toHaveBeenLastCalledWith('/api/option/', {
-      key: 'console_setting.api_info',
-      value: JSON.stringify([
-        { ...address, node_names: ['saved-node', 'cn-1'] },
-      ]),
-    })
-  )
-  await user.click(screen.getByRole('button', { name: 'Open menu' }))
-  await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
+  const { rerender, client } = renderPolicies('{"us-1":[99]}')
   await user.click(
-    within(await screen.findByRole('alertdialog')).getByRole('button', {
-      name: 'Delete',
+    await screen.findByRole('switch', {
+      name: 'Override environment exclusions',
     })
   )
-  await user.click(save)
+  rerender(
+    <QueryClientProvider client={client}>
+      <NodeChannelPolicies value='{"us-1":[77]}' />
+    </QueryClientProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'Save node policies' }))
   await waitFor(() =>
-    expect(api.put).toHaveBeenLastCalledWith('/api/option/', {
-      key: 'console_setting.api_info',
-      value: '[]',
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith(PATCH_URL, {
+      changes: { 'cn-1': [] },
     })
+  )
+})
+
+it('lists models left without any channel on the node after saving', async () => {
+  const user = userEvent.setup()
+  vi.mocked(api.patch).mockResolvedValueOnce(
+    patchResponse({ 'cn-1': [] }, [
+      { node: 'cn-1', group: 'default', model: 'gpt-4o-mini' },
+    ])
+  )
+  renderPolicies()
+  await user.click(
+    await screen.findByRole('switch', {
+      name: 'Override environment exclusions',
+    })
+  )
+  await user.click(screen.getByRole('button', { name: 'Save node policies' }))
+  expect(
+    await screen.findByText(
+      'These models have no available channel on the node'
+    )
+  ).toBeInTheDocument()
+  expect(screen.getByText('cn-1 · default · gpt-4o-mini')).toBeInTheDocument()
+  await user.click(
+    screen.getByRole('switch', { name: 'Override environment exclusions' })
   )
   expect(
-    screen.getByRole('switch', { name: 'Override environment exclusions' })
-  ).toBeChecked()
-  for (const [, payload] of vi.mocked(api.put).mock.calls) {
-    expect(payload).toMatchObject({ key: 'console_setting.api_info' })
-  }
+    screen.queryByText('These models have no available channel on the node')
+  ).not.toBeInTheDocument()
+})
+
+it('warns when the selected node name comes from the hostname', async () => {
+  instances = [
+    {
+      ...instances[0],
+      info: { ...instances[0].info, node: { manually_configured: false } },
+    },
+  ]
+  renderPolicies()
+  expect(
+    await screen.findByText('Node name comes from the hostname')
+  ).toBeInTheDocument()
 })
 
 it('shows instance and channel loading failures without erasing saved configuration and supports retry', async () => {
@@ -293,7 +301,7 @@ it('shows instance and channel loading failures without erasing saved configurat
   vi.mocked(api.get).mockResolvedValue({
     data: { success: false, message: 'Unavailable' },
   })
-  renderSettings('{"cn-1":[34]}')
+  renderPolicies('{"cn-1":[34]}')
   expect(
     await screen.findByText('We could not load instances.')
   ).toBeInTheDocument()
@@ -345,7 +353,7 @@ it('searches all channels and paginates rather than limiting selection to the fi
       },
     }
   })
-  renderSettings('{"cn-1":[999]}')
+  renderPolicies('{"cn-1":[999]}')
   const next = await screen.findByRole('button', { name: 'Next page' })
   await waitFor(() => expect(next).toBeEnabled())
   await user.click(next)
@@ -379,24 +387,23 @@ it('searches all channels and paginates rather than limiting selection to the fi
   await user.keyboard('{Escape}')
   await user.click(screen.getByRole('button', { name: 'Save node policies' }))
   await waitFor(() =>
-    expect(api.put).toHaveBeenLastCalledWith('/api/option/', {
-      key: 'NodeChannelPolicies',
-      value: '{"cn-1":[999,88,123]}',
+    expect(api.patch).toHaveBeenLastCalledWith(PATCH_URL, {
+      changes: { 'cn-1': [999, 88, 123] },
     })
   )
 })
 
 it('blocks malformed policies rather than silently replacing them with empty rules', async () => {
-  renderSettings('{"cn-1":null}')
+  renderPolicies('{"cn-1":null}')
   expect(
     await screen.findByText(
       'Invalid node channel policies; reload settings before editing.'
     )
   ).toBeInTheDocument()
   expect(
-    screen.getByRole('button', { name: 'Save node policies' })
+    await screen.findByRole('button', { name: 'Save node policies' })
   ).toBeDisabled()
-  expect(api.put).not.toHaveBeenCalled()
+  expect(api.patch).not.toHaveBeenCalled()
 })
 
 it('shows reported policy and source in the system instance panel without treating old nodes as applied', async () => {

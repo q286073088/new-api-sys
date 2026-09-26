@@ -178,6 +178,9 @@ func SaveQualityTest(test *QualityTest) error {
 		if test.Enabled && !old.Enabled {
 			// Enabling a paused test also runs it once immediately.
 			updates["requested_at"] = now
+		} else if !test.Enabled && old.Enabled {
+			// Pausing cancels a queued run, including the one queued by enabling.
+			updates["requested_at"] = 0
 		}
 		return tx.Model(&old).Updates(updates).Error
 	})
@@ -211,6 +214,10 @@ func UpdateQualityTestFlags(id int64, enabled, public *bool) error {
 			updates["enabled"] = *enabled
 			if !*enabled {
 				updates["next_run_at"] = 0
+				if test.Enabled {
+					// Pausing cancels a queued run, including the one queued by enabling.
+					updates["requested_at"] = 0
+				}
 			} else if !test.Enabled {
 				// Enabling runs the test once immediately, then on schedule.
 				updates["next_run_at"] = time.Now().Unix() + int64(test.IntervalMinutes)*60

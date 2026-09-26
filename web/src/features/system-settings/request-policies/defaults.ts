@@ -49,9 +49,12 @@ export type FilteringSettings = Pick<
 export type RequestPolicySettings = RetrySettings &
   HealthSettings &
   FilteringSettings &
-  Pick<ChannelAffinitySettings, keyof ChannelAffinitySettings>
+  Pick<ChannelAffinitySettings, keyof ChannelAffinitySettings> & {
+    NodeChannelPolicies: string
+  }
 
 export const defaultRequestPolicySettings: RequestPolicySettings = {
+  NodeChannelPolicies: '{}',
   RetryTimes: 0,
   ModelRetryTimes: '{}',
   AutomaticRetryStatusCodes:

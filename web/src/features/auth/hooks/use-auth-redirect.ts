@@ -18,13 +18,16 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useNavigate } from '@tanstack/react-router'
 import i18n from 'i18next'
-import { normalizeInterfaceLanguage } from '@/i18n/languages'
 import { useCallback, useEffect, useRef } from 'react'
 
 import {
   getSavedLanguage,
   sanitizeAuthRedirect,
 } from '@/features/auth/lib/auth-redirect'
+import {
+  markInterfaceLanguageChosen,
+  normalizeInterfaceLanguage,
+} from '@/i18n/languages'
 import { applyAuthBundle, isAuthBundle } from '@/lib/api'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
@@ -59,7 +62,9 @@ export function useAuthRedirect() {
         return
       }
       applyAuthBundle(bundle)
-      const savedLang = normalizeInterfaceLanguage(getSavedLanguage(bundle.user))
+      const accountLang = getSavedLanguage(bundle.user)
+      if (accountLang) markInterfaceLanguageChosen()
+      const savedLang = normalizeInterfaceLanguage(accountLang)
       if (savedLang !== i18n.language) {
         await i18n.changeLanguage(savedLang)
       }

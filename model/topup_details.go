@@ -1,10 +1,7 @@
 package model
 
 import (
-	"errors"
-
 	"github.com/QuantumNous/new-api/common"
-	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -32,28 +29,6 @@ type TopUpDetailFilter struct {
 	PaymentMethod string
 	From          int64
 	To            int64
-}
-
-// CreditedQuota normalizes provider-specific amount fields to exact quota units.
-// Epay/Waffo/Stripe checkout amounts are display-currency units, while Creem
-// products and administrator credits already carry quota units.
-func (topUp *TopUp) CreditedQuota() int64 {
-	amount := decimal.NewFromInt(topUp.Amount)
-	switch {
-	case topUp.PaymentProvider == PaymentProviderStripe,
-		topUp.PaymentProvider == "" && topUp.PaymentMethod == PaymentMethodStripe:
-		amount = decimal.NewFromFloat(topUp.Money).Mul(decimal.NewFromFloat(common.QuotaPerUnit))
-	case topUp.PaymentProvider == PaymentProviderCreem,
-		topUp.PaymentProvider == PaymentProviderAdmin,
-		topUp.PaymentProvider == "" && (topUp.PaymentMethod == PaymentMethodCreem || topUp.PaymentMethod == PaymentMethodAdmin):
-	default:
-		amount = amount.Mul(decimal.NewFromFloat(common.QuotaPerUnit))
-	}
-	quota, err := common.WalletQuotaFromDecimalStrict(amount)
-	if err != nil {
-		return 0
-	}
-	return int64(quota)
 }
 
 func billableTopUpDetailScope(query *gorm.DB) *gorm.DB {
@@ -108,7 +83,7 @@ func GetTopUpDetails(filter TopUpDetailFilter, page *common.PageInfo) ([]TopUpDe
 		return nil, 0, err
 	}
 	for i := range items {
-		items[i].CreditedQuota = items[i].TopUp.CreditedQuota()
+		items[i].CreditedQuota = creditedQuotaOrZero(&items[i].TopUp)
 	}
 	return items, total, nil
 }
@@ -124,12 +99,25 @@ func GetTopUpDetail(id int) (*TopUpDetail, error) {
 		return nil, err
 	}
 	if item.Id == 0 {
-		return nil, errors.New("充值订单不存在")
+		return nil, ErrTopUpNotFound
 	}
-	item.CreditedQuota = item.TopUp.CreditedQuota()
+	item.CreditedQuota = creditedQuotaOrZero(&item.TopUp)
 	return &item, nil
 }
 
+// creditedQuotaOrZero is the display value for audit views; an order whose
+// amount cannot be converted was never credited, so it contributes nothing.
+func creditedQuotaOrZero(topUp *TopUp) int64 {
+	quota, err := topUp.CreditedQuota()
+	if err != nil {
+		return 0
+	}
+	return int64(quota)
+}
+
+// GetTopUpUserSummary counts orders visible in the details list. Gift totals
+// also include administrator gifts, which the list hides because they carry
+// no invoice amount but are still credited to the user.
 func GetTopUpUserSummary(userID int) (TopUpUserSummary, error) {
 	var summary TopUpUserSummary
 	var orders []TopUp
@@ -140,18 +128,27 @@ func GetTopUpUserSummary(userID int) (TopUpUserSummary, error) {
 	}
 	for _, order := range orders {
 		summary.SuccessCount++
-		summary.TotalCreditedQuota += order.CreditedQuota()
 		if order.IsGift {
-			summary.GiftCount++
-			summary.GiftQuota += order.CreditedQuota()
 			continue
 		}
+		summary.TotalCreditedQuota += creditedQuotaOrZero(&order)
 		summary.TotalPaidMoney += order.Money
 		if summary.FirstSuccessAt == 0 {
 			summary.FirstSuccessAt = order.CompleteTime
 		}
 		summary.LastSuccessAt = order.CompleteTime
 	}
+	var gifts []TopUp
+	if err := DB.Select("id", "amount", "money", "payment_method", "payment_provider").
+		Where("user_id = ? AND status = ? AND is_gift = ?", userID, common.TopUpStatusSuccess, true).
+		Find(&gifts).Error; err != nil {
+		return summary, err
+	}
+	for _, gift := range gifts {
+		summary.GiftCount++
+		summary.GiftQuota += creditedQuotaOrZero(&gift)
+	}
+	summary.TotalCreditedQuota += summary.GiftQuota
 	if err := billableTopUpDetailScope(DB.Model(&TopUp{})).Where("user_id = ?", userID).Count(&summary.OrderCount).Error; err != nil {
 		return summary, err
 	}

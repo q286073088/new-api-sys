@@ -106,3 +106,25 @@ export function toIntlLocale(value?: string | null): string | undefined {
     return undefined
   }
 }
+
+const CHOSEN_LANGUAGE_STORAGE_KEY = 'interface-language-chosen'
+
+/**
+ * Remember that the interface language was picked by the user (language switcher
+ * or a language saved on the account) rather than detected from the browser.
+ */
+export function markInterfaceLanguageChosen(): void {
+  try {
+    localStorage.setItem(CHOSEN_LANGUAGE_STORAGE_KEY, '1')
+  } catch {
+    // Storage may be unavailable (private mode); the choice then lasts per page.
+  }
+}
+
+export function hasChosenInterfaceLanguage(): boolean {
+  try {
+    return localStorage.getItem(CHOSEN_LANGUAGE_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}

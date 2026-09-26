@@ -78,7 +78,11 @@ func TestTopUpDetailsListAndSummary(t *testing.T) {
 	assert.Equal(t, int64(4), summary.Get("order_count").Int())
 	assert.Equal(t, int64(3), summary.Get("success_count").Int())
 	assert.Equal(t, 154.0, summary.Get("total_paid_money").Float())
-	assert.Equal(t, int64(1), summary.Get("gift_count").Int())
+	// Administrator gifts are hidden from the order list but still credited.
+	assert.Equal(t, int64(2), summary.Get("gift_count").Int())
+	giftQuota := int64(300 + 12*common.QuotaPerUnit)
+	assert.Equal(t, giftQuota, summary.Get("gift_quota").Int())
+	assert.Equal(t, int64(500+10*common.QuotaPerUnit)+giftQuota, summary.Get("total_credited_quota").Int())
 }
 
 func itoa(value int) string {

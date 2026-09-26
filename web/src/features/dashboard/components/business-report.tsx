@@ -1,23 +1,17 @@
-import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import {
-  CartesianGrid,
-  Line,
-  LineChart,
-  XAxis,
-  YAxis,
-} from 'recharts'
 import { Download, RefreshCw } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
 
 import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
   type ChartConfig,
 } from '@/components/ui/chart'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
@@ -52,7 +46,9 @@ type DateRange = {
 }
 
 const money = (value?: number) =>
-  value == null || Number.isNaN(value) ? '—' : Math.round(value).toLocaleString()
+  value == null || Number.isNaN(value)
+    ? '—'
+    : Math.round(value).toLocaleString()
 
 function getShanghaiDate() {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -112,7 +108,8 @@ export function BusinessReport() {
     () => getRange(rangePreset, today, customStart, customEnd),
     [customEnd, customStart, rangePreset, today]
   )
-  const rangeIsValid = Boolean(range.start && range.end) && range.start <= range.end
+  const rangeIsValid =
+    Boolean(range.start && range.end) && range.start <= range.end
   const queryString = new URLSearchParams({
     start: range.start,
     end: range.end,
@@ -120,8 +117,11 @@ export function BusinessReport() {
   const query = useQuery({
     queryKey: ['business-report', range.start, range.end],
     queryFn: async () =>
-      (await api.get<{ data: Report }>(`/api/dashboard/business-report?${queryString}`))
-        .data.data,
+      (
+        await api.get<{ data: Report }>(
+          `/api/dashboard/business-report?${queryString}`
+        )
+      ).data.data,
     enabled: rangeIsValid,
     refetchInterval: 60_000,
   })
@@ -160,8 +160,12 @@ export function BusinessReport() {
     ['week', data.periods.week],
     ['month', data.periods.month],
     ['total', data.periods.total],
-    ['New paid users this week', data.periods.week_new_paid_users, true],
-    ['New registered users this week', data.periods.week_registered_users, true],
+    ['Paid users this week', data.periods.week_paid_users, true],
+    [
+      'New registered users this week',
+      data.periods.week_registered_users,
+      true,
+    ],
   ]
   const exportUrl = `/api/dashboard/business-report/export?${queryString}`
 
@@ -218,7 +222,9 @@ export function BusinessReport() {
             {revenuePeriods.map(([key, value, isCount]) => (
               <div key={key}>
                 <div className='text-muted-foreground text-sm'>{t(key)}</div>
-                <div className='font-semibold'>{isCount ? formatNumber(value) : money(value)}</div>
+                <div className='font-semibold'>
+                  {isCount ? formatNumber(value) : money(value)}
+                </div>
               </div>
             ))}
           </CardContent>
@@ -253,8 +259,13 @@ export function BusinessReport() {
           <CardHeader>
             <CardTitle>{t('Gift amount')}</CardTitle>
           </CardHeader>
-          <CardContent className='text-2xl font-semibold'>
-            {money(data.gifts.amount)}
+          <CardContent className='space-y-1'>
+            <div className='text-2xl font-semibold'>
+              {money(data.gifts.amount)}
+            </div>
+            <div className='text-muted-foreground text-sm'>
+              {t('Gift orders')}: {formatNumber(data.gifts.quota_orders)}
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -298,9 +309,7 @@ export function BusinessReport() {
                   />
                 </label>
                 <label className='grid gap-1 text-xs'>
-                  <span className='text-muted-foreground'>
-                    {t('End date')}
-                  </span>
+                  <span className='text-muted-foreground'>{t('End date')}</span>
                   <Input
                     type='date'
                     value={customEnd}

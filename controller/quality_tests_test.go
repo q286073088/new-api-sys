@@ -280,6 +280,22 @@ func TestQualitySchedulingSnapshotsAndLeases(t *testing.T) {
 	var newest model.QualityResult
 	require.NoError(t, db.First(&newest, newestResult.ID).Error)
 	assert.Equal(t, "running", newest.Status)
+
+	// Pausing right after enabling cancels the queued first run, through both
+	// the flag toggle and the full edit form.
+	paused := model.QualityTest{Name: "paused", QualityTarget: target, Prompt: "Q", ExpectedAnswer: "A", IntervalMinutes: 30, Enabled: true}
+	require.NoError(t, model.SaveQualityTest(&paused))
+	require.NoError(t, model.UpdateQualityTestFlags(paused.ID, &disabled, nil))
+	pausedResult, err := model.ClaimQualityTest(paused.ID, model.QualityJudge{}, now, newTask.TaskID, newestRunner)
+	require.NoError(t, err)
+	assert.Nil(t, pausedResult, "a paused test must not run its cancelled first run")
+	enabled := true
+	require.NoError(t, model.UpdateQualityTestFlags(paused.ID, &enabled, nil))
+	paused.Enabled = false
+	require.NoError(t, model.SaveQualityTest(&paused))
+	pausedResult, err = model.ClaimQualityTest(paused.ID, model.QualityJudge{}, now, newTask.TaskID, newestRunner)
+	require.NoError(t, err)
+	assert.Nil(t, pausedResult)
 }
 
 func TestQualityDatabase(t *testing.T) {
@@ -373,9 +389,11 @@ func TestQualityTriggersWithMixedBatchCollations(t *testing.T) {
 	require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
 	t.Logf("database: %s %s", db.Dialector.Name(), version)
 	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
-		// Reproduce tables created under different historical database defaults.
+		// Reproduce tables created under different historical database defaults:
+		// the system task tables were created together, quality results later.
 		require.NoError(t, db.Exec("ALTER TABLE quality_results MODIFY batch_task_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci").Error)
 		require.NoError(t, db.Exec("ALTER TABLE system_tasks MODIFY task_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").Error)
+		require.NoError(t, db.Exec("ALTER TABLE system_task_locks MODIFY task_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").Error)
 	}
 	judge, err := common.Marshal(model.QualityJudge{QualityTarget: target, Instructions: "Evaluate arithmetic"})
 	require.NoError(t, err)
