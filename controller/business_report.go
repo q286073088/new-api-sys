@@ -51,18 +51,18 @@ func moneyBetween(start, end time.Time) (float64, int64) {
 
 func userCountBetween(start, end time.Time) int64 {
 	var n int64
-	model.DB.Unscoped().Model(&model.User{}).Where("created_at >= ? AND created_at <= ?", start.Unix(), end.Unix()).Count(&n)
+	model.DB.Model(&model.User{}).Where("created_at >= ? AND created_at <= ?", start.Unix(), end.Unix()).Count(&n)
 	return n
 }
 
-func referralStats(start, end time.Time) (int64, float64, float64) {
+func referralStats() (int64, float64, float64) {
 	var registrations int64
-	model.DB.Unscoped().Model(&model.User{}).Where("inviter_id > 0 AND created_at >= ? AND created_at <= ?", start.Unix(), end.Unix()).Count(&registrations)
+	model.DB.Model(&model.User{}).Where("inviter_id > 0").Count(&registrations)
 	var rows []struct {
 		Level int
 		Quota int64
 	}
-	model.DB.Model(&model.ReferralReward{}).Select("level, COALESCE(SUM(quota),0) AS quota").Where("created_at >= ? AND created_at <= ? AND status <> ?", start.Unix(), end.Unix(), model.ReferralRewardCancelled).Group("level").Find(&rows)
+	model.DB.Model(&model.ReferralReward{}).Select("level, COALESCE(SUM(quota),0) AS quota").Where("status <> ?", model.ReferralRewardCancelled).Group("level").Find(&rows)
 	var direct, team float64
 	for _, row := range rows {
 		if row.Level == 1 {
@@ -77,7 +77,7 @@ func referralStats(start, end time.Time) (int64, float64, float64) {
 func GetBusinessReport(c *gin.Context) {
 	start, end := reportBounds(c)
 	now := time.Now()
-	revenue, _ := moneyBetween(time.Unix(0, 0), end)
+	revenue, _ := moneyBetween(time.Unix(0, 0), now)
 	paidUsers := int64(0)
 	model.DB.Model(&model.TopUp{}).Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND money > 0", common.TopUpStatusSuccess, false).Distinct("user_id").Count(&paidUsers)
 	totalUsers := int64(0)
@@ -102,10 +102,10 @@ func GetBusinessReport(c *gin.Context) {
 		r, _ := moneyBetween(d, dayEnd)
 		trend = append(trend, map[string]any{"date": d.Format("2006-01-02"), "revenue": r})
 	}
-	reg, direct, team := referralStats(start, end)
-	gift, _ := moneyBetween(time.Unix(0, 0), end)
+	reg, direct, team := referralStats()
+	gift, _ := moneyBetween(time.Unix(0, 0), now)
 	var giftMoney float64
-	model.DB.Model(&model.TopUp{}).Select("COALESCE(SUM(money),0)").Where("status = ? AND is_gift = ? AND complete_time <= ?", common.TopUpStatusSuccess, true, end.Unix()).Scan(&giftMoney)
+	model.DB.Model(&model.TopUp{}).Select("COALESCE(SUM(money),0)").Where("status = ? AND is_gift = ? AND complete_time <= ?", common.TopUpStatusSuccess, true, now.Unix()).Scan(&giftMoney)
 	periods := map[string]any{
 		"today":                 dayRevenue,
 		"week":                  weekRevenue,
