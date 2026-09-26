@@ -81,7 +81,7 @@ func GetBusinessReport(c *gin.Context) {
 	paidUsers := int64(0)
 	model.DB.Model(&model.TopUp{}).Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND money > 0", common.TopUpStatusSuccess, false).Distinct("user_id").Count(&paidUsers)
 	totalUsers := int64(0)
-	model.DB.Unscoped().Model(&model.User{}).Count(&totalUsers)
+	model.DB.Model(&model.User{}).Count(&totalUsers)
 	today := time.Now().In(start.Location())
 	dayStart := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())
 	dayEnd := dayStart.AddDate(0, 0, 1).Add(-time.Nanosecond)

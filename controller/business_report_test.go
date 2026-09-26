@@ -56,10 +56,13 @@ func TestBusinessReportRegistrationAndWeeklyUserCounts(t *testing.T) {
 	weekEnd := dayStart.AddDate(0, 0, 1).Add(-time.Nanosecond)
 	start, end := weekStart.Unix(), weekEnd.Unix()
 
-	var registeredBefore, referralsBefore, newRegistrationsBefore, paidUsersBefore int64
-	require.NoError(t, db.Unscoped().Model(&model.User{}).Count(&registeredBefore).Error)
+	var registeredBefore, referralsBefore, oldReferralBefore, newRegistrationsBefore, paidUsersBefore int64
+	require.NoError(t, db.Model(&model.User{}).Count(&registeredBefore).Error)
 	require.NoError(t, db.Unscoped().Model(&model.User{}).Where("inviter_id > 0 AND created_at >= ? AND created_at <= ?", start, end).Count(&referralsBefore).Error)
 	require.NoError(t, db.Unscoped().Model(&model.User{}).Where("created_at >= ? AND created_at <= ?", start, end).Count(&newRegistrationsBefore).Error)
+	oldReferralDay := weekStart.AddDate(0, 0, -10)
+	oldReferralDayEnd := oldReferralDay.AddDate(0, 0, 1).Add(-time.Nanosecond)
+	require.NoError(t, db.Unscoped().Model(&model.User{}).Where("inviter_id > 0 AND created_at >= ? AND created_at <= ?", oldReferralDay.Unix(), oldReferralDayEnd.Unix()).Count(&oldReferralBefore).Error)
 	require.NoError(t, db.Model(&model.TopUp{}).Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND money > 0 AND complete_time >= ? AND complete_time <= ?", common.TopUpStatusSuccess, false, start, end).Distinct("user_id").Count(&paidUsersBefore).Error)
 
 	createUser := func(name string, createdAt int64, inviterID int) model.User {
@@ -76,7 +79,7 @@ func TestBusinessReportRegistrationAndWeeklyUserCounts(t *testing.T) {
 	newUnreferred := createUser("report-new-"+common.GetRandomString(8), today.Unix(), 0)
 	deletedInvitee := createUser("report-deleted-"+common.GetRandomString(8), today.Unix(), inviter.Id)
 	newInvitee := createUser("report-invite-"+common.GetRandomString(8), today.Unix(), inviter.Id)
-	_ = createUser("report-old-invite-"+common.GetRandomString(8), weekStart.AddDate(0, 0, -10).Unix(), inviter.Id)
+	_ = createUser("report-old-invite-"+common.GetRandomString(8), oldReferralDay.Unix(), inviter.Id)
 	require.NoError(t, db.Delete(&deletedInvitee).Error)
 
 	for _, topUp := range []model.TopUp{
@@ -90,13 +93,7 @@ func TestBusinessReportRegistrationAndWeeklyUserCounts(t *testing.T) {
 		require.NoError(t, db.Create(&topUp).Error)
 	}
 
-	query := fmt.Sprintf("/api/dashboard/business-report?start=%s&end=%s", weekStart.Format("2006-01-02"), dayStart.Format("2006-01-02"))
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodGet, query, nil)
-	GetBusinessReport(c)
-	require.Equal(t, http.StatusOK, recorder.Code)
-	var response struct {
+	type reportResponse struct {
 		Success bool `json:"success"`
 		Data    struct {
 			Overview struct {
@@ -111,10 +108,25 @@ func TestBusinessReportRegistrationAndWeeklyUserCounts(t *testing.T) {
 			} `json:"referral"`
 		} `json:"data"`
 	}
-	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	require.True(t, response.Success)
-	assert.Equal(t, registeredBefore+5, response.Data.Overview.RegisteredUsers, "registration total should retain soft-deleted account history")
-	assert.Equal(t, referralsBefore+2, response.Data.Referral.Registrations, "selected-range referral registrations should retain soft-deleted invitees")
+	runReport := func(rangeStart, rangeEnd time.Time) reportResponse {
+		t.Helper()
+		query := fmt.Sprintf("/api/dashboard/business-report?start=%s&end=%s", rangeStart.Format("2006-01-02"), rangeEnd.Format("2006-01-02"))
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, query, nil)
+		GetBusinessReport(c)
+		require.Equal(t, http.StatusOK, recorder.Code)
+		var response reportResponse
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+		require.True(t, response.Success)
+		return response
+	}
+	response := runReport(weekStart, dayStart)
+	oldRangeResponse := runReport(oldReferralDay, oldReferralDay)
+	assert.Equal(t, registeredBefore+4, response.Data.Overview.RegisteredUsers, "registered user total excludes soft-deleted accounts")
+	assert.Equal(t, response.Data.Overview.RegisteredUsers, oldRangeResponse.Data.Overview.RegisteredUsers, "registered user total is independent of report date range")
+	assert.Equal(t, referralsBefore+2, response.Data.Referral.Registrations, "selected-range referral registrations include registrations in the selected period")
+	assert.Equal(t, oldReferralBefore+1, oldRangeResponse.Data.Referral.Registrations, "referral registrations change with the selected date range")
 	assert.Equal(t, paidUsersBefore+2, response.Data.Periods.NewPaidUsers, "weekly paid users count distinct paying users and excludes gifts and pending top-ups")
-	assert.Equal(t, newRegistrationsBefore+3, response.Data.Periods.NewRegisteredUsers, "weekly registrations include accounts later soft-deleted")
+	assert.Equal(t, newRegistrationsBefore+3, response.Data.Periods.NewRegisteredUsers, "weekly registrations include accounts created in the selected week")
 }
