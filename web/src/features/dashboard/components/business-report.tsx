@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
+import { formatNumber } from '@/lib/format'
 
 type TrendPoint = {
   date: string
@@ -154,6 +155,14 @@ export function BusinessReport() {
     ['Paid conversion rate', data.overview.paid_conversion],
     ['Cumulative revenue', data.overview.revenue],
   ]
+  const revenuePeriods: Array<[string, number, boolean?]> = [
+    ['today', data.periods.today],
+    ['week', data.periods.week],
+    ['month', data.periods.month],
+    ['total', data.periods.total],
+    ['New paid users this week', data.periods.week_new_paid_users, true],
+    ['New registered users this week', data.periods.week_registered_users, true],
+  ]
   const exportUrl = `/api/dashboard/business-report/export?${queryString}`
 
   return (
@@ -205,11 +214,11 @@ export function BusinessReport() {
           <CardHeader>
             <CardTitle>{t('Revenue periods')}</CardTitle>
           </CardHeader>
-          <CardContent className='grid grid-cols-2 gap-3'>
-            {Object.entries(data.periods).map(([key, value]) => (
+          <CardContent className='grid grid-cols-2 gap-3 sm:grid-cols-3'>
+            {revenuePeriods.map(([key, value, isCount]) => (
               <div key={key}>
                 <div className='text-muted-foreground text-sm'>{t(key)}</div>
-                <div className='font-semibold'>{money(value)}</div>
+                <div className='font-semibold'>{isCount ? formatNumber(value) : money(value)}</div>
               </div>
             ))}
           </CardContent>
