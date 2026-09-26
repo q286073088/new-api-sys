@@ -21,6 +21,7 @@ const systemInstanceReportInterval = 30 * time.Second
 var systemInstanceReporterOnce sync.Once
 
 type SystemInstanceInfo struct {
+	ChannelPolicy common.NodeChannelPolicy  `json:"channel_policy"`
 	SchemaVersion int                       `json:"schema_version"`
 	Node          common.NodeIdentity       `json:"node"`
 	Role          SystemInstanceRoleInfo    `json:"role"`
@@ -92,6 +93,7 @@ func ReportCurrentSystemInstance() error {
 	diskInfo := common.GetDiskSpaceInfo()
 	info := SystemInstanceInfo{
 		SchemaVersion: 1,
+		ChannelPolicy: common.CurrentNodeChannelPolicy(),
 		Node:          identity,
 		Role: SystemInstanceRoleInfo{
 			IsMaster: common.IsMasterNode,

@@ -74,7 +74,7 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		ctx = context.Background()
 	}
 	if common.IsChannelExcludedOnNode(channel.Id) {
-		err := fmt.Errorf("channel #%d is excluded on this node by NODE_EXCLUDED_CHANNEL_IDS", channel.Id)
+		err := fmt.Errorf("channel #%d is excluded by this node's channel policy (admin settings or NODE_EXCLUDED_CHANNEL_IDS)", channel.Id)
 		return testResult{localErr: err, newAPIError: types.NewErrorWithStatusCode(err, "node_channel_excluded", http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())}
 	}
 	tik := time.Now()

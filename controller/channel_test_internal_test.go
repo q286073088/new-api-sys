@@ -22,6 +22,7 @@ import (
 	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -821,4 +822,159 @@ func TestAvailableModelTestsActuallyProbeAndFailOver(t *testing.T) {
 	summary, err = runAvailableModelTests(t.Context(), root.Id, false, nil)
 	require.NoError(t, err)
 	assert.Equal(t, channelTestSummary{Tested: 3, Failed: 3}, summary)
+}
+
+// Exercises the admin contract and the same persisted settings reload used by
+// SyncOptions, with real routing and heartbeat reporting on each test dialect.
+func TestNodeChannelPoliciesPersistenceAndRouting(t *testing.T) {
+	db := setupChannelProbeTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Option{}, &model.Channel{}, &model.Ability{}, &model.SystemInstance{}))
+	oldName, oldMemory, oldOptions := common.NodeName, common.MemoryCacheEnabled, common.OptionMap
+	oldAPIInfo := console_setting.GetConsoleSetting().ApiInfo
+	oldPolicies := oldOptions[common.NodeChannelPoliciesOptionKey]
+	if oldPolicies == "" {
+		oldPolicies = "{}"
+	}
+	common.OptionMap = map[string]string{}
+	common.NodeName = "cn-1"
+	require.NoError(t, common.ConfigureNodeChannelPolicies("{}"))
+	t.Cleanup(func() {
+		common.NodeName, common.MemoryCacheEnabled, common.OptionMap = oldName, oldMemory, oldOptions
+		console_setting.GetConsoleSetting().ApiInfo = oldAPIInfo
+		require.NoError(t, common.ConfigureNodeExcludedChannels(""))
+		require.NoError(t, common.ConfigureNodeChannelPolicies(oldPolicies))
+		model.InitChannelCache()
+	})
+	var channels []*model.Channel
+	for i := range 2 {
+		priority := int64(2 - i)
+		channel := &model.Channel{Name: fmt.Sprintf("policy-channel-%d", i), Type: constant.ChannelTypeOpenAI, Key: "key", Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled, Priority: &priority}
+		require.NoError(t, db.Create(channel).Error)
+		require.NoError(t, db.Create(&model.Ability{ChannelId: channel.Id, Group: "default", Model: "gpt-4o-mini", Enabled: true, Priority: &priority}).Error)
+		channels = append(channels, channel)
+	}
+	first, second := channels[0].Id, channels[1].Id
+	require.NoError(t, common.ConfigureNodeExcludedChannels(fmt.Sprint(first)))
+	assert.True(t, common.IsChannelExcludedOnNode(first))
+	assert.Equal(t, "environment", common.CurrentNodeChannelPolicy().Source)
+
+	// Use the actual settings handler, not only the parser.
+	update := func(key, value string, success bool) {
+		t.Helper()
+		body, err := common.Marshal(OptionUpdateRequest{Key: key, Value: value})
+		require.NoError(t, err)
+		response := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(response)
+		c.Request = httptest.NewRequest(http.MethodPut, "/api/option/", bytes.NewReader(body))
+		UpdateOption(c)
+		assert.Equal(t, success, gjson.Get(response.Body.String(), "success").Bool(), response.Body.String())
+	}
+	policies := fmt.Sprintf(`{"cn-1":[%d,%d],"us-1":[]}`, second, second)
+	update(common.NodeChannelPoliciesOptionKey, policies, true)
+	assert.False(t, common.IsChannelExcludedOnNode(first), "admin overrides rather than unions with environment")
+	assert.True(t, common.IsChannelExcludedOnNode(second))
+	assert.Equal(t, common.NodeChannelPolicy{Source: "admin", ExcludedChannelIDs: []int{second}}, common.CurrentNodeChannelPolicy())
+	snapshot := common.CurrentNodeChannelPolicy()
+	snapshot.ExcludedChannelIDs[0] = first
+	assert.True(t, common.IsChannelExcludedOnNode(second), "reported snapshot must not mutate live routing")
+	for _, invalid := range []string{`null`, `[]`, `{`, `{"cn-1":null}`, `{"cn-1":[0]}`, `{"cn-1":[-1]}`, `{"cn-1":[1.5]}`, `{"cn-1":["2"]}`, `{"cn-1":[null]}`, `{"cn-1":[999999999999999999999]}`, `{" ":[]}`, `{" cn-1":[]}`, `{"cn\n1":[]}`, `{"` + strings.Repeat("n", 129) + `":[]}`} {
+		update(common.NodeChannelPoliciesOptionKey, invalid, false)
+		assert.True(t, common.IsChannelExcludedOnNode(second))
+		assert.False(t, common.IsChannelExcludedOnNode(first))
+	}
+	var saved model.Option
+	require.NoError(t, db.Where(&model.Option{Key: common.NodeChannelPoliciesOptionKey}).First(&saved).Error)
+	assert.Equal(t, policies, saved.Value, "invalid saves must not change persisted settings")
+
+	common.MemoryCacheEnabled = true
+	model.InitChannelCache()
+	for _, memory := range []bool{false, true} {
+		common.MemoryCacheEnabled = memory
+		selected, err := model.GetRandomSatisfiedChannel("default", "gpt-4o-mini", 0, nil)
+		require.NoError(t, err)
+		require.NotNil(t, selected)
+		assert.Equal(t, first, selected.Id)
+	}
+	ok, kind := model.ChannelSatisfiesFilters(channels[1], "gpt-4o-mini", nil)
+	assert.False(t, ok)
+	assert.Equal(t, "node_channel_excluded", string(kind))
+	assert.Equal(t, channels[:1], selectChannelsForAutomaticTest(channels, operation_setting.ChannelTestModeScheduledAll))
+	assert.Equal(t, channelTestSummary{}, testChannelForHealthCheck(context.Background(), channels[1], 0, true, 1))
+	require.ErrorContains(t, testChannel(context.Background(), channels[1], 0, "", "", false, true).localErr, "node's channel policy")
+	var stored model.Channel
+	require.NoError(t, db.First(&stored, second).Error)
+	assert.Equal(t, common.ChannelStatusEnabled, stored.Status)
+
+	// A node with an explicit empty policy ignores environment exclusions;
+	// a node absent from the map falls back to its environment.
+	common.NodeName = "us-1"
+	assert.False(t, common.IsChannelExcludedOnNode(first))
+	assert.Equal(t, common.NodeChannelPolicy{Source: "admin", ExcludedChannelIDs: []int{}}, common.CurrentNodeChannelPolicy())
+	common.NodeName = "unconfigured"
+	assert.True(t, common.IsChannelExcludedOnNode(first))
+	common.NodeName = "cn-1"
+
+	// Simulate a newly started/stale process, then reload persisted settings twice.
+	for range 2 {
+		require.NoError(t, common.ConfigureNodeChannelPolicies("{}"))
+		model.InitOptionMap()
+		assert.True(t, common.IsChannelExcludedOnNode(second))
+		assert.False(t, common.IsChannelExcludedOnNode(first))
+	}
+	require.NoError(t, service.ReportCurrentSystemInstance())
+	instances, err := model.ListSystemInstances()
+	require.NoError(t, err)
+	require.Len(t, instances, 1)
+	assert.Equal(t, "admin", gjson.Get(instances[0].Info, "channel_policy.source").String())
+	assert.EqualValues(t, second, gjson.Get(instances[0].Info, "channel_policy.excluded_channel_ids.0").Int())
+
+	for _, tc := range []struct {
+		value string
+		empty bool
+	}{
+		{fmt.Sprintf(`{"cn-1":[%d,%d]}`, first, second), true},
+		{`{"cn-1":[]}`, false},
+	} {
+		update(common.NodeChannelPoliciesOptionKey, tc.value, true)
+		for _, memory := range []bool{false, true} {
+			common.MemoryCacheEnabled = memory
+			selected, err := model.GetRandomSatisfiedChannel("default", "gpt-4o-mini", 0, nil)
+			require.NoError(t, err)
+			if tc.empty {
+				assert.Nil(t, selected)
+			} else {
+				require.NotNil(t, selected)
+				assert.Equal(t, first, selected.Id)
+			}
+		}
+	}
+	update(common.NodeChannelPoliciesOptionKey, `{}`, true)
+	assert.True(t, common.IsChannelExcludedOnNode(first), "deleting a node policy restores environment fallback")
+	assert.Equal(t, "environment", common.CurrentNodeChannelPolicy().Source)
+
+	const address = `[{"id":1,"url":"https://cn.example.com","route":"CN","description":"API","color":"blue","node_names":["cn-1","cn-2"]}]`
+	update("console_setting.api_info", address, true)
+	model.InitOptionMap()
+	assert.Equal(t, address, console_setting.GetConsoleSetting().ApiInfo)
+	public := console_setting.GetApiInfo()
+	require.Len(t, public, 1)
+	assert.Equal(t, "https://cn.example.com", public[0]["url"])
+	assert.NotContains(t, public[0], "node_names", "public status must not expose internal node topology")
+	for _, names := range []string{`null`, `"cn-1"`, `[1]`, `[""]`, `["cn-1","cn-1"]`, `[" cn-1"]`} {
+		update("console_setting.api_info", strings.Replace(address, `["cn-1","cn-2"]`, names, 1), false)
+		assert.Equal(t, address, console_setting.GetConsoleSetting().ApiInfo)
+	}
+	// Existing addresses remain valid; removing an address must not remove a policy.
+	update(common.NodeChannelPoliciesOptionKey, policies, true)
+	update("console_setting.api_info", strings.Replace(address, `,"node_names":["cn-1","cn-2"]`, "", 1), true)
+	update("console_setting.api_info", `[]`, true)
+	assert.True(t, common.IsChannelExcludedOnNode(second))
+
+	// A failed database transaction must never publish a new live policy.
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("node-policy-write-failure", func(tx *gorm.DB) { tx.AddError(errors.New("write unavailable")) }))
+	t.Cleanup(func() { _ = db.Callback().Update().Remove("node-policy-write-failure") })
+	update(common.NodeChannelPoliciesOptionKey, `{"cn-1":[]}`, false)
+	assert.True(t, common.IsChannelExcludedOnNode(second))
+	require.NoError(t, db.Where(&model.Option{Key: common.NodeChannelPoliciesOptionKey}).First(&saved).Error)
+	assert.Equal(t, policies, saved.Value)
 }

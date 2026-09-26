@@ -70,6 +70,7 @@ const CONTENT_SECTIONS = [
       <ApiInfoSection
         enabled={settings['console_setting.api_info_enabled']}
         data={settings['console_setting.api_info']}
+        nodeChannelPolicies={settings.NodeChannelPolicies}
       />
     ),
   },

@@ -28,6 +28,8 @@ import { BadgeCell } from '@/components/data-table/core/badge-cell'
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
 import { Dialog } from '@/components/dialog'
+import { ErrorState } from '@/components/error-state'
+import { MultiSelect } from '@/components/multi-select'
 import { StatusBadge } from '@/components/status-badge'
 import {
   AlertDialog,
@@ -59,14 +61,21 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import {
+  parseNodeChannelPolicies,
+  isValidNodeName,
+} from '@/features/system-info/channel-policy'
+import { useSystemInstances } from '@/features/system-info/use-system-instances'
 import { getBgColorClass } from '@/lib/colors'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { SettingsSwitchField } from '../components/settings-form-layout'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { NodeChannelPolicies } from './node-channel-policies'
 
 type ApiInfo = {
+  node_names?: string[]
   id: number
   url: string
   route: string
@@ -75,12 +84,16 @@ type ApiInfo = {
 }
 
 type ApiInfoSectionProps = {
+  nodeChannelPolicies: string
   enabled: boolean
   data: string
 }
 
 const createApiInfoSchema = (t: (key: string) => string) =>
   z.object({
+    node_names: z.array(
+      z.string().refine(isValidNodeName, t('Invalid node name'))
+    ),
     url: z.string().url(t('Must be a valid URL')),
     route: z.string().min(1, t('Route is required')),
     description: z.string().min(1, t('Description is required')),
@@ -122,23 +135,43 @@ function parseApiInfoList(data: string): ApiInfo[] {
   }
 }
 
-export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
+export function ApiInfoSection({
+  enabled,
+  data,
+  nodeChannelPolicies,
+}: ApiInfoSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
+  const instances = useSystemInstances()
   const apiInfoSchema = createApiInfoSchema(t)
   const parsedApiInfoList = useMemo(() => parseApiInfoList(data), [data])
   const [draftApiInfoList, setDraftApiInfoList] = useState<ApiInfo[] | null>(
     null
   )
+  const [savedApiInfo, setSavedApiInfo] = useState<{
+    input: string
+    items: ApiInfo[]
+  } | null>(null)
   const [isEnabledDraft, setIsEnabledDraft] = useState<boolean | null>(null)
   const [selectedIds, setSelectedIds] = useState<number[]>([])
   const [showDialog, setShowDialog] = useState(false)
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [editingApiInfo, setEditingApiInfo] = useState<ApiInfo | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<'single' | 'batch'>('single')
-  const apiInfoList = draftApiInfoList ?? parsedApiInfoList
+  if (savedApiInfo && savedApiInfo.input !== data) setSavedApiInfo(null)
+  const savedApiInfoList =
+    savedApiInfo?.input === data ? savedApiInfo.items : parsedApiInfoList
+  const apiInfoList = draftApiInfoList ?? savedApiInfoList
   const isEnabled = isEnabledDraft ?? enabled
   const hasChanges = draftApiInfoList !== null
+  const nodeNames = [
+    ...new Set([
+      ...(instances.data ?? []).map((instance) => instance.node_name),
+      ...parsedApiInfoList.flatMap((item) => item.node_names ?? []),
+      ...apiInfoList.flatMap((item) => item.node_names ?? []),
+      ...Object.keys(parseNodeChannelPolicies(nodeChannelPolicies) ?? {}),
+    ]),
+  ].sort()
 
   const form = useForm<ApiInfoFormValues>({
     resolver: zodResolver(apiInfoSchema),
@@ -147,6 +180,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       route: '',
       description: '',
       color: 'blue',
+      node_names: [],
     },
   })
 
@@ -170,6 +204,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       route: '',
       description: '',
       color: 'blue',
+      node_names: [],
     })
     setShowDialog(true)
   }
@@ -181,6 +216,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
       route: apiInfo.route,
       description: apiInfo.description,
       color: apiInfo.color,
+      node_names: apiInfo.node_names ?? [],
     })
     setShowDialog(true)
   }
@@ -244,7 +280,10 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
         value: JSON.stringify(apiInfoList),
       })
       if (result.success) {
-        setDraftApiInfoList(null)
+        setSavedApiInfo({ input: data, items: apiInfoList })
+        setDraftApiInfoList((current) =>
+          current === apiInfoList ? null : current
+        )
       }
     } catch (error) {
       handleServerError(error, t('Failed to save API info'))
@@ -266,6 +305,23 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
   return (
     <SettingsSection title={t('API Addresses')}>
       <div className='space-y-4'>
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'Node associations are management metadata only. They do not change DNS or route requests.'
+          )}
+        </p>
+        {instances.isPending && (
+          <p role='status'>{t('Loading instances...')}</p>
+        )}
+        {instances.isError && (
+          <ErrorState
+            title={t('We could not load instances.')}
+            onRetry={() => {
+              void instances.refetch()
+            }}
+            className='min-h-0 py-3'
+          />
+        )}
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='flex flex-wrap items-center gap-2'>
             <Button onClick={handleAdd} size='sm'>
@@ -352,6 +408,11 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
                   />
                 </BadgeCell>
               ),
+            },
+            {
+              id: 'nodes',
+              header: t('Associated nodes'),
+              cell: (apiInfo) => apiInfo.node_names?.join(', ') || '-',
             },
             {
               id: 'description',
@@ -465,6 +526,32 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
             />
             <FormField
               control={form.control}
+              name='node_names'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Associated nodes')}</FormLabel>
+                  <FormControl>
+                    <MultiSelect
+                      placeholder={t('Associated nodes')}
+                      options={nodeNames.map((name) => ({
+                        value: name,
+                        label: name,
+                      }))}
+                      selected={field.value}
+                      onChange={field.onChange}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    {t(
+                      'Select current or saved nodes. Multiple nodes can share an API address.'
+                    )}
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
               name='color'
               render={({ field }) => (
                 <FormItem>
@@ -535,6 +622,7 @@ export function ApiInfoSection({ enabled, data }: ApiInfoSectionProps) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      <NodeChannelPolicies value={nodeChannelPolicies} nodeNames={nodeNames} />
     </SettingsSection>
   )
 }

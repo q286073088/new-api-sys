@@ -305,3 +305,43 @@ bun run build
 ```
 
 前端 **10 个测试文件、77 项测试**通过，包含设置保存/恢复默认/校验、数字输入清空重填、回答复制、HTML 按文字显示、截断提示和管理员权限。9 个修改/新增 TypeScript 文件的 lint、保留版权头的格式检查、类型检查、Go 完整构建、前端生产构建和 Linux 预览镜像构建通过。验证日志位于忽略目录 `.local-tests/channel-tests/`；数据库与上游测试均使用独立本地环境。
+
+
+## 后台 API 地址关联节点与动态渠道排除
+
+在“系统设置 → 内容管理 → API 地址”维护地址关联节点与节点级渠道策略。各节点必须部署支持本功能的版本，连接同一主数据库，并配置稳定且唯一的 `NODE_NAME`（例如 `cn-1`）。关联可选择多个节点，但只记录管理关系，不修改 DNS、负载均衡或网络出口；选渠始终按实际处理请求的节点执行，不根据请求 Host 推断节点。
+
+节点策略独立保存在现有 `options` 表的 `NodeChannelPolicies` 中，格式为节点名到排除渠道 ID 数组的 JSON 对象，例如 `{"cn-1":[12,34],"overseas-1":[]}`。地址关联保存在 `console_setting.api_info` 的可选 `node_names` 数组中；删除或取消关联地址不会删除节点策略。公开的状态接口不展示内部节点关联。
+
+- **未配置后台策略**：继续使用该节点的 `NODE_EXCLUDED_CHANNEL_IDS`。
+- **已配置后台策略**：完整覆盖该节点的环境变量排除列表，不取并集；空数组明确表示不排除任何渠道。
+- **恢复环境变量**：删除该节点的后台策略，其他节点的策略不变。
+- **动态生效**：接收保存请求的节点更新本地快照，其他节点通过已有设置同步加载，默认周期为 60 秒，无需重建容器。首次部署功能或变更 `NODE_NAME` 仍需更新应用容器。
+- **生效确认**：实例心跳每 30 秒上报实际策略和来源；后台显示匹配、待同步、离线或未上报。心跳和页面轮询也有延迟，不将旧版本或离线节点视为已生效。
+
+配置不改变渠道全局状态，继续覆盖缓存/数据库选渠、固定/亲和渠道和健康检查；全部候选被排除仍返回无可用渠道。不迁移既有异步任务，不实现海外代理或跨节点自动转发。
+
+本次后端验证：SQLite **3.50.4**、MySQL **8.0.45**、PostgreSQL **16.13**，均使用隔离测试库及独立日志库，覆盖后台保存、非法配置拒绝、空数组覆盖、删除恢复、重复重载、选渠/健康检查、心跳上报、地址兼容及数据库写入失败时保留旧策略。无数据库结构或依赖变更。使用以下命令，三种数据库均通过；MySQL/PostgreSQL 测试库已清理。
+
+```powershell
+# TEST_MYSQL_DSN / TEST_POSTGRES_DSN 指向本地测试实例；夹具创建独立数据库。
+$env:TEST_MANAGE_USER_SEPARATE_LOG_DB = '1'
+foreach ($engine in @('sqlite', 'mysql', 'postgres')) {
+  $env:TEST_MANAGE_USER_DIALECT = $engine
+  go test ./controller -run '^(TestNodeChannelPoliciesPersistenceAndRouting|TestNodeChannelExclusionsRouteAndSkipHealthChecks)$' -count=1 -v
+}
+go test ./common ./setting/console_setting
+go test ./model -run '^(TestFilterCandidateIDs|TestChannelSatisfiesFilters|TestTaskPluginChannelSelectionFiltersBothCachePaths)$' -count=1
+go build ./...
+```
+
+前端复用 `MultiSelect`、`SettingsSwitchField`、`ErrorState`、`Dialog` 和既有渠道查询接口；原有模型价格同步专用 `ChannelSelectorDialog` 绑定端点及虚拟负数渠道，不适合节点排除，因此以共享多选组件组合真实渠道分页选择。七语言各补齐 31 个文案键。以下相关回归为 **6 文件、35 项通过**；另对既有报表测试的 HTMLElement 类型修复执行单项测试通过。12 个功能文件 lint/format、全量 typecheck 和生产构建均通过。测试需使用本次验证的 Node **24.19.0**；机器默认 Node 20 无法加载当前 jsdom 依赖。
+
+```powershell
+# web 目录，Node 24.19.0 位于 PATH 首位
+bun run test src/features/system-settings/content/__tests__/node-channel-policies.test.tsx src/features/system-info/__tests__/system-tasks-panel.test.tsx src/features/keys/components/__tests__/api-addresses.test.tsx src/components/multi-select/__tests__
+bun run test src/features/dashboard/components/__tests__/business-report.test.tsx
+bun run typecheck
+bun run i18n:sync
+bun run build
+```

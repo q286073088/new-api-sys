@@ -95,6 +95,26 @@ func validateApiInfo(apiInfoStr string) error {
 	}
 
 	for i, apiInfo := range apiInfoList {
+		if rawNames, exists := apiInfo["node_names"]; exists {
+			names, ok := rawNames.([]any)
+			if !ok {
+				return fmt.Errorf("第%d个API信息的关联节点必须为数组", i+1)
+			}
+			seen := make(map[string]struct{}, len(names))
+			for _, raw := range names {
+				name, ok := raw.(string)
+				if !ok {
+					return fmt.Errorf("第%d个API信息的节点名称必须为字符串", i+1)
+				}
+				if err := common.ValidateNodeName(name); err != nil {
+					return err
+				}
+				if _, duplicate := seen[name]; duplicate {
+					return fmt.Errorf("第%d个API信息的关联节点重复", i+1)
+				}
+				seen[name] = struct{}{}
+			}
+		}
 		urlStr, ok := apiInfo["url"].(string)
 		if !ok || urlStr == "" {
 			return fmt.Errorf("第%d个API信息缺少URL字段", i+1)
@@ -141,7 +161,12 @@ func validateApiInfo(apiInfoStr string) error {
 }
 
 func GetApiInfo() []map[string]interface{} {
-	return getJSONList(GetConsoleSetting().ApiInfo)
+	items := getJSONList(GetConsoleSetting().ApiInfo)
+	// The status endpoint is public; node topology belongs to admin settings.
+	for _, item := range items {
+		delete(item, "node_names")
+	}
+	return items
 }
 
 func validateAnnouncements(announcementsStr string) error {

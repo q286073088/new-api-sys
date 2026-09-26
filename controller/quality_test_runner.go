@@ -37,8 +37,14 @@ func (h *qualityTestHandler) Run(ctx context.Context, task *model.SystemTask, ru
 	// still owns its lease. A resumed old worker cannot overwrite a new batch.
 	err := model.RenewSystemTaskLock(task.TaskID, runnerID, time.Now().Unix()+60)
 	if err == nil {
+		terminatedBatches := model.DB.Model(&model.SystemTask{}).Select("task_id").Where("status IN ?", []string{"failed", "succeeded"})
+		if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+			// Task IDs are ASCII identifiers. Compare bytes so tables created
+			// with different collations cannot block every quality test batch.
+			terminatedBatches = terminatedBatches.Select("CAST(task_id AS BINARY)")
+		}
 		err = model.DB.Model(&model.QualityResult{}).Where("status = ?", "running").
-			Where("batch_task_id IN (?)", model.DB.Model(&model.SystemTask{}).Select("task_id").Where("status IN ?", []string{"failed", "succeeded"})).
+			Where("batch_task_id IN (?)", terminatedBatches).
 			Where("EXISTS (?)", model.DB.Model(&model.SystemTaskLock{}).Select("1").Where("task_id = ? AND locked_by = ? AND locked_until >= ?", task.TaskID, runnerID, time.Now().Unix())).
 			Updates(map[string]any{"status": "failed", "failure_stage": "interrupted", "error": "Execution interrupted", "finished_at": time.Now().Unix()}).Error
 	}

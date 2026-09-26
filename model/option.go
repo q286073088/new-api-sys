@@ -4,6 +4,7 @@ import (
 	"maps"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -11,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
 	"github.com/QuantumNous/new-api/setting/performance_setting"
@@ -18,6 +20,10 @@ import (
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"gorm.io/gorm"
 )
+
+// Serializes local policy writes with settings reloads so an older database
+// read cannot overwrite a just-saved node policy.
+var nodeChannelOptionMutex sync.Mutex
 
 type Option struct {
 	Key   string `json:"key" gorm:"primaryKey"`
@@ -34,6 +40,7 @@ func AllOption() ([]*Option, error) {
 func InitOptionMap() {
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = make(map[string]string)
+	common.OptionMap[common.NodeChannelPoliciesOptionKey] = "{}"
 
 	// 添加原有的系统配置
 	common.OptionMap["FileUploadPermission"] = strconv.Itoa(common.FileUploadPermission)
@@ -203,6 +210,8 @@ func InitOptionMap() {
 }
 
 func loadOptionsFromDatabase() {
+	nodeChannelOptionMutex.Lock()
+	defer nodeChannelOptionMutex.Unlock()
 	requestPolicyOptionMutex.Lock()
 	defer requestPolicyOptionMutex.Unlock()
 	defer func() {
@@ -236,6 +245,13 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == common.NodeChannelPoliciesOptionKey {
+		_, err := common.ParseNodeChannelPolicies(value)
+		return err
+	}
+	if key == "console_setting.api_info" {
+		return console_setting.ValidateConsoleSettings(value, "ApiInfo")
+	}
 	if key == setting.InvoiceSettingKey {
 		_, err := setting.ParseInvoiceSetting(value)
 		return err
@@ -274,6 +290,9 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
+	if key == common.NodeChannelPoliciesOptionKey || key == "console_setting.api_info" {
+		return UpdateOptionsBulk(map[string]string{key: value})
+	}
 	if key == operation_setting.EpayDomainConfigsKey {
 		return updateEpayDomainConfigOption(value)
 	}
@@ -314,6 +333,10 @@ func UpdateOption(key string, value string) error {
 // is touched — safe for callers that must commit a set of related options
 // atomically (e.g. payment gateway binding).
 func UpdateOptionsBulk(values map[string]string) error {
+	if _, ok := values[common.NodeChannelPoliciesOptionKey]; ok {
+		nodeChannelOptionMutex.Lock()
+		defer nodeChannelOptionMutex.Unlock()
+	}
 	if len(values) == 0 {
 		return nil
 	}
@@ -404,6 +427,11 @@ func updateOptionMap(key string, value string) (err error) {
 	}
 	common.OptionMapRWMutex.Lock()
 	defer common.OptionMapRWMutex.Unlock()
+	if key == common.NodeChannelPoliciesOptionKey {
+		if err := common.ConfigureNodeChannelPolicies(value); err != nil {
+			return err
+		}
+	}
 	common.OptionMap[key] = value
 
 	// 检查是否是模型配置 - 使用更规范的方式处理

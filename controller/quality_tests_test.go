@@ -362,3 +362,92 @@ func TestQualityNormalRelayBilling(t *testing.T) {
 	assert.Equal(t, int64(result.ID), gjson.Get(logs[0].Other, "admin_info.quality_test.result_id").Int())
 	assert.NotEqual(t, result.RequestID, result.JudgeRequestID)
 }
+
+func TestQualityTriggersWithMixedBatchCollations(t *testing.T) {
+	db, target := qualityFixture(t, true)
+	versionSQL := "SELECT version()"
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		versionSQL = "SELECT sqlite_version()"
+	}
+	var version string
+	require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
+	t.Logf("database: %s %s", db.Dialector.Name(), version)
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		// Reproduce tables created under different historical database defaults.
+		require.NoError(t, db.Exec("ALTER TABLE quality_results MODIFY batch_task_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci").Error)
+		require.NoError(t, db.Exec("ALTER TABLE system_tasks MODIFY task_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").Error)
+	}
+	judge, err := common.Marshal(model.QualityJudge{QualityTarget: target, Instructions: "Evaluate arithmetic"})
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.Option{Key: model.QualityJudgeOption, Value: string(judge)}).Error)
+
+	oldTask, oldRunner := qualityLease(t)
+	orphan := model.QualityResult{BatchTaskID: oldTask.TaskID, Status: "running"}
+	require.NoError(t, db.Create(&orphan).Error)
+	require.NoError(t, model.FinishSystemTask(oldTask.TaskID, oldRunner, model.SystemTaskStatusFailed, nil, "interrupted"))
+
+	var calls atomic.Int32
+	h := qualityTestHandler{relay: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		metadata, ok := common.GetQualityRequest(r.Context())
+		assert.True(t, ok)
+		assert.Equal(t, "/v1/chat/completions", r.URL.Path)
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Equal(t, target.Model, gjson.GetBytes(body, "model").String())
+		answer := "The answer is 42"
+		if metadata.Stage == "judge" {
+			answer = `{"verdict":"correct","reason":"Equivalent answer"}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%s}}]}`, common.GetJsonString(answer))
+	})}
+
+	for _, trigger := range []string{"created", "manual", "scheduled"} {
+		t.Run(trigger, func(t *testing.T) {
+			test := model.QualityTest{Name: trigger, QualityTarget: target, Prompt: "6*7?", ExpectedAnswer: "42", IntervalMinutes: 30, Enabled: trigger != "manual"}
+			rec := qualityAPI(t, func(c *gin.Context) {
+				c.Set("id", target.OwnerID)
+				SaveQualityTest(c)
+			}, "/api/quality-tests", true, test, "")
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.True(t, gjson.GetBytes(rec.Body.Bytes(), "success").Bool(), rec.Body.String())
+			test.ID = gjson.GetBytes(rec.Body.Bytes(), "data.id").Int()
+			require.Positive(t, test.ID)
+			switch trigger {
+			case "manual":
+				rec = qualityAPI(t, RunQualityTest, fmt.Sprintf("/api/quality-tests/%d/run", test.ID), true, nil, fmt.Sprint(test.ID))
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.True(t, gjson.GetBytes(rec.Body.Bytes(), "success").Bool(), rec.Body.String())
+			case "scheduled":
+				require.NoError(t, db.Model(&test).Updates(map[string]any{"requested_at": 0, "next_run_at": time.Now().Unix() - 1}).Error)
+			}
+			require.True(t, h.Enabled())
+			task, _, err := service.EnqueueSystemTask(model.QualityTaskType, nil)
+			require.NoError(t, err)
+			runner := "quality-collation-runner"
+			claimed, ok, err := model.ClaimSystemTask(task.ID, model.QualityTaskType, runner, time.Now().Unix()+60)
+			require.NoError(t, err)
+			require.True(t, ok)
+			before := calls.Load()
+			h.Run(context.Background(), claimed, runner)
+			finished, err := model.GetSystemTaskByTaskID(task.TaskID)
+			require.NoError(t, err)
+			require.NotNil(t, finished)
+			require.Equal(t, model.SystemTaskStatusSucceeded, finished.Status, finished.Error)
+			assert.Equal(t, before+2, calls.Load(), "both test and judge models must be called")
+			var result model.QualityResult
+			require.NoError(t, db.Where("test_id = ?", test.ID).First(&result).Error)
+			assert.Equal(t, "passed", result.Status, result.Error)
+			assert.Equal(t, "correct", result.Verdict)
+			require.NoError(t, db.First(&test, test.ID).Error)
+			assert.Zero(t, test.RequestedAt)
+			if test.Enabled {
+				assert.Greater(t, test.NextRunAt, time.Now().Unix())
+			}
+		})
+	}
+	require.NoError(t, db.First(&orphan, orphan.ID).Error)
+	assert.Equal(t, "failed", orphan.Status)
+	assert.Equal(t, "interrupted", orphan.FailureStage)
+}

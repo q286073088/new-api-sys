@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
   Loader2,
@@ -61,14 +61,14 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-import {
-  deleteStaleSystemInstance,
-  deleteStaleSystemInstances,
-  listSystemInstances,
-} from '../api'
+import { deleteStaleSystemInstance, deleteStaleSystemInstances } from '../api'
 import type { SystemInstance, SystemInstanceStatus } from '../types'
+import {
+  INSTANCE_POLL_INTERVAL_MS,
+  useSystemInstances,
+} from '../use-system-instances'
+import { ChannelPolicyReport } from './channel-policy-report'
 
-const INSTANCE_POLL_INTERVAL_MS = 30_000
 const INSTANCE_SKELETON_KEYS = [
   'system-instance-skeleton-1',
   'system-instance-skeleton-2',
@@ -248,6 +248,9 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
             <TableHead className='h-9 w-[110px] text-xs'>
               {t('Status')}
             </TableHead>
+            <TableHead className='h-9 min-w-64 text-xs'>
+              {t('Node channel policy')}
+            </TableHead>
             <TableHead className='h-9 w-[100px] text-xs'>{t('Role')}</TableHead>
             <TableHead className='h-9 w-[96px] text-xs'>{t('CPU')}</TableHead>
             <TableHead className='h-9 w-[96px] text-xs'>
@@ -367,6 +370,9 @@ function SystemInstancesList(props: SystemInstancesTableProps) {
                     />
                     {t(instance.status)}
                   </Badge>
+                </TableCell>
+                <TableCell className='py-2.5 align-middle'>
+                  <ChannelPolicyReport instance={instance} />
                 </TableCell>
                 <TableCell className='py-2.5 align-middle'>
                   <TooltipProvider delay={100}>
@@ -497,19 +503,7 @@ export function SystemInstancesPanel() {
   const [deleteTarget, setDeleteTarget] = useState<SystemInstance | null>(null)
   const [deleteAllConfirmOpen, setDeleteAllConfirmOpen] = useState(false)
   const [deletingNodeName, setDeletingNodeName] = useState<string | null>(null)
-  const instancesQuery = useQuery({
-    queryKey: ['system-info', 'instances'],
-    queryFn: async () => {
-      const res = await listSystemInstances()
-      if (!res.success || !Array.isArray(res.data)) {
-        throw createServerError(res, t('We could not load instances.'))
-      }
-      return res.data
-    },
-    staleTime: 30 * 1000,
-    retry: false,
-    refetchInterval: INSTANCE_POLL_INTERVAL_MS,
-  })
+  const instancesQuery = useSystemInstances()
 
   const instances = instancesQuery.data ?? []
   const staleInstances = instances.filter(

@@ -18,7 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 export type SystemInstanceStatus = 'online' | 'stale'
 
+export type NodeChannelPolicy = {
+  source: 'environment' | 'admin'
+  excluded_channel_ids: number[]
+}
+
 export type SystemInstanceInfo = {
+  channel_policy?: NodeChannelPolicy
   schema_version?: number
   node?: {
     name?: string

@@ -74,8 +74,13 @@ test('shows current-week paid and registered user counts in revenue periods', as
   const revenuePeriods = await screen.findByText('Revenue periods')
   const card = revenuePeriods.closest('[data-slot="card"]')
   expect(card).not.toBeNull()
-  expect(within(card!).getByText('New paid users this week')).toBeInTheDocument()
-  expect(within(card!).getByText('New registered users this week')).toBeInTheDocument()
-  expect(within(card!).getByText('1,234')).toBeInTheDocument()
-  expect(within(card!).getByText('5,678')).toBeInTheDocument()
+  const reportCard = card as HTMLElement
+  expect(
+    within(reportCard).getByText('New paid users this week')
+  ).toBeInTheDocument()
+  expect(
+    within(reportCard).getByText('New registered users this week')
+  ).toBeInTheDocument()
+  expect(within(reportCard).getByText('1,234')).toBeInTheDocument()
+  expect(within(reportCard).getByText('5,678')).toBeInTheDocument()
 })
