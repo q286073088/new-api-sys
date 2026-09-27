@@ -31,6 +31,7 @@ import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -49,6 +50,7 @@ import {
   getAffiliateCode,
   saveAffiliateCode,
 } from '@/features/auth/lib/storage'
+import { getAccountEmailPolicyViolation } from '@/features/auth/lib/validation'
 import { useStatus } from '@/hooks/use-status'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
@@ -109,6 +111,12 @@ export function SignUpForm({
     true
   const hasWeChatLogin = Boolean(status?.wechat_login)
   const turnstileReady = !isTurnstileEnabled || Boolean(turnstileToken)
+  const emailDomainWhitelist = status?.email_domain_whitelist
+  const allowedEmailDomains = Array.isArray(emailDomainWhitelist)
+    ? emailDomainWhitelist
+    : undefined
+  const emailAliasRestricted = Boolean(status?.email_alias_restriction)
+  const allowedEmailDomainsText = allowedEmailDomains?.join(', ') ?? ''
 
   const wechatQrCodeUrl = useMemo(() => {
     return (
@@ -185,7 +193,36 @@ export function SignUpForm({
     }
   }
 
+  // The server enforces the same policy; checking it here lets the form say
+  // which addresses are accepted instead of only rejecting the request.
+  function validateEmailPolicy(email: string): boolean {
+    const violation = getAccountEmailPolicyViolation(email, {
+      allowedDomains: allowedEmailDomains,
+      aliasRestricted: emailAliasRestricted,
+    })
+    if (violation === 'domain') {
+      form.setError('email', {
+        message: t(
+          'This email domain cannot be used to register. Allowed domains: {{domains}}',
+          { domains: allowedEmailDomainsText }
+        ),
+      })
+      return false
+    }
+    if (violation === 'alias') {
+      form.setError('email', {
+        message: t(
+          'Email addresses containing "+" or "." before "@" cannot be used to register'
+        ),
+      })
+      return false
+    }
+    form.clearErrors('email')
+    return true
+  }
+
   async function handleSendVerificationCode() {
+    if (!validateEmailPolicy(emailValue || '')) return
     if (await sendCode(emailValue || '')) {
       setTurnstileToken('')
       setTurnstileWidgetKey((current) => current + 1)
@@ -316,8 +353,34 @@ export function SignUpForm({
                       placeholder={t('name@example.com')}
                       type='email'
                       {...field}
+                      onChange={(event) => {
+                        field.onChange(event)
+                        form.clearErrors('email')
+                      }}
+                      onBlur={() => {
+                        field.onBlur()
+                        if (field.value) validateEmailPolicy(field.value)
+                      }}
                     />
                   </FormControl>
+                  {(allowedEmailDomainsText || emailAliasRestricted) && (
+                    <FormDescription className='grid gap-1'>
+                      {allowedEmailDomainsText && (
+                        <span>
+                          {t('Allowed email domains: {{domains}}', {
+                            domains: allowedEmailDomainsText,
+                          })}
+                        </span>
+                      )}
+                      {emailAliasRestricted && (
+                        <span>
+                          {t(
+                            'Email addresses containing "+" or "." before "@" are not supported'
+                          )}
+                        </span>
+                      )}
+                    </FormDescription>
+                  )}
                   <FormMessage />
                 </FormItem>
               )}

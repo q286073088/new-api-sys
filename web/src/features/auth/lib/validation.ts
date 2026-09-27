@@ -45,7 +45,7 @@ export function isValidBackupCode(code: string): boolean {
  */
 export function formatBackupCode(value: string): string {
   // Remove all non-alphanumeric characters and convert to uppercase
-  let cleaned = value.toUpperCase().replace(/[^A-Z0-9]/g, '')
+  let cleaned = value.toUpperCase().replaceAll(/[^A-Z0-9]/g, '')
 
   // Limit to 8 characters
   if (cleaned.length > 8) {
@@ -64,7 +64,7 @@ export function formatBackupCode(value: string): string {
  * Remove hyphens from backup code before sending to server
  */
 export function cleanBackupCode(code: string): string {
-  return code.replace(/-/g, '')
+  return code.replaceAll('-', '')
 }
 
 // ============================================================================
@@ -77,4 +77,33 @@ export function cleanBackupCode(code: string): string {
 export function isValidEmail(email: string): boolean {
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
   return emailRegex.test(email)
+}
+
+export type AccountEmailPolicy = {
+  /** Allowed domains; undefined means the domain restriction is disabled */
+  allowedDomains?: string[]
+  aliasRestricted?: boolean
+}
+
+export type AccountEmailPolicyViolation = 'domain' | 'alias'
+
+/**
+ * Mirror of the server-side account email policy, used to explain a rejection
+ * before a verification code is requested. The server remains authoritative.
+ */
+export function getAccountEmailPolicyViolation(
+  email: string,
+  policy: AccountEmailPolicy
+): AccountEmailPolicyViolation | null {
+  const parts = email.trim().toLowerCase().split('@')
+  if (parts.length !== 2) return null
+
+  const [localPart, domain] = parts
+  if (policy.allowedDomains && !policy.allowedDomains.includes(domain)) {
+    return 'domain'
+  }
+  if (policy.aliasRestricted && /[+.]/.test(localPart)) {
+    return 'alias'
+  }
+  return null
 }

@@ -550,7 +550,15 @@ func updateOptionMap(key string, value string) (err error) {
 	}
 	switch key {
 	case "EmailDomainWhitelist":
-		common.EmailDomainWhitelist = strings.Split(value, ",")
+		// Account emails are lower-cased before the whitelist lookup, so entries
+		// must be normalized the same way to match and to be shown to users.
+		domains := make([]string, 0)
+		for domain := range strings.SplitSeq(value, ",") {
+			if domain = strings.ToLower(strings.TrimSpace(domain)); domain != "" {
+				domains = append(domains, domain)
+			}
+		}
+		common.EmailDomainWhitelist = domains
 	case "SMTPServer":
 		common.SMTPServer = value
 	case "SMTPPort":

@@ -130,9 +130,13 @@ func GetStatus(c *gin.Context) {
 		"checkin_enabled":             operation_setting.GetCheckinSetting().Enabled,
 		"referral_enabled":            setting.GetReferralSetting().Enabled,
 		"invoice_enabled":             setting.GetInvoiceSetting().Enabled,
+		"email_alias_restriction":     common.EmailAliasRestrictionEnabled,
 	}
 
 	// 根据启用状态注入可选内容
+	if common.EmailDomainRestrictionEnabled {
+		data["email_domain_whitelist"] = common.EmailDomainWhitelist
+	}
 	if cs.ApiInfoEnabled {
 		data["api_info"] = console_setting.GetApiInfo()
 	}
