@@ -65,7 +65,18 @@ type QualityResult struct {
 	RequestID      string `json:"request_id" gorm:"size:128"`
 	JudgeRequestID string `json:"judge_request_id" gorm:"size:128"`
 	Snapshot       string `json:"-" gorm:"size:1048576"`
+	// A manual review replaces Status so counts, timelines and latest status
+	// follow it; AutoStatus keeps the automatic outcome for reverting.
+	AutoStatus string `json:"auto_status" gorm:"size:32"`
+	ReviewNote string `json:"review_note" gorm:"type:text"`
+	ReviewedBy int    `json:"reviewed_by"`
+	ReviewedAt int64  `json:"reviewed_at"`
 }
+
+var ErrQualityResultRunning = errors.New("A running result cannot be reviewed")
+
+// QualityReviewStatuses are the finished outcomes an administrator may assign.
+var QualityReviewStatuses = []string{"passed", "pending", "failed"}
 
 type QualitySnapshot struct {
 	Test  QualityTest  `json:"test"`
@@ -228,5 +239,44 @@ func UpdateQualityTestFlags(id int64, enabled, public *bool) error {
 			updates["public"] = *public
 		}
 		return tx.Model(&test).Updates(updates).Error
+	})
+}
+
+// ReviewQualityResult overrides a finished result's status. Running results are
+// excluded so a manual review never races the worker's final update.
+func ReviewQualityResult(id int64, status, note string, reviewerID int, now int64) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var result QualityResult
+		if err := lockForUpdate(tx).Select("id", "status", "auto_status").First(&result, id).Error; err != nil {
+			return err
+		}
+		if result.Status == "running" {
+			return ErrQualityResultRunning
+		}
+		autoStatus := result.AutoStatus
+		if autoStatus == "" {
+			autoStatus = result.Status
+		}
+		return tx.Model(&QualityResult{}).Where("id = ?", id).Updates(map[string]any{
+			"status": status, "auto_status": autoStatus, "review_note": note,
+			"reviewed_by": reviewerID, "reviewed_at": now,
+		}).Error
+	})
+}
+
+// RevertQualityReview restores the automatic outcome of a reviewed result.
+func RevertQualityReview(id int64) error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var result QualityResult
+		if err := lockForUpdate(tx).Select("id", "status", "auto_status").First(&result, id).Error; err != nil {
+			return err
+		}
+		if result.AutoStatus == "" {
+			return nil
+		}
+		return tx.Model(&QualityResult{}).Where("id = ?", id).Updates(map[string]any{
+			"status": result.AutoStatus, "auto_status": "", "review_note": "",
+			"reviewed_by": 0, "reviewed_at": 0,
+		}).Error
 	})
 }

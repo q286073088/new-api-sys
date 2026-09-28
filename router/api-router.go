@@ -228,6 +228,8 @@ func SetApiRouter(router *gin.Engine) {
 		qualityAdmin.GET("/summary", controller.QualitySummary)
 		qualityAdmin.GET("/results", controller.ListQualityResults)
 		qualityAdmin.GET("/results/:id", controller.GetQualityResult)
+		qualityAdmin.PUT("/results/:id/review", controller.ReviewQualityResult)
+		qualityAdmin.DELETE("/results/:id/review", controller.RevertQualityResultReview)
 		qualityAdmin.PUT("/:id", controller.SaveQualityTest)
 		qualityAdmin.PATCH("/:id", controller.UpdateQualityTestFlags)
 		qualityAdmin.DELETE("/:id", controller.DeleteQualityTest)

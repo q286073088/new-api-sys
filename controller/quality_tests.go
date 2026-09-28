@@ -266,6 +266,9 @@ func publicQualityResult(result *model.QualityResult) {
 	result.RequestID = ""
 	result.JudgeRequestID = ""
 	result.Snapshot = ""
+	// Viewers may see that a result was reviewed, not who reviewed it or why.
+	result.ReviewNote = ""
+	result.ReviewedBy = 0
 }
 
 func ListQualityResults(c *gin.Context) {
@@ -320,6 +323,57 @@ func GetQualityResult(c *gin.Context) {
 		publicQualityResult(&result)
 	}
 	common.ApiSuccess(c, result)
+}
+
+// ReviewQualityResult lets an administrator correct a verdict that the test or
+// judge model got wrong, for example when the judge request itself failed.
+func ReviewQualityResult(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		qualityError(c, 400, "Invalid result ID")
+		return
+	}
+	var review struct {
+		Status string `json:"status"`
+		Note   string `json:"note"`
+	}
+	if err := common.DecodeJson(c.Request.Body, &review); err != nil {
+		qualityError(c, 400, "Invalid review")
+		return
+	}
+	review.Note = strings.TrimSpace(review.Note)
+	if !slices.Contains(model.QualityReviewStatuses, review.Status) || len(review.Note) > 2000 {
+		qualityError(c, 400, "Choose passed, pending or failed, with a note of up to 2000 bytes")
+		return
+	}
+	err = model.ReviewQualityResult(id, review.Status, review.Note, c.GetInt("id"), time.Now().Unix())
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		qualityError(c, 404, "Result not found")
+	case errors.Is(err, model.ErrQualityResultRunning):
+		qualityError(c, 409, err.Error())
+	case err != nil:
+		common.ApiError(c, err)
+	default:
+		common.ApiSuccess(c, nil)
+	}
+}
+
+func RevertQualityResultReview(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		qualityError(c, 400, "Invalid result ID")
+		return
+	}
+	err = model.RevertQualityReview(id)
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		qualityError(c, 404, "Result not found")
+	case err != nil:
+		common.ApiError(c, err)
+	default:
+		common.ApiSuccess(c, nil)
+	}
 }
 
 type qualitySlot struct {

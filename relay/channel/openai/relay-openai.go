@@ -17,6 +17,8 @@ import (
 	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, forceFormat bool, thinkToContent bool) error {
@@ -25,7 +27,7 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 	}
 
 	if !forceFormat && !thinkToContent {
-		return helper.StringData(c, data)
+		return helper.StringData(c, omitEmptyToolCallIdentity(data))
 	}
 
 	var lastStreamResponse dto.ChatCompletionsStreamResponse
@@ -98,6 +100,34 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 	}
 
 	return helper.ObjectData(c, lastStreamResponse)
+}
+
+// omitEmptyToolCallIdentity drops empty-string tool call ids and function names
+// from a pass-through Chat Completions chunk, matching the omitempty output of
+// the formatted path. OpenAI sends them only on the first delta of a call, but
+// some compatible upstreams repeat them as "" on continuation deltas, which
+// clients merging with `delta.name ?? previous.name` treat as a real value.
+func omitEmptyToolCallIdentity(data string) string {
+	if !strings.Contains(data, `"tool_calls"`) {
+		return data
+	}
+	patched := data
+	for i, choice := range gjson.Get(data, "choices").Array() {
+		for j, toolCall := range choice.Get("delta.tool_calls").Array() {
+			for _, field := range []string{"id", "function.name"} {
+				value := toolCall.Get(field)
+				if value.Type != gjson.String || value.Str != "" {
+					continue
+				}
+				next, err := sjson.Delete(patched, fmt.Sprintf("choices.%d.delta.tool_calls.%d.%s", i, j, field))
+				if err != nil {
+					return data
+				}
+				patched = next
+			}
+		}
+	}
+	return patched
 }
 
 func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {

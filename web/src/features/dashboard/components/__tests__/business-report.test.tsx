@@ -33,7 +33,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-test('shows current-week paid and registered user counts in revenue periods', async () => {
+function mockReport(extra: Record<string, unknown> = {}) {
   vi.spyOn(api, 'get').mockResolvedValue({
     data: {
       data: {
@@ -61,15 +61,23 @@ test('shows current-week paid and registered user counts in revenue periods', as
           total_rebate: 3,
         },
         gifts: { amount: 0, quota_orders: 3 },
+        ...extra,
       },
     },
   })
+}
 
+function renderReport() {
   render(
     <QueryClientProvider client={queryClient}>
       <BusinessReport />
     </QueryClientProvider>
   )
+}
+
+test('shows current-week paid and registered user counts in revenue periods', async () => {
+  mockReport()
+  renderReport()
 
   const revenuePeriods = await screen.findByText('Revenue periods')
   const card = revenuePeriods.closest('[data-slot="card"]')
@@ -84,4 +92,48 @@ test('shows current-week paid and registered user counts in revenue periods', as
   expect(within(reportCard).getByText('1,234')).toBeInTheDocument()
   expect(within(reportCard).getByText('5,678')).toBeInTheDocument()
   expect(screen.getByText('Gift orders: 3')).toBeInTheDocument()
+})
+
+test('renders one weekly trend chart per metric when the report includes weekly buckets', async () => {
+  mockReport({
+    weekly_trend: [
+      {
+        week_start: '2026-09-14',
+        registered_users: 12,
+        revenue: 300,
+        orders: 9,
+        paid_users: 6,
+        arppu: 50,
+      },
+      {
+        week_start: '2026-09-21',
+        registered_users: 4,
+        revenue: 80,
+        orders: 3,
+        paid_users: 2,
+        arppu: 40,
+      },
+    ],
+  })
+  renderReport()
+
+  const title = await screen.findByText('Weekly trend')
+  const card = title.closest('[data-slot="card"]') as HTMLElement
+  expect(card).not.toBeNull()
+  for (const metric of [
+    'Weekly registrations',
+    'Weekly paid amount',
+    'Weekly paid orders',
+    'Average paid amount per payer',
+  ]) {
+    expect(within(card).getByRole('region', { name: metric })).toBeVisible()
+  }
+})
+
+test('omits the weekly trend when the report has no weekly buckets', async () => {
+  mockReport()
+  renderReport()
+
+  expect(await screen.findByText('Revenue periods')).toBeInTheDocument()
+  expect(screen.queryByText('Weekly trend')).not.toBeInTheDocument()
 })

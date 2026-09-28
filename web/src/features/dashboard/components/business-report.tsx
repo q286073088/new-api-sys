@@ -14,6 +14,11 @@ import {
 } from '@/components/ui/chart'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { BusinessReportWeeklyTrend } from '@/features/dashboard/components/business-report-weekly-trend'
+import {
+  formatReportMoney as money,
+  type WeeklyTrendPoint,
+} from '@/features/dashboard/lib/business-report'
 import { api } from '@/lib/api'
 import { formatNumber } from '@/lib/format'
 
@@ -27,6 +32,7 @@ type Report = {
   overview: Record<string, number>
   periods: Record<string, number>
   trend: TrendPoint[]
+  weekly_trend?: WeeklyTrendPoint[]
   payment_quality: Record<string, number>
   referral: Record<string, number>
   gifts: Record<string, number>
@@ -44,11 +50,6 @@ type DateRange = {
   start: string
   end: string
 }
-
-const money = (value?: number) =>
-  value == null || Number.isNaN(value)
-    ? '—'
-    : Math.round(value).toLocaleString()
 
 function getShanghaiDate() {
   const parts = new Intl.DateTimeFormat('en-US', {
@@ -123,7 +124,6 @@ export function BusinessReport() {
         )
       ).data.data,
     enabled: rangeIsValid,
-    refetchInterval: 60_000,
   })
 
   const chartConfig = {
@@ -366,6 +366,10 @@ export function BusinessReport() {
           </ChartContainer>
         </CardContent>
       </Card>
+
+      {data.weekly_trend && data.weekly_trend.length > 0 && (
+        <BusinessReportWeeklyTrend points={data.weekly_trend} />
+      )}
     </div>
   )
 }

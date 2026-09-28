@@ -60,6 +60,11 @@ export type QualityResult = {
   duration_ms: number
   request_id: string
   judge_request_id: string
+  // Set when an administrator overrode status; holds the automatic outcome.
+  auto_status: QualityStatus | ''
+  review_note: string
+  reviewed_by: number
+  reviewed_at: number
 }
 export type QualityTokenOption = {
   id: number

@@ -16,10 +16,15 @@ type businessReport struct {
 	Overview       map[string]any   `json:"overview"`
 	Periods        map[string]any   `json:"periods"`
 	Trend          []map[string]any `json:"trend"`
+	WeeklyTrend    []map[string]any `json:"weekly_trend"`
 	PaymentQuality map[string]any   `json:"payment_quality"`
 	Referral       map[string]any   `json:"referral"`
 	Gifts          map[string]any   `json:"gifts"`
 }
+
+// businessReportTrendWeeks is the number of calendar weeks in the weekly trend,
+// counting the current partial week.
+const businessReportTrendWeeks = 12
 
 // businessReportNow lets tests pin calendar boundaries such as week and month starts.
 var businessReportNow = time.Now
@@ -58,6 +63,27 @@ func userCountBetween(start, end time.Time) int64 {
 	return n
 }
 
+// paidUsersBetween counts active accounts with a paid, non-gift top-up in the
+// window; returning payers count once and soft-deleted accounts are excluded.
+func paidUsersBetween(start, end time.Time) int64 {
+	var n int64
+	model.DB.Model(&model.TopUp{}).
+		Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND money > 0 AND complete_time >= ? AND complete_time <= ? AND user_id IN (?)", common.TopUpStatusSuccess, false, start.Unix(), end.Unix(), model.DB.Model(&model.User{}).Select("id")).
+		Distinct("user_id").
+		Count(&n)
+	return n
+}
+
+// activeRevenueBetween sums paid, non-gift top-ups of accounts that are not
+// soft-deleted, matching the population used by paid-user counts.
+func activeRevenueBetween(start, end time.Time) float64 {
+	var revenue float64
+	model.DB.Model(&model.TopUp{}).Select("COALESCE(SUM(money),0)").
+		Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND complete_time >= ? AND complete_time <= ? AND user_id IN (?)", common.TopUpStatusSuccess, false, start.Unix(), end.Unix(), model.DB.Model(&model.User{}).Select("id")).
+		Scan(&revenue)
+	return revenue
+}
+
 func referralStats() (int64, float64, float64) {
 	var registrations int64
 	model.DB.Model(&model.User{}).Where("inviter_id > 0").Count(&registrations)
@@ -88,10 +114,7 @@ func GetBusinessReport(c *gin.Context) {
 		Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND money > 0 AND user_id IN (?)", common.TopUpStatusSuccess, false, model.DB.Model(&model.User{}).Select("id")).
 		Distinct("user_id").
 		Count(&paidUsers)
-	var activeRevenue float64
-	model.DB.Model(&model.TopUp{}).Select("COALESCE(SUM(money),0)").
-		Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND complete_time <= ? AND user_id IN (?)", common.TopUpStatusSuccess, false, now.Unix(), model.DB.Model(&model.User{}).Select("id")).
-		Scan(&activeRevenue)
+	activeRevenue := activeRevenueBetween(time.Unix(0, 0), now)
 	totalUsers := int64(0)
 	model.DB.Model(&model.User{}).Count(&totalUsers)
 	today := now.In(start.Location())
@@ -100,12 +123,7 @@ func GetBusinessReport(c *gin.Context) {
 	dayRevenue, _ := moneyBetween(dayStart, dayEnd)
 	weekStart := dayStart.AddDate(0, 0, -(int(dayStart.Weekday())+6)%7)
 	weekRevenue, _ := moneyBetween(weekStart, dayEnd)
-	// Any active account that paid this week, including returning payers.
-	weekPaidUsers := int64(0)
-	model.DB.Model(&model.TopUp{}).
-		Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND money > 0 AND complete_time >= ? AND complete_time <= ? AND user_id IN (?)", common.TopUpStatusSuccess, false, weekStart.Unix(), dayEnd.Unix(), model.DB.Model(&model.User{}).Select("id")).
-		Distinct("user_id").
-		Count(&weekPaidUsers)
+	weekPaidUsers := paidUsersBetween(weekStart, dayEnd)
 	weekRegisteredUsers := userCountBetween(weekStart, dayEnd)
 	monthStart := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, today.Location())
 	monthRevenue, _ := moneyBetween(monthStart, dayEnd)
@@ -114,6 +132,27 @@ func GetBusinessReport(c *gin.Context) {
 		dayEnd := d.AddDate(0, 0, 1).Add(-time.Nanosecond)
 		r, _ := moneyBetween(d, dayEnd)
 		trend = append(trend, map[string]any{"date": d.Format("2006-01-02"), "revenue": r})
+	}
+	// Weekly buckets follow the Monday-based calendar week and are independent of
+	// the daily trend range. ARPPU uses active payers' revenue, like the overview.
+	weeklyTrend := make([]map[string]any, 0, businessReportTrendWeeks)
+	for i := businessReportTrendWeeks - 1; i >= 0; i-- {
+		bucketStart := weekStart.AddDate(0, 0, -7*i)
+		bucketEnd := bucketStart.AddDate(0, 0, 7).Add(-time.Nanosecond)
+		bucketRevenue, bucketOrders := moneyBetween(bucketStart, bucketEnd)
+		bucketPayers := paidUsersBetween(bucketStart, bucketEnd)
+		arppu := float64(0)
+		if bucketPayers > 0 {
+			arppu = activeRevenueBetween(bucketStart, bucketEnd) / float64(bucketPayers)
+		}
+		weeklyTrend = append(weeklyTrend, map[string]any{
+			"week_start":       bucketStart.Format("2006-01-02"),
+			"registered_users": userCountBetween(bucketStart, bucketEnd),
+			"revenue":          bucketRevenue,
+			"orders":           bucketOrders,
+			"paid_users":       bucketPayers,
+			"arppu":            arppu,
+		})
 	}
 	reg, direct, team := referralStats()
 	// Gift orders carry no payment in Money; their value is the credited quota.
@@ -140,7 +179,7 @@ func GetBusinessReport(c *gin.Context) {
 			return 0
 		}
 		return float64(paidUsers) * 100 / float64(totalUsers)
-	}(), "revenue": revenue}, Periods: periods, Trend: trend, PaymentQuality: map[string]any{"arppu": func() float64 {
+	}(), "revenue": revenue}, Periods: periods, Trend: trend, WeeklyTrend: weeklyTrend, PaymentQuality: map[string]any{"arppu": func() float64 {
 		if paidUsers == 0 {
 			return 0
 		}

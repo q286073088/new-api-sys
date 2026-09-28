@@ -57,7 +57,16 @@ func TestBusinessReportGlobalFieldsAndWeeklyUserCounts(t *testing.T) {
 	t.Cleanup(func() { businessReportNow = previousNow })
 	weekStart := time.Date(2026, 9, 21, 0, 0, 0, 0, loc)
 	oldRangeDay := weekStart.AddDate(0, 0, -10)
+	lastWeekDay := weekStart.AddDate(0, 0, -3)
 
+	type weeklyTrendPoint struct {
+		WeekStart       string  `json:"week_start"`
+		RegisteredUsers int64   `json:"registered_users"`
+		Revenue         float64 `json:"revenue"`
+		Orders          int64   `json:"orders"`
+		PaidUsers       int64   `json:"paid_users"`
+		Arppu           float64 `json:"arppu"`
+	}
 	type reportResponse struct {
 		Success bool `json:"success"`
 		Data    struct {
@@ -79,6 +88,7 @@ func TestBusinessReportGlobalFieldsAndWeeklyUserCounts(t *testing.T) {
 				Date    string  `json:"date"`
 				Revenue float64 `json:"revenue"`
 			} `json:"trend"`
+			WeeklyTrend    []weeklyTrendPoint `json:"weekly_trend"`
 			PaymentQuality struct {
 				Arppu     float64 `json:"arppu"`
 				Arpu      float64 `json:"arpu"`
@@ -127,6 +137,8 @@ func TestBusinessReportGlobalFieldsAndWeeklyUserCounts(t *testing.T) {
 	newUnreferred := createUser("report-new-"+common.GetRandomString(8), today, 0)
 	deletedInvitee := createUser("report-deleted-"+common.GetRandomString(8), today, inviter.Id)
 	newInvitee := createUser("report-invite-"+common.GetRandomString(8), today, inviter.Id)
+	lastWeekPayer := createUser("report-last-week-"+common.GetRandomString(8), lastWeekDay.Unix(), 0)
+	lastWeekDeleted := createUser("report-last-deleted-"+common.GetRandomString(8), lastWeekDay.Unix(), 0)
 	for _, topUp := range []model.TopUp{
 		{UserId: inviter.Id, Money: 15, Status: common.TopUpStatusSuccess, CompleteTime: oldRangeDay.Unix()},
 		{UserId: inviter.Id, Money: 10, Status: common.TopUpStatusSuccess, CompleteTime: today},
@@ -135,11 +147,17 @@ func TestBusinessReportGlobalFieldsAndWeeklyUserCounts(t *testing.T) {
 		{UserId: deletedInvitee.Id, Money: 7, Status: common.TopUpStatusSuccess, CompleteTime: today},
 		{UserId: newInvitee.Id, Amount: int64(2 * common.QuotaPerUnit), PaymentMethod: model.PaymentMethodAdmin, PaymentProvider: model.PaymentProviderAdmin, Status: common.TopUpStatusSuccess, CompleteTime: today, IsGift: true},
 		{UserId: newInvitee.Id, Money: 100, Status: "pending", CompleteTime: today},
+		{UserId: lastWeekPayer.Id, Money: 8, Status: common.TopUpStatusSuccess, CompleteTime: lastWeekDay.Unix()},
+		{UserId: lastWeekPayer.Id, Money: 3, Status: common.TopUpStatusSuccess, CompleteTime: lastWeekDay.Unix()},
+		{UserId: lastWeekDeleted.Id, Money: 6, Status: common.TopUpStatusSuccess, CompleteTime: lastWeekDay.Unix()},
+		// The last second of Sunday belongs to last week, not the current week.
+		{UserId: inviter.Id, Money: 4, Status: common.TopUpStatusSuccess, CompleteTime: weekStart.Unix() - 1},
 	} {
 		topUp.TradeNo = common.GetRandomString(32)
 		require.NoError(t, db.Create(&topUp).Error)
 	}
 	require.NoError(t, db.Delete(&deletedInvitee).Error)
+	require.NoError(t, db.Delete(&lastWeekDeleted).Error)
 	require.NoError(t, db.Create(&model.ReferralReward{
 		UserID: inviter.Id, InviteeID: newInvitee.Id, DirectInviteeID: newInvitee.Id,
 		Level: 1, Quota: int(common.QuotaPerUnit), Status: model.ReferralRewardSettled,
@@ -149,11 +167,11 @@ func TestBusinessReportGlobalFieldsAndWeeklyUserCounts(t *testing.T) {
 	response := runReport(weekStart, now)
 	oldRangeResponse := runReport(oldRangeDay, oldRangeDay)
 	after := response.Data
-	assert.Equal(t, before.Overview.RegisteredUsers+3, after.Overview.RegisteredUsers, "registered user total excludes soft-deleted accounts")
-	assert.Equal(t, before.Overview.PaidUsers+2, after.Overview.PaidUsers, "paid users exclude soft-deleted accounts, gifts and pending top-ups")
-	assert.InDelta(t, before.Overview.Revenue+57, after.Overview.Revenue, 1e-9, "cumulative revenue keeps deleted accounts' payments")
+	assert.Equal(t, before.Overview.RegisteredUsers+4, after.Overview.RegisteredUsers, "registered user total excludes soft-deleted accounts")
+	assert.Equal(t, before.Overview.PaidUsers+3, after.Overview.PaidUsers, "paid users exclude soft-deleted accounts, gifts and pending top-ups")
+	assert.InDelta(t, before.Overview.Revenue+78, after.Overview.Revenue, 1e-9, "cumulative revenue keeps deleted accounts' payments")
 	assert.InDelta(t, float64(after.Overview.PaidUsers)*100/float64(after.Overview.RegisteredUsers), after.Overview.PaidConversion, 1e-9)
-	activeRevenue := before.PaymentQuality.Arppu*float64(before.PaymentQuality.PaidUsers) + 50
+	activeRevenue := before.PaymentQuality.Arppu*float64(before.PaymentQuality.PaidUsers) + 65
 	assert.InDelta(t, activeRevenue/float64(after.PaymentQuality.PaidUsers), after.PaymentQuality.Arppu, 1e-6, "ARPPU uses active payers' revenue only")
 	assert.InDelta(t, activeRevenue/float64(after.Overview.RegisteredUsers), after.PaymentQuality.Arpu, 1e-6, "ARPU uses active users' revenue only")
 	assert.Equal(t, before.Referral.Registrations+1, after.Referral.Registrations, "global referral registrations exclude soft-deleted invitees")
@@ -165,6 +183,29 @@ func TestBusinessReportGlobalFieldsAndWeeklyUserCounts(t *testing.T) {
 	assert.Equal(t, response.Data.Periods, oldRangeResponse.Data.Periods, "revenue period fields are independent of the revenue trend range")
 	assert.Equal(t, response.Data.PaymentQuality, oldRangeResponse.Data.PaymentQuality, "payment quality fields are independent of the revenue trend range")
 	assert.Equal(t, response.Data.Referral, oldRangeResponse.Data.Referral, "referral fields are independent of the revenue trend range")
+	assert.Equal(t, response.Data.WeeklyTrend, oldRangeResponse.Data.WeeklyTrend, "weekly trend is independent of the revenue trend range")
 	assert.Equal(t, response.Data.Gifts, oldRangeResponse.Data.Gifts, "gift fields are independent of the revenue trend range")
 	assert.NotEqual(t, response.Data.Trend, oldRangeResponse.Data.Trend, "only the revenue trend changes with the selected range")
+
+	require.Len(t, after.WeeklyTrend, businessReportTrendWeeks)
+	require.Len(t, before.WeeklyTrend, businessReportTrendWeeks)
+	currentBefore, currentAfter := before.WeeklyTrend[businessReportTrendWeeks-1], after.WeeklyTrend[businessReportTrendWeeks-1]
+	lastBefore, lastAfter := before.WeeklyTrend[businessReportTrendWeeks-2], after.WeeklyTrend[businessReportTrendWeeks-2]
+	assert.Equal(t, "2026-09-21", currentAfter.WeekStart, "the last bucket is the current Monday-based week")
+	assert.Equal(t, "2026-09-14", lastAfter.WeekStart)
+	assert.Equal(t, "2026-07-06", after.WeeklyTrend[0].WeekStart, "buckets run oldest to newest")
+
+	assert.Equal(t, currentBefore.RegisteredUsers+2, currentAfter.RegisteredUsers, "weekly registrations exclude soft-deleted accounts")
+	assert.InDelta(t, currentBefore.Revenue+42, currentAfter.Revenue, 1e-9, "weekly revenue keeps deleted accounts' payments and excludes gifts and pending orders")
+	assert.Equal(t, currentBefore.Orders+4, currentAfter.Orders, "weekly orders count successful non-gift top-ups")
+	assert.Equal(t, currentBefore.PaidUsers+2, currentAfter.PaidUsers, "weekly payers count each active account once")
+	currentActiveRevenue := currentBefore.Arppu*float64(currentBefore.PaidUsers) + 35
+	assert.InDelta(t, currentActiveRevenue/float64(currentAfter.PaidUsers), currentAfter.Arppu, 1e-6, "weekly ARPPU uses active payers' revenue")
+
+	assert.Equal(t, lastBefore.RegisteredUsers+1, lastAfter.RegisteredUsers)
+	assert.InDelta(t, lastBefore.Revenue+21, lastAfter.Revenue, 1e-9, "a payment at Sunday 23:59:59 counts in last week")
+	assert.Equal(t, lastBefore.Orders+4, lastAfter.Orders)
+	assert.Equal(t, lastBefore.PaidUsers+2, lastAfter.PaidUsers)
+	lastActiveRevenue := lastBefore.Arppu*float64(lastBefore.PaidUsers) + 15
+	assert.InDelta(t, lastActiveRevenue/float64(lastAfter.PaidUsers), lastAfter.Arppu, 1e-6)
 }

@@ -20,6 +20,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, Clock, Plus, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { StaticDataTable } from '@/components/data-table'
@@ -40,6 +41,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Switch } from '@/components/ui/switch'
+import { Textarea } from '@/components/ui/textarea'
 import {
   Tooltip,
   TooltipContent,
@@ -135,12 +137,122 @@ function QualityTimeline({
   )
 }
 
-function ResultDetails({ result }: { result: QualityResult }) {
+const reviewStatuses = ['passed', 'pending', 'failed'] as const
+
+// Lets an administrator correct a result the test or judge model got wrong.
+// The reviewed status drives counts and the timeline; reverting restores it.
+function ResultReview(props: {
+  result: QualityResult
+  onReviewed: (result: QualityResult) => void
+}) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const [status, setStatus] = useState<QualityStatus>(
+    props.result.status === 'running' ? 'passed' : props.result.status
+  )
+  const [note, setNote] = useState(props.result.review_note ?? '')
+  const path = `/api/quality-tests/results/${props.result.id}/review`
+  const save = useMutation({
+    mutationFn: () => qualityWrite(path, 'put', { status, note }),
+    onSuccess: () => {
+      toast.success(t('Review saved'))
+      void queryClient.invalidateQueries({ queryKey: ['quality-tests'] })
+      props.onReviewed({
+        ...props.result,
+        status,
+        auto_status: props.result.auto_status || props.result.status,
+        review_note: note.trim(),
+        reviewed_at: Math.floor(Date.now() / 1000),
+      })
+    },
+    onError: (error) => handleServerError(error),
+  })
+  const revert = useMutation({
+    mutationFn: () => qualityWrite(path, 'delete'),
+    onSuccess: () => {
+      toast.success(t('Automatic result restored'))
+      void queryClient.invalidateQueries({ queryKey: ['quality-tests'] })
+      props.onReviewed({
+        ...props.result,
+        status: props.result.auto_status || props.result.status,
+        auto_status: '',
+        review_note: '',
+        reviewed_by: 0,
+        reviewed_at: 0,
+      })
+    },
+    onError: (error) => handleServerError(error),
+  })
+  if (props.result.status === 'running') return null
+  const busy = save.isPending || revert.isPending
+  return (
+    <section
+      aria-label={t('Manual review')}
+      className='space-y-3 rounded-lg border p-3'
+    >
+      <h4 className='text-sm font-medium'>{t('Manual review')}</h4>
+      <div className='space-y-1.5'>
+        <Label htmlFor='quality-review-status'>{t('Reviewed status')}</Label>
+        <NativeSelect
+          id='quality-review-status'
+          value={status}
+          onChange={(event) => setStatus(event.target.value as QualityStatus)}
+        >
+          {reviewStatuses.map((value) => (
+            <option key={value} value={value}>
+              {t(statusLabels[value])}
+            </option>
+          ))}
+        </NativeSelect>
+      </div>
+      <div className='space-y-1.5'>
+        <Label htmlFor='quality-review-note'>{t('Review note')}</Label>
+        <Textarea
+          id='quality-review-note'
+          rows={2}
+          maxLength={2000}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+        />
+        <p className='text-muted-foreground text-xs'>
+          {t('Only administrators can see review notes.')}
+        </p>
+      </div>
+      <div className='flex justify-end gap-2'>
+        {props.result.auto_status && (
+          <Button
+            variant='outline'
+            disabled={busy}
+            onClick={() => revert.mutate()}
+          >
+            {t('Restore automatic result')}
+          </Button>
+        )}
+        <Button disabled={busy} onClick={() => save.mutate()}>
+          {t('Save review')}
+        </Button>
+      </div>
+    </section>
+  )
+}
+
+function ResultDetails(props: {
+  result: QualityResult
+  admin: boolean
+  onReviewed: (result: QualityResult) => void
+}) {
+  const { t } = useTranslation()
+  const result = props.result
   return (
     <div className='space-y-4'>
       <div className='flex flex-wrap items-center gap-3'>
         <QualityStatusBadge status={result.status} />
+        {result.auto_status && (
+          <Badge variant='secondary'>
+            {t('Manually reviewed')} · {t('Automatic result')}:{' '}
+            {t(statusLabels[result.auto_status])}
+          </Badge>
+        )}
         <span>
           {result.model} · {result.group}
         </span>
@@ -176,6 +288,13 @@ function ResultDetails({ result }: { result: QualityResult }) {
           {t('Request ID')}: {result.request_id}
           {result.judge_request_id && ` / ${result.judge_request_id}`}
         </p>
+      )}
+      {props.admin && (
+        <ResultReview
+          key={`${result.id}-${result.reviewed_at}`}
+          result={result}
+          onReviewed={props.onReviewed}
+        />
       )}
     </div>
   )
@@ -684,7 +803,13 @@ function QualityContent({ admin }: { admin: boolean }) {
             <DialogTitle>{t('Test result')}</DialogTitle>
             <DialogDescription>{detail?.name}</DialogDescription>
           </DialogHeader>
-          {detail && <ResultDetails result={detail} />}
+          {detail && (
+            <ResultDetails
+              result={detail}
+              admin={admin}
+              onReviewed={setDetail}
+            />
+          )}
         </DialogContent>
       </Dialog>
       <ConfirmDialog
