@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/tidwall/gjson"
 )
 
 type qualityTestHandler struct{ relay http.Handler }
@@ -119,11 +120,29 @@ type qualityVerdict struct {
 
 func parseQualityVerdict(answer string) (qualityVerdict, error) {
 	var verdict qualityVerdict
-	if err := common.UnmarshalJsonStr(answer, &verdict); err != nil {
-		return verdict, errors.New("Invalid judge response")
+	answer = strings.TrimSpace(answer)
+	// Accept a single fenced JSON response, but never guess a verdict from
+	// surrounding prose or choose between multiple JSON objects.
+	if fenced, ok := strings.CutPrefix(answer, "```"); ok {
+		language, content, hasLine := strings.Cut(fenced, "\n")
+		language = strings.TrimSpace(language)
+		if hasLine && (language == "" || strings.EqualFold(language, "json")) {
+			if content, closed := strings.CutSuffix(strings.TrimSpace(content), "```"); closed {
+				answer = strings.TrimSpace(content)
+			}
+		}
 	}
-	if (verdict.Verdict != "correct" && verdict.Verdict != "incorrect" && verdict.Verdict != "uncertain") || strings.TrimSpace(verdict.Reason) == "" || len(verdict.Reason) > 16384 {
-		return verdict, errors.New("Invalid judge response")
+	if err := common.UnmarshalJsonStr(answer, &verdict); err != nil {
+		return verdict, errors.New("Invalid judge response: expected a JSON object with string fields verdict and reason")
+	}
+	if verdict.Verdict != "correct" && verdict.Verdict != "incorrect" && verdict.Verdict != "uncertain" {
+		return verdict, errors.New("Invalid judge response: verdict must be correct, incorrect, or uncertain")
+	}
+	if strings.TrimSpace(verdict.Reason) == "" {
+		return verdict, errors.New("Invalid judge response: reason must be non-empty")
+	}
+	if len(verdict.Reason) > 16384 {
+		return verdict, errors.New("Invalid judge response: reason exceeds 16384 bytes")
 	}
 	return verdict, nil
 }
@@ -227,8 +246,12 @@ func (h *qualityTestHandler) call(ctx context.Context, target model.QualityTarge
 	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 	ctx = common.WithQualityRequest(ctx, common.QualityRequest{Group: target.Group, ResultID: resultID, Stage: stage})
+	maxOutputTokens := 4096
+	if stage == "judge" {
+		maxOutputTokens = 258000
+	}
 	path := "/v1/chat/completions"
-	payload := map[string]any{"model": target.Model, "stream": false, "max_completion_tokens": 4096}
+	payload := map[string]any{"model": target.Model, "stream": false, "max_completion_tokens": maxOutputTokens}
 	messages := []map[string]string{}
 	if system != "" {
 		messages = append(messages, map[string]string{"role": "system", "content": system})
@@ -237,7 +260,7 @@ func (h *qualityTestHandler) call(ctx context.Context, target model.QualityTarge
 	payload["messages"] = messages
 	if target.Endpoint == "responses" {
 		path = "/v1/responses"
-		payload = map[string]any{"model": target.Model, "stream": false, "max_output_tokens": 4096, "input": prompt}
+		payload = map[string]any{"model": target.Model, "stream": false, "max_output_tokens": maxOutputTokens, "input": prompt}
 		if system != "" {
 			payload["instructions"] = system
 		}
@@ -268,6 +291,20 @@ func (h *qualityTestHandler) call(ctx context.Context, target model.QualityTarge
 	}
 	if err := detectErrorFromTestResponseBody(response.body.Bytes()); err != nil {
 		return "", requestID, errors.New("Model returned an error")
+	}
+	if stage == "judge" {
+		completion := gjson.ParseBytes(response.body.Bytes())
+		finishReason := completion.Get("choices.0.finish_reason").String()
+		incompleteReason := completion.Get("incomplete_details.reason").String()
+		if finishReason == "length" || incompleteReason == "max_output_tokens" {
+			return "", requestID, errors.New("Judge response was truncated: output token limit reached")
+		}
+		if finishReason == "content_filter" || incompleteReason == "content_filter" {
+			return "", requestID, errors.New("Judge response was blocked by a content filter")
+		}
+		if status := completion.Get("status").String(); status != "" && status != "completed" {
+			return "", requestID, errors.New("Judge response did not complete")
+		}
 	}
 	output := captureChannelTestOutput(prompt, response.body.Bytes())
 	if output.OutputTruncated {

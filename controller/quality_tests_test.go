@@ -124,6 +124,9 @@ func TestQualityExecutionAndJudgement(t *testing.T) {
 	}{
 		{"exact normalized", "  42\r\n", "", "passed", "", "chat", 200, 1},
 		{"semantic", "The answer is 42", `{"verdict":"correct","reason":"Equivalent answer"}`, "passed", "", "chat", 200, 2},
+		{"fenced chat judge", "The answer is 42", "```json\n{\"verdict\":\"correct\",\"reason\":\"Equivalent answer\"}\n```", "passed", "", "chat", 200, 2},
+		{"fenced responses judge", "The answer is 42", "```\n{\"verdict\":\"correct\",\"reason\":\"Equivalent answer\"}\n```", "passed", "", "responses", 200, 2},
+		{"fenced incorrect judge", "41", "```json\n{\"verdict\":\"incorrect\",\"reason\":\"Incorrect calculation\"}\n```", "pending", "", "chat", 200, 2},
 		{"incorrect", "41", `{"verdict":"incorrect","reason":"Incorrect calculation"}`, "pending", "", "chat", 200, 2},
 		{"uncertain", "Maybe", `{"verdict":"uncertain","reason":"Insufficient evidence"}`, "pending", "", "chat", 200, 2},
 		{"invalid judge", "41", "correct", "pending", "judge", "chat", 200, 2},
@@ -147,6 +150,17 @@ func TestQualityExecutionAndJudgement(t *testing.T) {
 				assert.True(t, ok)
 				assert.Equal(t, "vip", metadata.Group)
 				assert.NotEmpty(t, r.Header.Get("Authorization"))
+				requestBody, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				tokenField := "max_completion_tokens"
+				if tc.endpoint == "responses" {
+					tokenField = "max_output_tokens"
+				}
+				wantMaxTokens := int64(4096)
+				if metadata.Stage == "judge" {
+					wantMaxTokens = 258000
+				}
+				assert.Equal(t, wantMaxTokens, gjson.GetBytes(requestBody, tokenField).Int())
 				answer := tc.answer
 				if calls == 2 {
 					answer = tc.judge
@@ -170,6 +184,67 @@ func TestQualityExecutionAndJudgement(t *testing.T) {
 			assert.Equal(t, tc.stage, stored.FailureStage)
 			assert.Equal(t, tc.calls, calls)
 			assert.NotZero(t, stored.FinishedAt)
+		})
+	}
+}
+
+func TestParseQualityVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer, verdict, errorText string
+	}{
+		{"plain JSON", `{"verdict":"correct","reason":"Equivalent"}`, "correct", ""},
+		{"JSON fence", " \n```json\r\n{\"verdict\":\"correct\",\"reason\":\"Equivalent\"}\r\n```\n", "correct", ""},
+		{"plain fence", "```\n{\"verdict\":\"uncertain\",\"reason\":\"Insufficient evidence\"}\n```", "uncertain", ""},
+		{"truncated JSON", `{"verdict":"correct","reason":"Equivalent`, "", "expected a JSON object"},
+		{"surrounding prose", `Here is the result: {"verdict":"correct","reason":"Equivalent"}`, "", "expected a JSON object"},
+		{"multiple objects", `{"verdict":"correct","reason":"Equivalent"} {"verdict":"incorrect","reason":"Different"}`, "", "expected a JSON object"},
+		{"missing verdict", `{"reason":"Equivalent"}`, "", "verdict must be"},
+		{"unknown verdict", `{"verdict":"yes","reason":"Equivalent"}`, "", "verdict must be"},
+		{"missing reason", `{"verdict":"correct"}`, "", "reason must be non-empty"},
+		{"blank reason", `{"verdict":"correct","reason":"  "}`, "", "reason must be non-empty"},
+		{"long reason", `{"verdict":"correct","reason":"` + strings.Repeat("a", 16385) + `"}`, "", "reason exceeds"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			verdict, err := parseQualityVerdict(tc.answer)
+			if tc.errorText != "" {
+				require.ErrorContains(t, err, "Invalid judge response: "+tc.errorText)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.verdict, verdict.Verdict)
+			assert.NotEmpty(t, verdict.Reason)
+		})
+	}
+}
+
+func TestQualityJudgeResponseCompletion(t *testing.T) {
+	_, target := qualityFixture(t, false)
+	for _, tc := range []struct {
+		name, body, errorText string
+	}{
+		{"chat completed", `{"choices":[{"message":{"content":"judge text"},"finish_reason":"stop"}]}`, ""},
+		{"chat length", `{"choices":[{"message":{"content":"judge text"},"finish_reason":"length"}]}`, "Judge response was truncated"},
+		{"chat filtered", `{"choices":[{"message":{"content":"judge text"},"finish_reason":"content_filter"}]}`, "Judge response was blocked by a content filter"},
+		{"responses completed", `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"judge text"}]}]}`, ""},
+		{"responses length", `{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[]}`, "Judge response was truncated"},
+		{"responses incomplete", `{"status":"incomplete","incomplete_details":{"reason":"content_filter"},"output":[]}`, "Judge response was blocked by a content filter"},
+		{"responses unfinished", `{"status":"in_progress","output":[]}`, "Judge response did not complete"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := qualityTestHandler{relay: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set(common.RequestIdKey, "judge-request")
+				_, err := io.WriteString(w, tc.body)
+				assert.NoError(t, err)
+			})}
+			answer, requestID, err := h.call(context.Background(), target, 1, "judge", "Evaluate", "question")
+			assert.Equal(t, "judge-request", requestID)
+			if tc.errorText != "" {
+				require.ErrorContains(t, err, tc.errorText)
+				assert.Empty(t, answer)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, "judge text", answer)
 		})
 	}
 }
