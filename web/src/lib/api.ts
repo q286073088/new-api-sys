@@ -58,6 +58,7 @@ export async function getUserModels(): Promise<{
 }
 
 export async function getUserGroups(): Promise<{
+  group_names?: Record<string, string>
   success: boolean
   message?: string
   data?: Record<string, { desc: string; ratio: number | string }>

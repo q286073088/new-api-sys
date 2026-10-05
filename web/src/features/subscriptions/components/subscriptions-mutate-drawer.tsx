@@ -62,6 +62,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import { useGroupLabel } from '@/context/group-names'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
 import { handleServerError } from '@/lib/handle-server-error'
 
@@ -95,6 +96,7 @@ export function SubscriptionsMutateDrawer({
   currentRow,
 }: Props) {
   const { t } = useTranslation()
+  const groupLabel = useGroupLabel()
   const isEdit = !!currentRow?.plan?.id
   const { triggerRefresh } = useSubscriptions()
   const { meta: currencyMeta } = getCurrencyDisplay()
@@ -410,7 +412,7 @@ export function SubscriptionsMutateDrawer({
                             { value: '__none__', label: t('No Upgrade') },
                             ...groupOptions.map((g) => ({
                               value: g,
-                              label: g,
+                              label: groupLabel(g),
                             })),
                           ]}
                           onValueChange={(v) =>
@@ -441,7 +443,7 @@ export function SubscriptionsMutateDrawer({
                             },
                             ...groupOptions.map((g) => ({
                               value: g,
-                              label: g,
+                              label: groupLabel(g),
                             })),
                           ]}
                           onValueChange={(v) =>

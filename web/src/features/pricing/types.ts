@@ -122,6 +122,7 @@ export type ModelCapability =
   | 'embeddings'
 
 export type PricingData = {
+  group_names?: Record<string, string>
   success: boolean
   message?: string
   data: PricingModel[]

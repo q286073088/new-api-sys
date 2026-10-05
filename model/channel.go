@@ -37,7 +37,7 @@ type Channel struct {
 	Balance            float64 `json:"balance"` // in USD
 	BalanceUpdatedTime int64   `json:"balance_updated_time" gorm:"bigint"`
 	Models             string  `json:"models"`
-	Group              string  `json:"group" gorm:"type:varchar(64);default:'default'"`
+	Group              string  `json:"group" gorm:"type:text"`
 	UsedQuota          int64   `json:"used_quota" gorm:"bigint;default:0"`
 	ModelMapping       *string `json:"model_mapping" gorm:"type:text"`
 	//MaxInputTokens     *int    `json:"max_input_tokens" gorm:"default:0"`
@@ -587,6 +587,15 @@ func (channel *Channel) Insert() error {
 	}
 	err = channel.AddAbilities(nil)
 	return err
+}
+
+// TEXT columns cannot have defaults on MySQL 5.7. Keep the existing creation
+// default in the model so single and batch inserts behave identically.
+func (channel *Channel) BeforeCreate(_ *gorm.DB) error {
+	if channel.Group == "" {
+		channel.Group = "default"
+	}
+	return nil
 }
 
 func (channel *Channel) Update() error {

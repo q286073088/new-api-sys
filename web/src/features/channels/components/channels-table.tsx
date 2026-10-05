@@ -42,6 +42,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useGroupLabel } from '@/context/group-names'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -89,6 +90,7 @@ function isDisabledChannelRow(channel: Channel) {
 
 export function ChannelsTable() {
   const { t } = useTranslation()
+  const groupLabel = useGroupLabel()
   const {
     enableTagMode,
     idSort,
@@ -212,10 +214,10 @@ export function ChannelsTable() {
   const groupOptions = useMemo(
     () =>
       (groupsData?.data || []).map((g) => ({
-        label: g,
+        label: groupLabel(g),
         value: g,
       })),
-    [groupsData]
+    [groupsData, groupLabel]
   )
 
   // Fetch channels data

@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
@@ -117,7 +118,7 @@ func TestChannelTestPromptAndResponseLog(t *testing.T) {
 	constant.StreamingTimeout = 30
 	t.Cleanup(func() { constant.StreamingTimeout = previousTimeout })
 	db := setupChannelProbeTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.PerfMetric{}))
 	withTieredBillingConfig(t, map[string]string{"gpt-4o-mini": "tiered_expr"}, map[string]string{"gpt-4o-mini": "p + c"})
 	monitor := operation_setting.GetMonitorSetting()
 	previous := *monitor
@@ -168,7 +169,9 @@ func TestChannelTestPromptAndResponseLog(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			defer upstream.Close()
-			channel := &model.Channel{Name: tc.name, Type: tc.channelType, Key: "test-key", BaseURL: common.GetPointer(upstream.URL), Models: "gpt-4o-mini", Group: "default", Status: common.ChannelStatusEnabled}
+			groupPrefix := "probe-" + common.GetUUID()
+			groups := []string{groupPrefix + "-a", groupPrefix + "-b"}
+			channel := &model.Channel{Name: tc.name, Type: tc.channelType, Key: "test-key", BaseURL: common.GetPointer(upstream.URL), Models: "gpt-4o-mini", Group: groups[0] + ", " + groups[1] + "," + groups[0] + ", ,", Status: common.ChannelStatusEnabled}
 			if tc.channelType == constant.ChannelTypeCodex {
 				channel.Key = `{"access_token":"test-key","account_id":"test-account"}`
 			}
@@ -181,6 +184,23 @@ func TestChannelTestPromptAndResponseLog(t *testing.T) {
 			} else {
 				require.Error(t, result.localErr)
 				wantOutput, wantType = "", model.LogTypeError
+			}
+			metrics, err := perfmetrics.QuerySummaryAll(24, groups)
+			require.NoError(t, err)
+			if tc.status == 200 {
+				require.Len(t, metrics.Models, 1, "successful channel tests must reach the model square")
+				assert.Equal(t, "gpt-4o-mini", metrics.Models[0].ModelName)
+				assert.EqualValues(t, 2, metrics.Models[0].RequestCount, "one sample per distinct channel group")
+				assert.Equal(t, 100.0, metrics.Models[0].SuccessRate)
+				require.Len(t, metrics.Models[0].RecentSuccessSeries, 1)
+				for _, group := range groups {
+					detail, err := perfmetrics.Query(perfmetrics.QueryParams{Model: "gpt-4o-mini", Group: group, Hours: 24})
+					require.NoError(t, err)
+					require.Len(t, detail.Groups, 1)
+					assert.Equal(t, 100.0, detail.Groups[0].SuccessRate)
+				}
+			} else {
+				assert.Empty(t, metrics.Models, "failed probes must not affect model square statistics")
 			}
 			var logs []model.Log
 			require.NoError(t, model.LOG_DB.Where("channel_id = ?", channel.Id).Find(&logs).Error)

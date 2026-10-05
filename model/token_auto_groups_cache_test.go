@@ -4,12 +4,16 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestTokenAutoGroupsRoundTripThroughRedisHashCache(t *testing.T) {
 	useUserCacheMiniRedis(t)
+	originalNames, err := common.Marshal(setting.GetGroupNames())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, setting.UpdateGroupNames(string(originalNames))) })
 	token := Token{
 		Id:         42,
 		UserId:     7,
@@ -26,6 +30,11 @@ func TestTokenAutoGroupsRoundTripThroughRedisHashCache(t *testing.T) {
 	groups, err := cached.GetAutoGroups()
 	require.NoError(t, err)
 	assert.Equal(t, []string{"vip", "default"}, groups)
+	require.NoError(t, setting.UpdateGroupNames(`{"vip":"Premium"}`))
+	cached, err = GetTokenByKey(token.Key, false)
+	require.NoError(t, err)
+	assert.Equal(t, "auto", cached.Group)
+	assert.JSONEq(t, `["vip","default"]`, cached.AutoGroups)
 }
 
 func TestTokenUpdateSynchronouslyNarrowsPreheatedAutoGroupsCache(t *testing.T) {

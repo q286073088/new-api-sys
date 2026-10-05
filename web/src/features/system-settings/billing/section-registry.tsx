@@ -25,8 +25,8 @@ import { PaymentSettingsSection } from '../integrations/payment-settings-section
 import { RatioSettingsCard } from '../models/ratio-settings-card'
 import type { BillingSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
-import { ReferralSettingsSection } from './referral-settings-section'
 import { InvoiceSettingsSection } from './invoice-settings-section'
+import { ReferralSettingsSection } from './referral-settings-section'
 
 const getModelDefaults = (settings: BillingSettings) => ({
   ModelPrice: settings.ModelPrice,
@@ -45,6 +45,7 @@ const getModelDefaults = (settings: BillingSettings) => ({
 
 const getGroupDefaults = (settings: BillingSettings) => ({
   TopupGroupRatio: settings.TopupGroupRatio,
+  GroupNames: settings.GroupNames ?? '{}',
   GroupRatio: settings.GroupRatio,
   UserUsableGroups: settings.UserUsableGroups,
   GroupGroupRatio: settings.GroupGroupRatio,
@@ -72,7 +73,9 @@ const BILLING_SECTIONS = [
   {
     id: 'invoices',
     titleKey: '发票设置',
-    build: (settings: BillingSettings) => <InvoiceSettingsSection defaultValue={settings.InvoiceSetting} />,
+    build: (settings: BillingSettings) => (
+      <InvoiceSettingsSection defaultValue={settings.InvoiceSetting} />
+    ),
   },
   {
     id: 'quota',

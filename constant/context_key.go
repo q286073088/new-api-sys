@@ -70,6 +70,10 @@ const (
 	ContextKeyIsStream             ContextKey = "is_stream"
 	ContextKeyResponseStreamStatus ContextKey = "response_stream_status"
 
+	// ContextKeyResponseBodyWritten marks a buffered response whose entire body
+	// was written successfully, before the caller finishes request bookkeeping.
+	ContextKeyResponseBodyWritten ContextKey = "response_body_written"
+
 	// ContextKeyAuditLogged marks that the current request has already recorded
 	// a manage/operation audit log inside the handler. When set, the admin-audit
 	// fallback in authHelper (finishAdminAudit) skips its record to avoid

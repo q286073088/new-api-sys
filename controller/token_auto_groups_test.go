@@ -9,12 +9,85 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestGroupRenamePreservesRoutingBillingAndVisibility(t *testing.T) {
+	configureTokenAutoGroupsTest(t, "5", `["default","vip"]`)
+	user := setupTokenAutoGroupsControllerTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.Channel{}, &model.Ability{}))
+	oldNames, err := common.Marshal(setting.GetGroupNames())
+	require.NoError(t, err)
+	oldOverrides := ratio_setting.GroupGroupRatio2JSONString()
+	oldTopup := common.TopupGroupRatio2JSONString()
+	oldMemory := common.MemoryCacheEnabled
+	common.OptionMapRWMutex.Lock()
+	oldOptions := common.OptionMap
+	common.OptionMap = make(map[string]string)
+	common.OptionMapRWMutex.Unlock()
+	common.MemoryCacheEnabled = true
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = oldOptions
+		common.OptionMapRWMutex.Unlock()
+		require.NoError(t, setting.UpdateGroupNames(string(oldNames)))
+		require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(oldOverrides))
+		require.NoError(t, common.UpdateTopupGroupRatioByJSONString(oldTopup))
+		common.MemoryCacheEnabled = oldMemory
+		model.InitChannelCache()
+	})
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"default":{"vip":0.7}}`))
+	require.NoError(t, common.UpdateTopupGroupRatioByJSONString(`{"vip":1.2}`))
+	token := seedToken(t, model.DB, user.Id, "rename-test", "rename-test-key")
+	token.Group = "vip"
+	require.NoError(t, token.SetAutoGroups([]string{"vip", "default"}))
+	require.NoError(t, model.DB.Save(token).Error)
+	channel := &model.Channel{Name: "rename-channel", Group: "vip,default", Models: "rename-model", Status: common.ChannelStatusEnabled, Type: 1, Key: "test"}
+	require.NoError(t, channel.Insert())
+	model.InitChannelCache()
+	before, err := model.GetRandomSatisfiedChannel("vip", "rename-model", 0, nil)
+	require.NoError(t, err)
+	require.NotNil(t, before)
+
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPatch, "/api/option/group_settings", map[string]any{"options": map[string]string{"GroupNames": `{"vip":"Premium","private":"Other user's group"}`}}, user.Id)
+	UpdateGroupSettings(ctx)
+	require.True(t, decodeAPIResponse(t, recorder).Success, recorder.Body.String())
+	assert.Equal(t, "Premium", setting.GetGroupName("vip"))
+	assert.True(t, ratio_setting.ContainsGroupRatio("vip"))
+	assert.False(t, ratio_setting.ContainsGroupRatio("Premium"))
+	assert.Equal(t, 0.7, service.GetUserGroupRatio("default", "vip"))
+	assert.Equal(t, 1.2, common.GetTopupGroupRatio("vip"))
+	assert.Equal(t, []string{"default", "vip"}, service.GetUserAutoGroup("default"))
+	var loaded model.Token
+	require.NoError(t, model.DB.Where(&model.Token{Key: token.Key}).First(&loaded).Error)
+	assert.Equal(t, "vip", loaded.Group)
+	assert.JSONEq(t, `["vip","default"]`, loaded.AutoGroups)
+	after, err := model.GetRandomSatisfiedChannel("vip", "rename-model", 0, nil)
+	require.NoError(t, err)
+	require.NotNil(t, after)
+	assert.Equal(t, before.Id, after.Id)
+
+	// A name is metadata, never a new permission or a routing alias.
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default"}`))
+	getCtx, getRecorder := newAuthenticatedContext(t, http.MethodGet, "/api/user/self/groups", nil, user.Id)
+	GetUserGroups(getCtx)
+	var response struct {
+		Success bool              `json:"success"`
+		Data    map[string]any    `json:"data"`
+		Names   map[string]string `json:"group_names"`
+	}
+	require.NoError(t, common.Unmarshal(getRecorder.Body.Bytes(), &response))
+	require.True(t, response.Success, getRecorder.Body.String())
+	assert.Equal(t, "Premium", response.Names["vip"])
+	assert.NotContains(t, response.Data, "vip")
+	assert.NotContains(t, response.Data, "Premium")
+	assert.NotContains(t, response.Names, "private")
+}
 
 func configureTokenAutoGroupsTest(t *testing.T, maxCount string, autoGroups string) {
 	t.Helper()

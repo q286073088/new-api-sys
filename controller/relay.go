@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -131,7 +132,14 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			resultErr = types.NewError(fmt.Errorf("relay panic: %v", recovered), types.ErrorCodeBadResponse)
 		}
 		if relayFormat != types.RelayFormatOpenAIRealtime {
-			perfmetrics.RecordRelayResult(c.Request.Context(), relayInfo, resultErr)
+			metricsCtx := c.Request.Context()
+			if !relayInfo.IsStream && resultErr == nil && common.GetContextKeyBool(c, constant.ContextKeyResponseBodyWritten) {
+				// A client can close after receiving the complete buffered body,
+				// while settlement/logging is still running. That late cancellation
+				// must not erase a completed response from model health metrics.
+				metricsCtx = context.WithoutCancel(metricsCtx)
+			}
+			perfmetrics.RecordRelayResult(metricsCtx, relayInfo, resultErr)
 		}
 		if recovered != nil {
 			panic(recovered)

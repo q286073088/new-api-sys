@@ -63,6 +63,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
+import { useGroupLabel } from '@/context/group-names'
 import {
   ADMIN_PERMISSION_ACTIONS,
   ADMIN_PERMISSION_RESOURCES,
@@ -109,6 +110,7 @@ export function UsersMutateDrawer({
   currentRow,
 }: UsersMutateDrawerProps) {
   const { t } = useTranslation()
+  const groupLabel = useGroupLabel()
   const isUpdate = !!currentRow
   const { triggerRefresh } = useUsers()
   const currentUser = useAuthStore((s) => s.auth.user)
@@ -360,14 +362,30 @@ export function UsersMutateDrawer({
                 <SideDrawerSection>
                   <h3 className='text-sm font-medium'>{t('Group & Quota')}</h3>
 
-                  <FormField control={form.control} name='inviter_id' render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>邀请人用户 ID</FormLabel>
-                      <FormControl><Input type='number' min={0} step={1} value={field.value ?? 0} onChange={(event) => field.onChange(Number(event.target.value))} /></FormControl>
-                      <FormDescription>填 0 表示无邀请人。已有推荐奖励不受影响。</FormDescription>
-                      <FormMessage />
-                    </FormItem>
-                  )} />
+                  <FormField
+                    control={form.control}
+                    name='inviter_id'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>邀请人用户 ID</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            min={0}
+                            step={1}
+                            value={field.value ?? 0}
+                            onChange={(event) =>
+                              field.onChange(Number(event.target.value))
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          填 0 表示无邀请人。已有推荐奖励不受影响。
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
 
                   <FormField
                     control={form.control}
@@ -379,7 +397,7 @@ export function UsersMutateDrawer({
                           <Combobox
                             options={groups.map((group) => ({
                               value: group,
-                              label: group,
+                              label: groupLabel(group),
                             }))}
                             onValueChange={field.onChange}
                             value={field.value}

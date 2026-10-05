@@ -247,6 +247,7 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.PATCH("/request_policy", controller.UpdateRequestPolicy)
 			optionRoute.PATCH("/node_channel_policies", controller.UpdateNodeChannelPolicies)
 			optionRoute.PUT("/", controller.UpdateOption)
+			optionRoute.PATCH("/group_settings", controller.UpdateGroupSettings)
 			optionRoute.PUT("/passkey/domains", controller.UpdatePasskeyDomains)
 			optionRoute.GET("/model_pricing", controller.GetModelPricingConfig)
 			optionRoute.PATCH("/model_pricing", controller.UpdateModelPricingConfig)

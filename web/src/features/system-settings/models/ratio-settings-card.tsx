@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -37,6 +37,8 @@ import {
 } from '@/features/model-pricing/api'
 import { pricingOptions } from '@/features/model-pricing/pricing'
 import { handleServerError } from '@/lib/handle-server-error'
+import { api } from '@/lib/http-client'
+import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { SettingsPageTitleStatusPortal } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
@@ -132,6 +134,7 @@ const createModelSchema = (t: Translate) =>
 
 const createGroupSchema = (t: Translate) =>
   z.object({
+    GroupNames: createJsonStringField(t),
     GroupRatio: createJsonStringField(t),
     TopupGroupRatio: createJsonStringField(t),
     UserUsableGroups: createJsonStringField(t),
@@ -242,6 +245,7 @@ export function RatioSettingsCard({
   )
 
   const groupNormalizedDefaults = useRef({
+    GroupNames: normalizeJsonString(groupDefaults.GroupNames ?? '{}'),
     GroupRatio: normalizeJsonString(groupDefaults.GroupRatio),
     TopupGroupRatio: normalizeJsonString(groupDefaults.TopupGroupRatio),
     UserUsableGroups: normalizeJsonString(groupDefaults.UserUsableGroups),
@@ -282,6 +286,7 @@ export function RatioSettingsCard({
     mode: 'onChange',
     defaultValues: {
       ...groupDefaults,
+      GroupNames: formatJsonForTextarea(groupDefaults.GroupNames ?? '{}'),
       GroupRatio: formatJsonForTextarea(groupDefaults.GroupRatio),
       TopupGroupRatio: formatJsonForTextarea(groupDefaults.TopupGroupRatio),
       UserUsableGroups: formatJsonForTextarea(groupDefaults.UserUsableGroups),
@@ -332,6 +337,7 @@ export function RatioSettingsCard({
 
   useEffect(() => {
     groupNormalizedDefaults.current = {
+      GroupNames: normalizeJsonString(groupDefaults.GroupNames ?? '{}'),
       GroupRatio: normalizeJsonString(groupDefaults.GroupRatio),
       TopupGroupRatio: normalizeJsonString(groupDefaults.TopupGroupRatio),
       UserUsableGroups: normalizeJsonString(groupDefaults.UserUsableGroups),
@@ -346,6 +352,7 @@ export function RatioSettingsCard({
 
     groupForm.reset({
       ...groupDefaults,
+      GroupNames: formatJsonForTextarea(groupDefaults.GroupNames ?? '{}'),
       GroupRatio: formatJsonForTextarea(groupDefaults.GroupRatio),
       TopupGroupRatio: formatJsonForTextarea(groupDefaults.TopupGroupRatio),
       UserUsableGroups: formatJsonForTextarea(groupDefaults.UserUsableGroups),
@@ -407,9 +414,24 @@ export function RatioSettingsCard({
     [t, updateOption, pricingBaseline, savePricing, pricingQuery]
   )
 
+  const groupQueryClient = useQueryClient()
+  const saveGroups = useMutation({
+    mutationFn: async (options: Record<string, string>) => {
+      const response = await api.patch('/api/option/group_settings', {
+        options,
+      })
+      return requireServerSuccess(response.data)
+    },
+    onSuccess: async () => {
+      await groupQueryClient.invalidateQueries()
+      toast.success(t('Setting updated successfully'))
+    },
+  })
+
   const saveGroupRatios = useCallback(
     async (values: GroupFormValues) => {
       const normalized = {
+        GroupNames: normalizeJsonString(values.GroupNames ?? '{}'),
         GroupRatio: normalizeJsonString(values.GroupRatio),
         TopupGroupRatio: normalizeJsonString(values.TopupGroupRatio),
         UserUsableGroups: normalizeJsonString(values.UserUsableGroups),
@@ -434,14 +456,24 @@ export function RatioSettingsCard({
         (key) => normalized[key] !== groupNormalizedDefaults.current[key]
       )
 
-      for (const key of updates) {
-        const apiKey = apiKeyMap[key] || key
-        await updateOption.mutateAsync({ key: apiKey, value: normalized[key] })
-      }
+      try {
+        if (updates.length > 0) {
+          await saveGroups.mutateAsync(
+            Object.fromEntries(
+              updates.map((key) => [
+                apiKeyMap[key] || key,
+                String(normalized[key]),
+              ])
+            )
+          )
+        }
 
-      groupNormalizedDefaults.current = normalized
+        groupNormalizedDefaults.current = normalized
+      } catch (error) {
+        handleServerError(error)
+      }
     },
-    [updateOption]
+    [saveGroups]
   )
 
   const handleResetRatios = useCallback(() => {
@@ -513,7 +545,7 @@ export function RatioSettingsCard({
         <GroupRatioForm
           form={groupForm}
           onSave={saveGroupRatios}
-          isSaving={updateOption.isPending}
+          isSaving={updateOption.isPending || saveGroups.isPending}
         />
       )
     }

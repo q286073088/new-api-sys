@@ -168,6 +168,7 @@ func InitOptionMap() {
 	common.OptionMap["CacheRatio"] = ratio_setting.CacheRatio2JSONString()
 	common.OptionMap["CreateCacheRatio"] = ratio_setting.CreateCacheRatio2JSONString()
 	common.OptionMap["GroupRatio"] = ratio_setting.GroupRatio2JSONString()
+	common.OptionMap[setting.GroupNamesOptionKey] = "{}"
 	common.OptionMap["GroupGroupRatio"] = ratio_setting.GroupGroupRatio2JSONString()
 	common.OptionMap["UserUsableGroups"] = setting.UserUsableGroups2JSONString()
 	common.OptionMap["CompletionRatio"] = ratio_setting.CompletionRatio2JSONString()
@@ -245,6 +246,10 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == setting.GroupNamesOptionKey {
+		_, err := setting.ParseGroupNames(value)
+		return err
+	}
 	if key == common.NodeChannelPoliciesOptionKey {
 		_, err := common.ParseNodeChannelPolicies(value)
 		return err
@@ -290,6 +295,9 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
+	if key == setting.GroupNamesOptionKey {
+		return UpdateGroupSettings(map[string]string{key: value})
+	}
 	if key == common.NodeChannelPoliciesOptionKey || key == "console_setting.api_info" {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
@@ -722,6 +730,8 @@ func updateOptionMap(key string, value string) (err error) {
 		err = ratio_setting.UpdateModelRatioByJSONString(value)
 	case "GroupRatio":
 		err = ratio_setting.UpdateGroupRatioByJSONString(value)
+	case setting.GroupNamesOptionKey:
+		err = setting.UpdateGroupNames(value)
 	case "GroupGroupRatio":
 		err = ratio_setting.UpdateGroupGroupRatioByJSONString(value)
 	case "UserUsableGroups":

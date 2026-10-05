@@ -24,6 +24,7 @@ const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
 const { TooltipProvider } = await import('@/components/ui/tooltip')
 const { ApiKeyGroupCell } = await import('../api-key-group-cell')
+const { GroupNamesContext } = await import('@/context/group-names')
 
 const i18n = createInstance()
 await i18n.use(initReactI18next).init({
@@ -62,6 +63,29 @@ function CellHarness(props: {
 }
 
 describe('API key group table cell', () => {
+  test('updates the displayed name while preserving the selected ID and multiplier', async () => {
+    const view = render(
+      <GroupNamesContext value={{ vip: 'VIP' }}>
+        <CellHarness group='vip' ratio={0.7} />
+      </GroupNamesContext>
+    )
+    expect(screen.getByText('VIP')).toBeVisible()
+    view.rerender(
+      <GroupNamesContext value={{ vip: 'Premium' }}>
+        <CellHarness group='vip' ratio={0.7} />
+      </GroupNamesContext>
+    )
+    expect(screen.getByText('Premium')).toBeVisible()
+    expect(screen.getByText('0.7x')).toBeVisible()
+    expect(screen.queryByText('VIP')).not.toBeInTheDocument()
+    await userEvent.tab()
+    expect(
+      await screen.findByText('Premium', {
+        selector: '[data-slot="tooltip-content"]',
+      })
+    ).toBeVisible()
+  })
+
   test('keeps the group and compact localized multiplier together with one subtle flowing edge', () => {
     const { container } = render(
       <CellHarness group='auto' ratio='自动' crossGroupRetry />

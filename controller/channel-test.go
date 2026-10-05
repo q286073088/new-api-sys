@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -548,6 +549,25 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		Group:            info.UsingGroup,
 		Other:            other,
 	})
+	// A successful probe applies to every group served by this channel. Keep
+	// sampling separate from the test's billing/logging group, and never let
+	// failed or cancelled streams contribute a successful health sample.
+	if perfmetrics.ClassifyRelayOutcome(ctx, info, nil) == perfmetrics.OutcomeSuccess {
+		metricInfo := *info
+		metricInfo.PerformanceOutputTokens = int64(max(usage.CompletionTokens, 0))
+		seenGroups := make(map[string]struct{})
+		for _, group := range channel.GetGroups() {
+			if group == "" {
+				continue
+			}
+			if _, exists := seenGroups[group]; exists {
+				continue
+			}
+			seenGroups[group] = struct{}{}
+			metricInfo.UsingGroup = group
+			perfmetrics.RecordRelayResult(ctx, &metricInfo, nil)
+		}
+	}
 	common.SysLog(fmt.Sprintf("testing channel #%d completed", channel.Id))
 	return testResult{
 		context:     c,

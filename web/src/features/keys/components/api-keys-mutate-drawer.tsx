@@ -164,8 +164,8 @@ export function ApiKeysMutateDrawer({
     () =>
       Object.entries(groupsData?.data || {}).map(([key, info]) => ({
         value: key,
-        label: key,
-        desc: info.desc || key,
+        label: groupsData?.group_names?.[key] ?? key,
+        desc: info.desc || groupsData?.group_names?.[key] || key,
         ratio: info.ratio,
       })),
     [groupsData]
@@ -268,7 +268,11 @@ export function ApiKeysMutateDrawer({
   useEffect(() => {
     if (groups.length === 0) return
     const currentGroup = selectedGroup
-    if (currentGroup && currentGroup !== 'auto' && !groups.some((g) => g.value === currentGroup)) {
+    if (
+      currentGroup &&
+      currentGroup !== 'auto' &&
+      !groups.some((g) => g.value === currentGroup)
+    ) {
       const fallback =
         groups.find((g) => g.value === 'default')?.value ??
         groups[0]?.value ??
@@ -439,11 +443,9 @@ export function ApiKeysMutateDrawer({
                       return
                     }
                     form.setValue('group', 'auto', { shouldDirty: true })
-                    form.setValue(
-                      'auto_groups_mode',
-                      'custom',
-                      { shouldDirty: true }
-                    )
+                    form.setValue('auto_groups_mode', 'custom', {
+                      shouldDirty: true,
+                    })
                     if (selectedGroup !== 'auto') {
                       form.setValue('cross_group_retry', true, {
                         shouldDirty: true,

@@ -77,7 +77,7 @@ export async function getUserGroups(): Promise<GroupOption[]> {
 
   // label is for button display (name only); desc is for dropdown content
   return Object.entries(groupData).map(([group, info]) => ({
-    label: group,
+    label: data.group_names?.[group] ?? group,
     value: group,
     ratio: info.ratio,
     desc: info.desc,
