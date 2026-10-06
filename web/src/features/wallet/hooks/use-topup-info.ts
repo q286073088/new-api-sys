@@ -26,6 +26,7 @@ import {
   mergePresetAmounts,
   getMinTopupAmount,
 } from '../lib'
+import { availableOfficialMethods } from '../official-payment-api'
 import type {
   TopupInfo,
   PresetAmount,
@@ -195,6 +196,24 @@ export function useTopupInfo() {
         ),
       }
 
+      const officialMethods = availableOfficialMethods(
+        processedData.official_payments
+      )
+      processedData.pay_methods = processedData.pay_methods.filter(
+        (m) =>
+          !['alipay', 'wxpay'].includes(m.type) ||
+          processedData.enable_online_topup
+      )
+      for (const method of officialMethods) {
+        processedData.pay_methods.push({
+          type: method.type,
+          name:
+            method.type === 'alipay_official'
+              ? 'Official Alipay'
+              : 'Official WeChat Pay',
+          min_topup: processedData.min_topup,
+        })
+      }
       setTopupInfo(processedData)
 
       if (processedData.amount_options.length > 0) {

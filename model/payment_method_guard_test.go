@@ -2,10 +2,12 @@ package model
 
 import (
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -414,5 +416,147 @@ func TestRechargeEpayEnforcesFinalWalletQuotaLimit(t *testing.T) {
 			assert.Equal(t, tc.wantQuota, getUserQuotaForPaymentGuardTest(t, user.Id))
 			assert.Equal(t, tc.wantStatus, getTopUpStatusForPaymentGuardTest(t, order.TradeNo))
 		})
+	}
+}
+
+func TestOfficialPaymentDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		for _, upgrade := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/upgrade_%t", dialect, upgrade), func(t *testing.T) {
+				setupReferralDatabase(t, dialect, upgrade)
+				if upgrade {
+					require.NoError(t, DB.Create(&releasedReferralTopUp{UserId: 3, Amount: 2, Money: 14, TradeNo: "legacy-official-upgrade", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess}).Error)
+				}
+				require.NoError(t, migrateDB())
+				referralUsers(t)
+				plan := insertSubscriptionPlanForPaymentGuardTest(t, 51)
+				for _, provider := range []string{PaymentProviderAlipayOfficial, PaymentProviderWechatOfficial} {
+					cfg := setting.OfficialPaymentConfig{Provider: provider, Enabled: true, Desktop: true, AppID: "app", MerchantID: "merchant", PrivateKey: "original-secret"}
+					require.NoError(t, SaveOfficialPaymentConfig(cfg))
+					cfg, err := GetOfficialPaymentConfig(provider, 0)
+					require.NoError(t, err)
+					oldVersion := cfg.Version
+					assert.Empty(t, cfg.Masked().PrivateKey)
+					assert.True(t, cfg.Masked().PrivateKeyConfigured)
+					cfg.Enabled = false
+					cfg.PrivateKey = "replacement-secret"
+					require.NoError(t, SaveOfficialPaymentConfig(cfg))
+					old, err := GetOfficialPaymentConfig(provider, oldVersion)
+					require.NoError(t, err)
+					assert.Equal(t, "original-secret", old.PrivateKey)
+					assert.Error(t, SaveOfficialPaymentConfig(cfg), "stale save must not replace newer configuration")
+					for _, kind := range []string{"topup", "subscription"} {
+						tradeNo := provider + "-" + kind
+						order := OfficialPaymentOrder{TradeNo: tradeNo, UserID: 3, Provider: provider, ConfigVersion: oldVersion, Kind: kind,
+							AppID: "app", MerchantID: "merchant", Currency: "CNY", TotalCents: 900, Amount: 10, CreditedQuota: 10000, ReferralBaseQuota: 9000,
+							Status: common.TopUpStatusPending, CreatedAt: time.Now().Unix(), ExpiresAt: time.Now().Add(30 * time.Minute).Unix()}
+						if kind == "subscription" {
+							order.PlanID = plan.Id
+							order.CreditedQuota = 0
+							order.Amount = 0
+						}
+						require.NoError(t, CreateOfficialPaymentOrder(&order))
+						receipt := OfficialPaymentReceipt{Provider: provider, ConfigVersion: oldVersion, TradeNo: tradeNo, PlatformTradeNo: "platform-" + tradeNo,
+							AppID: "app", MerchantID: "merchant", Currency: "CNY", TotalCents: 900}
+						for _, change := range []func(*OfficialPaymentReceipt){
+							func(r *OfficialPaymentReceipt) { r.TotalCents = 1 }, func(r *OfficialPaymentReceipt) { r.Currency = "USD" },
+							func(r *OfficialPaymentReceipt) { r.MerchantID = "other" }, func(r *OfficialPaymentReceipt) { r.AppID = "other" },
+							func(r *OfficialPaymentReceipt) { r.ConfigVersion++ }, func(r *OfficialPaymentReceipt) { r.Provider = PaymentProviderEpay },
+						} {
+							bad := receipt
+							change(&bad)
+							require.Error(t, CompleteOfficialPayment(bad, ""))
+						}
+						start := make(chan struct{})
+						var wg sync.WaitGroup
+						results := make(chan error, 2)
+						for range 2 {
+							wg.Go(func() { <-start; results <- CompleteOfficialPayment(receipt, "") })
+						}
+						close(start)
+						wg.Wait()
+						close(results)
+						for result := range results {
+							require.NoError(t, result)
+						}
+						stored, err := GetOfficialPaymentOrder(tradeNo, 3)
+						require.NoError(t, err)
+						assert.Equal(t, common.TopUpStatusSuccess, stored.Status)
+						_, err = GetOfficialPaymentOrder(tradeNo, 99)
+						require.Error(t, err)
+						require.NoError(t, ExpireOfficialPayment(tradeNo))
+						topup := GetTopUpByTradeNo(tradeNo)
+						require.NotNil(t, topup)
+						assert.Equal(t, provider, topup.PaymentProvider)
+						require.NotNil(t, topup.InvoiceAmountCents)
+						assert.EqualValues(t, 900, *topup.InvoiceAmountCents)
+						if kind == "topup" {
+							originalUnit := common.QuotaPerUnit
+							common.QuotaPerUnit = 17
+							quota, err := topup.CreditedQuota()
+							require.NoError(t, err)
+							assert.Equal(t, 10000, quota)
+							common.QuotaPerUnit = originalUnit
+							var rewards []ReferralReward
+							require.NoError(t, DB.Where("top_up_id = ?", topup.Id).Find(&rewards).Error)
+							assert.Len(t, rewards, 2)
+						}
+					}
+				}
+				var user User
+				require.NoError(t, DB.First(&user, 3).Error)
+				assert.Equal(t, 20000, user.Quota)
+				var count int64
+				require.NoError(t, DB.Model(&UserSubscription{}).Where("user_id = ?", 3).Count(&count).Error)
+				assert.EqualValues(t, 2, count)
+				require.NoError(t, migrateDB())
+				var orders []OfficialPaymentOrder
+				require.NoError(t, DB.Find(&orders).Error)
+				assert.Len(t, orders, 4)
+				summary, err := InvoiceSummaryForUser(DB, 3)
+				require.NoError(t, err)
+				expected := int64(3600)
+				if upgrade {
+					expected += 1400
+					assert.Equal(t, 14.0, GetTopUpByTradeNo("legacy-official-upgrade").Money)
+				}
+				assert.Equal(t, expected, summary.AvailableAmountCents)
+				originalUnit := common.QuotaPerUnit
+				common.QuotaPerUnit = 17
+				accountSummary, err := GetTopUpUserSummary(3)
+				require.NoError(t, err)
+				expectedQuota := int64(20000)
+				if upgrade {
+					expectedQuota += 34
+				}
+				assert.Equal(t, expectedQuota, accountSummary.TotalCreditedQuota)
+				invitees, _, err := GetReferralInvitees(2, 0, &common.PageInfo{Page: 1, PageSize: 10})
+				require.NoError(t, err)
+				require.Len(t, invitees, 1)
+				assert.EqualValues(t, expectedQuota, invitees[0].TopUpQuota)
+				common.QuotaPerUnit = originalUnit
+				// A reused platform transaction must roll back the credit,
+				// referral rows and invoice state as one transaction.
+				duplicate := orders[0]
+				duplicate.ID, duplicate.PlatformTradeNo = 0, nil
+				duplicate.TradeNo, duplicate.Status = "duplicate-platform", common.TopUpStatusPending
+				duplicate.Kind, duplicate.CreditedQuota, duplicate.Amount = "topup", 10000, 10
+				require.NoError(t, CreateOfficialPaymentOrder(&duplicate))
+				receipt := OfficialPaymentReceipt{Provider: duplicate.Provider, ConfigVersion: duplicate.ConfigVersion, TradeNo: duplicate.TradeNo,
+					PlatformTradeNo: *orders[0].PlatformTradeNo, AppID: duplicate.AppID, MerchantID: duplicate.MerchantID, Currency: "CNY", TotalCents: duplicate.TotalCents}
+				require.Error(t, CompleteOfficialPayment(receipt, ""))
+				require.NoError(t, DB.First(&user, 3).Error)
+				assert.Equal(t, 20000, user.Quota)
+				assert.Equal(t, common.TopUpStatusPending, GetTopUpByTradeNo(duplicate.TradeNo).Status)
+				receipt.PlatformTradeNo = "unique-but-over-limit"
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", 3).Update("quota", common.MaxWalletQuota).Error)
+				require.ErrorIs(t, CompleteOfficialPayment(receipt, ""), ErrTopUpQuotaLimitExceeded)
+				stored, err := GetOfficialPaymentOrder(duplicate.TradeNo, 3)
+				require.NoError(t, err)
+				assert.Nil(t, stored.PlatformTradeNo)
+				assert.Equal(t, common.TopUpStatusPending, stored.Status)
+
+			})
+		}
 	}
 }

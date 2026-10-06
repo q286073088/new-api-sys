@@ -131,6 +131,8 @@ export function RechargeFormCard({
   }
 
   const hasConfigurableTopup =
+    (topupInfo?.official_payments?.some((m) => m.desktop || m.mobile) ??
+      false) ||
     topupInfo?.enable_online_topup ||
     topupInfo?.enable_stripe_topup ||
     enableWaffoTopup ||
@@ -343,7 +345,7 @@ export function RechargeFormCard({
                           title={disabledReason}
                           aria-label={
                             disabledReason
-                              ? `${method.name}. ${disabledReason}`
+                              ? `${t(method.name)}. ${disabledReason}`
                               : method.name
                           }
                           className='min-h-14 min-w-0 justify-start gap-2 rounded-lg px-3 py-2 text-left'
@@ -360,7 +362,7 @@ export function RechargeFormCard({
                           )}
                           <span className='flex min-w-0 flex-col items-start gap-0.5'>
                             <span className='max-w-full truncate'>
-                              {method.name}
+                              {t(method.name)}
                             </span>
                             {disabledLabel && (
                               <span className='text-muted-foreground max-w-full truncate text-[11px] leading-4 font-normal'>
@@ -426,7 +428,7 @@ export function RechargeFormCard({
                           methodIcon = (
                             <img
                               src={method.icon}
-                              alt={method.name}
+                              alt={t(method.name)}
                               className='h-4 w-4 object-contain'
                             />
                           )
@@ -441,7 +443,7 @@ export function RechargeFormCard({
                             title={disabledReason}
                             aria-label={
                               disabledReason
-                                ? `${method.name}. ${disabledReason}`
+                                ? `${t(method.name)}. ${disabledReason}`
                                 : method.name
                             }
                             className='min-h-14 min-w-0 justify-start gap-2 rounded-lg px-3 py-2 text-left'
@@ -449,7 +451,7 @@ export function RechargeFormCard({
                             {methodIcon}
                             <span className='flex min-w-0 flex-col items-start gap-0.5'>
                               <span className='max-w-full truncate'>
-                                {method.name}
+                                {t(method.name)}
                               </span>
                               {disabledLabel && (
                                 <span className='text-muted-foreground max-w-full truncate text-[11px] leading-4 font-normal'>

@@ -63,6 +63,7 @@ import { AmountDiscountVisualEditor } from './amount-discount-visual-editor'
 import { AmountOptionsVisualEditor } from './amount-options-visual-editor'
 import { CreemProductsVisualEditor } from './creem-products-visual-editor'
 import { EpayDomainsEditor } from './epay-domains-editor'
+import { OfficialPaymentSettings } from './official-payment-settings'
 import { PaymentMethodsVisualEditor } from './payment-methods-visual-editor'
 import {
   formatJsonForEditor,
@@ -896,8 +897,14 @@ export function PaymentSettingsSection({
           />
           <Tabs defaultValue='general' className='min-w-0'>
             <div className='overflow-x-auto pb-1'>
-              <TabsList className='grid min-w-[44rem] grid-cols-6'>
+              <TabsList className='grid min-w-[64rem] grid-cols-8'>
                 <TabsTrigger value='general'>{t('General')}</TabsTrigger>
+                <TabsTrigger value='alipay-official'>
+                  {t('Official Alipay')}
+                </TabsTrigger>
+                <TabsTrigger value='wechat-official'>
+                  {t('Official WeChat Pay')}
+                </TabsTrigger>
                 <TabsTrigger value='epay'>Epay</TabsTrigger>
                 <TabsTrigger value='stripe'>{t('Stripe')}</TabsTrigger>
                 <TabsTrigger value='creem'>Creem</TabsTrigger>
@@ -1153,6 +1160,18 @@ export function PaymentSettingsSection({
               </div>
             </TabsContent>
 
+            <TabsContent
+              value='alipay-official'
+              className={paymentTabContentClassName}
+            >
+              <OfficialPaymentSettings provider='alipay_official' />
+            </TabsContent>
+            <TabsContent
+              value='wechat-official'
+              className={paymentTabContentClassName}
+            >
+              <OfficialPaymentSettings provider='wechat_official' />
+            </TabsContent>
             <TabsContent value='epay' className={paymentTabContentClassName}>
               <div className='space-y-4'>
                 <div>

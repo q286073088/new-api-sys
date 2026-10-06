@@ -54,7 +54,7 @@ it('shows manual credits in account units alongside ordinary payment orders', as
     data: {
       success: true,
       data: {
-        total: 2,
+        total: 3,
         items: [
           {
             id: 1,
@@ -63,6 +63,18 @@ it('shows manual credits in account units alongside ordinary payment orders', as
             money: 0,
             trade_no: 'ADMIN_ORDER',
             payment_method: 'admin',
+            status: 'success',
+            create_time: 1700000000,
+          },
+          {
+            id: 3,
+            user_id: 3,
+            amount: 10,
+            money: 8.98,
+            trade_no: 'OFFICIAL_ORDER',
+            payment_provider: 'wechat_official',
+            payment_method: 'wechat_official',
+            credited_quota_snapshot: 12000,
             status: 'success',
             create_time: 1700000000,
           },
@@ -85,6 +97,8 @@ it('shows manual credits in account units alongside ordinary payment orders', as
   expect(await screen.findByText('Manual credit')).toBeInTheDocument()
   expect(screen.getByText('$12.34')).toBeInTheDocument()
   expect(screen.getByText(/^\$20(?:\.00)?$/)).toBeInTheDocument()
+  expect(screen.getByText('$12')).toBeInTheDocument()
+  expect(screen.getByText('CNY 8.98')).toBeInTheDocument()
 })
 
 it('shows the empty state only after billing history has finished loading', async () => {

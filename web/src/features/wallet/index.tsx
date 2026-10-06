@@ -27,6 +27,7 @@ import { getSelf } from '@/lib/api'
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
+import { OfficialPaymentDialog } from './components/dialogs/official-payment-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
 import { ReferralDetailsDialog } from './components/dialogs/referral-details-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
@@ -49,6 +50,11 @@ import {
   getMinTopupAmount,
   dispatchSelectedPayment,
 } from './lib'
+import {
+  isOfficialProvider,
+  officialPaymentScene,
+  type OfficialPaymentRequest,
+} from './official-payment-api'
 import type {
   UserWalletData,
   PaymentMethod,
@@ -59,10 +65,15 @@ import type {
 
 interface WalletProps {
   initialShowHistory?: boolean
+  returnOrder?: string
+  onOfficialClose?: () => void
 }
 
 export function Wallet(props: WalletProps) {
   const { t } = useTranslation()
+  const [officialRequest, setOfficialRequest] =
+    useState<OfficialPaymentRequest | null>(null)
+  const [subscriptionRefresh, setSubscriptionRefresh] = useState(0)
   const [user, setUser] = useState<UserWalletData | null>(null)
   const [userLoading, setUserLoading] = useState(true)
   const [topupAmount, setTopupAmount] = useState(0)
@@ -175,6 +186,15 @@ export function Wallet(props: WalletProps) {
 
   // Handle payment method selection
   const handlePaymentMethodSelect = async (method: PaymentMethod) => {
+    if (isOfficialProvider(method.type)) {
+      setOfficialRequest({
+        provider: method.type,
+        kind: 'topup',
+        scene: officialPaymentScene(),
+        amount: topupAmount,
+      })
+      return
+    }
     setSelectedPaymentMethod(method)
     setSelectedWaffoMethodIndex(null)
     setPaymentLoading(method.type)
@@ -336,10 +356,14 @@ export function Wallet(props: WalletProps) {
               </div>
 
               <SubscriptionPlansCard
+                key={subscriptionRefresh}
                 topupInfo={topupInfo}
                 onAvailabilityChange={handleSubscriptionAvailabilityChange}
                 userQuota={user?.quota}
-                onPurchaseSuccess={fetchUser}
+                onPurchaseSuccess={async () => {
+                  await fetchUser()
+                  setSubscriptionRefresh((n) => n + 1)
+                }}
               />
             </div>
 
@@ -358,6 +382,19 @@ export function Wallet(props: WalletProps) {
         </SectionPageLayout.Content>
       </SectionPageLayout>
 
+      <OfficialPaymentDialog
+        resume
+        request={officialRequest}
+        returnOrder={props.returnOrder}
+        onClose={() => {
+          setOfficialRequest(null)
+          props.onOfficialClose?.()
+        }}
+        onSuccess={async () => {
+          await fetchUser()
+          setSubscriptionRefresh((n) => n + 1)
+        }}
+      />
       <PaymentConfirmDialog
         open={confirmDialogOpen}
         onOpenChange={setConfirmDialogOpen}
@@ -382,6 +419,7 @@ export function Wallet(props: WalletProps) {
       />
 
       <BillingHistoryDialog
+        key={subscriptionRefresh}
         open={billingDialogOpen}
         onOpenChange={setBillingDialogOpen}
       />

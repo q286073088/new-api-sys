@@ -170,6 +170,7 @@ export interface WaffoPayMethod {
  * Topup configuration information
  */
 export interface TopupInfo {
+  official_payments?: import('./official-payment-api').OfficialMethod[]
   /** Whether online topup is enabled */
   enable_online_topup: boolean
   /** Whether Stripe topup is enabled */
@@ -303,6 +304,8 @@ export type TopupStatus = 'success' | 'pending' | 'expired'
  * Topup billing record
  */
 export interface TopupRecord {
+  payment_provider?: string
+  credited_quota_snapshot?: number
   /** Record ID */
   id: number
   /** User ID */

@@ -62,6 +62,8 @@ export const PAYMENT_METHOD_NAMES: Record<string, string> = {
   admin: 'Manual credit',
   stripe: 'Stripe',
   alipay: 'Alipay',
+  alipay_official: 'Official Alipay',
+  wechat_official: 'Official WeChat Pay',
   wxpay: 'WeChat Pay',
   waffo: 'Waffo',
 }

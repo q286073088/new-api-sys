@@ -1,0 +1,529 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
+	"github.com/smartwalle/alipay/v3"
+	"github.com/smartwalle/ncrypto"
+	"github.com/smartwalle/nsign"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
+)
+
+type officialPaymentTransport func(*http.Request) (*http.Response, error)
+
+func (f officialPaymentTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type officialGatewayFixture struct {
+	failQuery, failClose               bool
+	certificate                        string
+	badCipher                          bool
+	config                             setting.OfficialPaymentConfig
+	platformKey                        *rsa.PrivateKey
+	order                              *model.OfficialPaymentOrder
+	paid, closed, notFound, failPrepay bool
+	prepayCalls                        int
+	lastPayload                        map[string]any
+}
+
+func newOfficialGatewayFixture(t *testing.T, provider string) *officialGatewayFixture {
+	t.Helper()
+	db := setupEpayDomainPayments(t)
+	require.NoError(t, db.AutoMigrate(&model.OfficialPaymentConfigVersion{}, &model.OfficialPaymentOrder{}))
+	merchant, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	platform, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	public, err := x509.MarshalPKIXPublicKey(&platform.PublicKey)
+	require.NoError(t, err)
+	private, err := x509.MarshalPKCS8PrivateKey(merchant)
+	require.NoError(t, err)
+	fixture := &officialGatewayFixture{platformKey: platform, config: setting.OfficialPaymentConfig{
+		Provider: provider, Enabled: true, Desktop: true, Mobile: true, AppID: "test-app", MerchantID: "test-merchant", VerificationMode: "public_key",
+		PrivateKey: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})),
+		PublicKey:  string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: public})), PublicKeyID: "PUB_KEY_ID_TEST",
+		CertificateSerial: "SERIAL", APIv3Key: "12345678901234567890123456789012", WebsiteURL: "https://console.example", WebsiteName: "Test store",
+	}}
+	require.NoError(t, service.SaveOfficialPaymentSettings(fixture.config))
+	fixture.config, err = model.GetOfficialPaymentConfig(provider, 0)
+	require.NoError(t, err)
+	old := http.DefaultTransport
+	http.DefaultTransport = officialPaymentTransport(func(r *http.Request) (*http.Response, error) { return fixture.respond(t, r) })
+	t.Cleanup(func() { http.DefaultTransport = old })
+	return fixture
+}
+
+func (f *officialGatewayFixture) signature(t *testing.T, body string) string {
+	t.Helper()
+	digest := sha256.Sum256([]byte(body))
+	signature, err := rsa.SignPKCS1v15(rand.Reader, f.platformKey, crypto.SHA256, digest[:])
+	require.NoError(t, err)
+	return base64.StdEncoding.EncodeToString(signature)
+}
+
+func (f *officialGatewayFixture) transaction() map[string]any {
+	state := "NOTPAY"
+	if f.paid {
+		state = "SUCCESS"
+	}
+	if f.closed {
+		state = "CLOSED"
+	}
+	return map[string]any{"appid": f.config.AppID, "mchid": f.config.MerchantID, "out_trade_no": f.order.TradeNo, "transaction_id": "upstream-" + f.order.TradeNo,
+		"trade_state": state, "amount": map[string]any{"total": f.order.TotalCents, "payer_total": 1, "currency": "CNY", "payer_currency": "CNY"}}
+}
+
+func (f *officialGatewayFixture) respond(t *testing.T, r *http.Request) (*http.Response, error) {
+	t.Helper()
+	status := http.StatusOK
+	var body string
+	if strings.Contains(r.URL.Host, "alipay") {
+		require.NoError(t, r.ParseForm())
+		method := r.Form.Get("method")
+		if (f.failQuery && method == "alipay.trade.query") || (f.failClose && method == "alipay.trade.close") {
+			return nil, errors.New("simulated network error")
+		}
+		payload := map[string]any{"code": "10000", "msg": "Success", "out_trade_no": f.order.TradeNo, "trade_no": "upstream-" + f.order.TradeNo,
+			"trade_status": "WAIT_BUYER_PAY", "total_amount": fmt.Sprintf("%.2f", float64(f.order.TotalCents)/100)}
+		if f.paid {
+			payload["trade_status"] = "TRADE_SUCCESS"
+		}
+		if f.closed {
+			payload["trade_status"] = "TRADE_CLOSED"
+		}
+		if f.notFound {
+			payload["code"] = "40004"
+			payload["sub_code"] = "ACQ.TRADE_NOT_EXIST"
+		}
+		if method == "alipay.trade.close" {
+			f.closed = true
+		}
+		encoded := common.GetJsonString(payload)
+		body = fmt.Sprintf(`{%q:%s,"sign":%q}`, strings.ReplaceAll(method, ".", "_")+"_response", encoded, f.signature(t, encoded))
+	} else {
+		if (f.failQuery && r.Method == http.MethodGet) || (f.failClose && strings.HasSuffix(r.URL.Path, "/close")) {
+			return nil, errors.New("simulated network error")
+		}
+		switch {
+		case r.URL.Path == "/v3/certificates":
+			block, err := aes.NewCipher([]byte(f.config.APIv3Key))
+			require.NoError(t, err)
+			gcm, err := cipher.NewGCM(block)
+			require.NoError(t, err)
+			ciphertext := gcm.Seal(nil, []byte("123456789012"), []byte(f.certificate), []byte("certificate"))
+			body = common.GetJsonString(map[string]any{"data": []any{map[string]any{
+				"serial_no": f.config.PublicKeyID, "effective_time": time.Now().Add(-time.Hour).Format(time.RFC3339), "expire_time": time.Now().Add(time.Hour).Format(time.RFC3339),
+				"encrypt_certificate": map[string]any{"algorithm": "AEAD_AES_256_GCM", "nonce": "123456789012", "associated_data": "certificate", "ciphertext": base64.StdEncoding.EncodeToString(ciphertext)},
+			}}})
+		case r.Method == http.MethodPost && !strings.HasSuffix(r.URL.Path, "/close"):
+			f.prepayCalls++
+			if f.failPrepay {
+				return nil, errors.New("simulated timeout")
+			}
+			require.NoError(t, common.DecodeJson(r.Body, &f.lastPayload))
+			body = `{"code_url":"weixin://wxpay/bizpayurl?pr=test"}`
+			if strings.HasSuffix(r.URL.Path, "/h5") {
+				body = `{"h5_url":"https://wx.tenpay.com/cgi-bin/mmpayweb-bin/checkmweb?prepay_id=test"}`
+			}
+		case strings.HasSuffix(r.URL.Path, "/close"):
+			f.closed = true
+			status = http.StatusNoContent
+		default:
+			body = common.GetJsonString(f.transaction())
+			if f.notFound {
+				status = http.StatusNotFound
+				body = `{"code":"ORDER_NOT_EXIST","message":"missing"}`
+			}
+		}
+	}
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: http.Header{
+		"Content-Type": []string{"application/json"}, "Wechatpay-Serial": []string{f.config.PublicKeyID}, "Wechatpay-Timestamp": []string{timestamp},
+		"Wechatpay-Nonce": []string{"test-nonce"}, "Wechatpay-Signature": []string{f.signature(t, timestamp+"\ntest-nonce\n"+body+"\n")},
+	}, Request: r}, nil
+}
+
+func (f *officialGatewayFixture) notification(t *testing.T, wrongAmount, badSignature bool) *http.Request {
+	t.Helper()
+	path := fmt.Sprintf("/api/payments/official/%s/%d/notify", f.config.Provider, f.config.Version)
+	if f.config.Provider == model.PaymentProviderAlipayOfficial {
+		money := fmt.Sprintf("%.2f", float64(f.order.TotalCents)/100)
+		if wrongAmount {
+			money = "0.01"
+		}
+		values := url.Values{"app_id": {f.config.AppID}, "seller_id": {f.config.MerchantID}, "out_trade_no": {f.order.TradeNo},
+			"trade_no": {"upstream-" + f.order.TradeNo}, "total_amount": {money}, "trade_status": {"TRADE_SUCCESS"}, "sign_type": {"RSA2"}}
+		signer, err := alipay.New("test", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(f.platformKey)})), true)
+		require.NoError(t, err)
+		sign, err := signer.SignValues(values, nsign.WithIgnore("sign_type"))
+		require.NoError(t, err)
+		values.Set("sign", base64.StdEncoding.EncodeToString(sign))
+		if badSignature {
+			values.Set("sign", "invalid")
+		}
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(values.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return r
+	}
+	transaction := f.transaction()
+	transaction["trade_state"] = "SUCCESS"
+	if wrongAmount {
+		transaction["amount"] = map[string]any{"total": 1, "currency": "CNY"}
+	}
+	block, err := aes.NewCipher([]byte(f.config.APIv3Key))
+	require.NoError(t, err)
+	gcm, err := cipher.NewGCM(block)
+	require.NoError(t, err)
+	ciphertext := gcm.Seal(nil, []byte("123456789012"), []byte(common.GetJsonString(transaction)), []byte("transaction"))
+	if f.badCipher {
+		ciphertext[0] ^= 1
+	}
+	body := common.GetJsonString(map[string]any{"id": "notice-1", "event_type": "TRANSACTION.SUCCESS", "resource_type": "encrypt-resource",
+		"resource": map[string]any{"algorithm": "AEAD_AES_256_GCM", "original_type": "transaction", "nonce": "123456789012", "associated_data": "transaction", "ciphertext": base64.StdEncoding.EncodeToString(ciphertext)}})
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+	r.Header.Set("Wechatpay-Serial", f.config.PublicKeyID)
+	r.Header.Set("Wechatpay-Timestamp", timestamp)
+	r.Header.Set("Wechatpay-Nonce", "notice")
+	r.Header.Set("Wechatpay-Signature", f.signature(t, timestamp+"\nnotice\n"+body+"\n"))
+	if badSignature {
+		r.Header.Set("Wechatpay-Signature", "invalid")
+	}
+	return r
+}
+
+func TestOfficialPaymentGatewayLifecycle(t *testing.T) {
+	for _, provider := range []string{model.PaymentProviderAlipayOfficial, model.PaymentProviderWechatOfficial} {
+		for _, scene := range []string{"desktop", "mobile"} {
+			for _, kind := range []string{"topup", "subscription"} {
+				t.Run(provider+"/"+scene+"/"+kind, func(t *testing.T) {
+					f := newOfficialGatewayFixture(t, provider)
+					oldRate := operation_setting.USDExchangeRate
+					operation_setting.USDExchangeRate = 7.3
+					t.Cleanup(func() { operation_setting.USDExchangeRate = oldRate })
+					request := service.OfficialPaymentRequest{Provider: provider, Kind: kind, Scene: scene, Amount: 10, RequestID: "test-request-00000001"}
+					if kind == "subscription" {
+						request.Amount = 0
+						request.PlanID = 91
+						require.NoError(t, model.DB.Create(&model.SubscriptionPlan{Id: 91, Title: "Plan", Currency: "USD", PriceAmount: 1.23, Enabled: true, DurationUnit: "month", DurationValue: 1}).Error)
+					}
+					quote, err := service.QuoteOfficialPayment(3, request)
+					require.NoError(t, err)
+					want := int64(1000)
+					if kind == "subscription" {
+						want = 898
+					}
+					assert.Equal(t, want, quote.TotalCents)
+					request.QuoteID = quote.QuoteID
+					f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "127.0.0.1")
+					require.NoError(t, err)
+					assert.Len(t, f.order.TradeNo, 32)
+					if provider == model.PaymentProviderAlipayOfficial {
+						u, err := url.Parse(f.order.PaymentURL)
+						require.NoError(t, err)
+						method := "alipay.trade.page.pay"
+						if scene == "mobile" {
+							method = "alipay.trade.wap.pay"
+						}
+						assert.Equal(t, method, u.Query().Get("method"))
+						var biz map[string]any
+						require.NoError(t, common.UnmarshalJsonStr(u.Query().Get("biz_content"), &biz))
+						assert.NotEmpty(t, biz["time_expire"])
+					} else {
+						assert.Equal(t, float64(want), f.lastPayload["amount"].(map[string]any)["total"])
+					}
+					cfg := f.config
+					cfg.Enabled = false
+					require.NoError(t, service.SaveOfficialPaymentSettings(cfg))
+					for _, bad := range []struct{ amount, signature bool }{{true, false}, {false, true}} {
+						require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), provider, f.config.Version, f.notification(t, bad.amount, bad.signature), ""))
+					}
+					f.paid = true
+					require.NoError(t, service.HandleOfficialPaymentNotify(context.Background(), provider, f.config.Version, f.notification(t, false, false), ""))
+					require.NoError(t, service.HandleOfficialPaymentNotify(context.Background(), provider, f.config.Version, f.notification(t, false, false), ""))
+					result, err := service.SyncOfficialPayment(context.Background(), f.order, 3, "")
+					require.NoError(t, err)
+					assert.Equal(t, common.TopUpStatusSuccess, result.Status)
+					topup := model.GetTopUpByTradeNo(f.order.TradeNo)
+					require.NotNil(t, topup)
+					assert.Equal(t, want, *topup.InvoiceAmountCents)
+					var buyer model.User
+					require.NoError(t, model.DB.First(&buyer, 3).Error)
+					if kind == "topup" {
+						assert.Equal(t, 10000, buyer.Quota)
+					} else {
+						assert.Zero(t, buyer.Quota)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestOfficialPaymentQueryAndRetry(t *testing.T) {
+	for _, provider := range []string{model.PaymentProviderAlipayOfficial, model.PaymentProviderWechatOfficial} {
+		for _, outcome := range []string{"paid", "closed", "missing", "network_retry", "query_error", "close_error"} {
+			t.Run(provider+"/"+outcome, func(t *testing.T) {
+				f := newOfficialGatewayFixture(t, provider)
+				request := service.OfficialPaymentRequest{Provider: provider, Kind: "topup", Scene: "desktop", Amount: 10, RequestID: "retry-request-0000001"}
+				quote, err := service.QuoteOfficialPayment(3, request)
+				require.NoError(t, err)
+				request.QuoteID = quote.QuoteID
+				f.failPrepay = outcome == "network_retry" && provider == model.PaymentProviderWechatOfficial
+				f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "127.0.0.1")
+				if f.failPrepay {
+					require.Error(t, err)
+				} else {
+					require.NoError(t, err)
+				}
+				require.NotNil(t, f.order)
+				bad := request
+				bad.QuoteID = "changed"
+				_, err = service.CheckoutOfficialPayment(context.Background(), 3, bad, "")
+				require.Error(t, err)
+				if outcome == "network_retry" {
+					f.failPrepay = false
+					result, err := service.CheckoutOfficialPayment(context.Background(), 3, request, "127.0.0.1")
+					require.NoError(t, err)
+					assert.Equal(t, f.order.TradeNo, result.TradeNo)
+					var count int64
+					require.NoError(t, model.DB.Model(&model.OfficialPaymentOrder{}).Count(&count).Error)
+					assert.EqualValues(t, 1, count)
+					return
+				}
+				f.paid = outcome == "paid"
+				f.notFound = outcome == "missing"
+				if outcome != "paid" {
+					f.order.ExpiresAt = time.Now().Add(-time.Minute).Unix()
+					require.NoError(t, model.DB.Model(f.order).Update("expires_at", f.order.ExpiresAt).Error)
+				}
+				f.failQuery, f.failClose = outcome == "query_error", outcome == "close_error"
+				result, err := service.SyncOfficialPayment(context.Background(), f.order, 3, "")
+				if f.failQuery || f.failClose {
+					require.Error(t, err)
+					assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo(f.order.TradeNo).Status)
+					assert.False(t, f.closed)
+					f.failQuery, f.failClose = false, false
+					require.NoError(t, model.DB.Model(f.order).Update("next_check_at", 0).Error)
+					result, err = service.SyncOfficialPayment(context.Background(), f.order, 3, "")
+				}
+				require.NoError(t, err)
+				want := common.TopUpStatusExpired
+				if f.paid {
+					want = common.TopUpStatusSuccess
+				}
+				assert.Equal(t, want, result.Status)
+			})
+		}
+	}
+}
+
+func TestOfficialPaymentSettingsAndOwnership(t *testing.T) {
+	f := newOfficialGatewayFixture(t, model.PaymentProviderAlipayOfficial)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	GetOfficialPaymentSettings(c)
+	assert.NotContains(t, recorder.Body.String(), "BEGIN RSA PRIVATE KEY")
+	assert.Contains(t, recorder.Body.String(), `"private_key_configured":true`)
+	masked := f.config.Masked()
+	masked.Desktop = false
+	require.NoError(t, service.SaveOfficialPaymentSettings(masked))
+	saved, err := model.GetOfficialPaymentConfig(f.config.Provider, 0)
+	require.NoError(t, err)
+	assert.Equal(t, f.config.PrivateKey, saved.PrivateKey)
+	recorder = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(recorder)
+	c.Set("id", 99)
+	c.Params = gin.Params{{Key: "trade_no", Value: "not-my-order"}}
+	GetOfficialPaymentOrder(c)
+	assert.Equal(t, http.StatusNotFound, recorder.Code)
+}
+
+func TestOfficialPaymentWechatCertificateRotationAndDecryption(t *testing.T) {
+	f := newOfficialGatewayFixture(t, model.PaymentProviderWechatOfficial)
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &f.platformKey.PublicKey, f.platformKey)
+	require.NoError(t, err)
+	f.config.PlatformCertificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	f.config.VerificationMode = "certificate"
+	// The saved certificate is old. The authenticated certificate endpoint
+	// provides the replacement before payment responses and notices arrive.
+	f.platformKey, err = rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	cert.SerialNumber = big.NewInt(2)
+	der, err = x509.CreateCertificate(rand.Reader, cert, cert, &f.platformKey.PublicKey, f.platformKey)
+	require.NoError(t, err)
+	f.certificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	f.config.PublicKeyID = "02"
+	require.NoError(t, service.SaveOfficialPaymentSettings(f.config))
+	f.config, err = model.GetOfficialPaymentConfig(f.config.Provider, 0)
+	require.NoError(t, err)
+	request := service.OfficialPaymentRequest{Provider: f.config.Provider, Kind: "topup", Scene: "desktop", Amount: 10, RequestID: "certificate-request-1"}
+	quote, err := service.QuoteOfficialPayment(3, request)
+	require.NoError(t, err)
+	request.QuoteID = quote.QuoteID
+	f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "127.0.0.1")
+	require.NoError(t, err)
+	f.badCipher = true
+	require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, false), ""))
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo(f.order.TradeNo).Status)
+	f.badCipher = false
+	require.NoError(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, false), ""))
+	assert.Equal(t, common.TopUpStatusSuccess, model.GetTopUpByTradeNo(f.order.TradeNo).Status)
+}
+
+func TestOfficialPaymentAmountBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		input   string
+		cents   int64
+		invalid bool
+	}{
+		{"0.005", 1, false}, {"1.235", 124, false}, {"1000000", 100000000, false},
+		{"0.004", 0, true}, {"-1", 0, true}, {"1000000.01", 0, true},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			result, err := service.OfficialPaymentCents(decimal.RequireFromString(tc.input))
+			if tc.invalid {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tc.cents, result)
+			}
+		})
+	}
+	f := newOfficialGatewayFixture(t, model.PaymentProviderAlipayOfficial)
+	originalPrice := operation_setting.Price
+	defer func() { operation_setting.Price = originalPrice }()
+	request := service.OfficialPaymentRequest{Provider: f.config.Provider, Kind: "topup", Scene: "desktop", Amount: 10, RequestID: "quote-changes-0001"}
+	quote, err := service.QuoteOfficialPayment(3, request)
+	require.NoError(t, err)
+	request.QuoteID = quote.QuoteID
+	operation_setting.Price = originalPrice * 2
+	_, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "")
+	require.ErrorIs(t, err, service.ErrOfficialPaymentQuoteChanged)
+	for _, price := range []float64{0, -1, math.NaN(), math.Inf(1)} {
+		operation_setting.Price = price
+		_, err = service.QuoteOfficialPayment(3, request)
+		require.Error(t, err)
+	}
+}
+
+func TestOfficialPaymentSettingsRequireRootAndExcludeSecrets(t *testing.T) {
+	f := newOfficialGatewayFixture(t, model.PaymentProviderWechatOfficial)
+	var sqlLog bytes.Buffer
+	originalDB := model.DB
+	model.DB = model.DB.Session(&gorm.Session{Logger: gormlogger.New(log.New(&sqlLog, "", 0), gormlogger.Config{LogLevel: gormlogger.Info})})
+	t.Cleanup(func() { model.DB = originalDB })
+	router := gin.New()
+	router.GET("/api/option/official-payments", middleware.RootAuth(), GetOfficialPaymentSettings)
+	router.PUT("/api/option/official-payments", middleware.RootAuth(), SaveOfficialPaymentSettings)
+	for i, role := range []int{0, common.RoleCommonUser, common.RoleAdminUser, common.RoleRootUser} {
+		token := fmt.Sprintf("official-settings-role-%d", role)
+		if role > 0 {
+			require.NoError(t, model.DB.Create(&model.User{Id: 100 + i, Username: token, AffCode: token, Role: role, Status: common.UserStatusEnabled, AuthVersion: 1, AccessToken: &token}).Error)
+		}
+		expected := http.StatusForbidden
+		if role == 0 {
+			expected = http.StatusUnauthorized
+		}
+		if role == common.RoleRootUser {
+			expected = http.StatusOK
+		}
+		for _, method := range []string{http.MethodGet, http.MethodPut} {
+			request := httptest.NewRequest(method, "/api/option/official-payments", strings.NewReader(common.GetJsonString(f.config)))
+			request.Header.Set("Content-Type", "application/json")
+			if role > 0 {
+				request.Header.Set("Authorization", "Bearer "+token)
+			}
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			assert.Equal(t, expected, recorder.Code)
+			assert.NotContains(t, recorder.Body.String(), f.config.APIv3Key)
+			assert.NotContains(t, recorder.Body.String(), "BEGIN PRIVATE KEY")
+		}
+	}
+	assert.NotContains(t, sqlLog.String(), f.config.APIv3Key)
+	assert.NotContains(t, sqlLog.String(), "BEGIN PRIVATE KEY")
+	var audits []model.AuditLog
+	require.NoError(t, model.LOG_DB.Find(&audits).Error)
+	assert.NotContains(t, common.GetJsonString(audits), f.config.APIv3Key)
+	assert.NotContains(t, common.GetJsonString(audits), "BEGIN PRIVATE KEY")
+	saved, err := model.GetOfficialPaymentConfig(f.config.Provider, 0)
+	require.NoError(t, err)
+	saved.PrivateKey, saved.APIv3Key = "", ""
+	require.NoError(t, service.SaveOfficialPaymentSettings(saved))
+	saved, err = model.GetOfficialPaymentConfig(f.config.Provider, 0)
+	require.NoError(t, err)
+	assert.Equal(t, f.config.APIv3Key, saved.APIv3Key)
+	assert.Equal(t, f.config.PrivateKey, saved.PrivateKey)
+}
+
+func TestOfficialPaymentAlipayCertificatesAndSandbox(t *testing.T) {
+	f := newOfficialGatewayFixture(t, model.PaymentProviderAlipayOfficial)
+	key, err := ncrypto.DecodePrivateKey([]byte(f.config.PrivateKey)).PKCS8().RSAPrivateKey()
+	require.NoError(t, err)
+	template := &x509.Certificate{SerialNumber: big.NewInt(3), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), SignatureAlgorithm: x509.SHA256WithRSA}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	f.config.AppCertificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	template.SerialNumber = big.NewInt(4)
+	der, err = x509.CreateCertificate(rand.Reader, template, template, &f.platformKey.PublicKey, f.platformKey)
+	require.NoError(t, err)
+	f.config.PlatformCertificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	f.config.RootCertificate = f.config.PlatformCertificate
+	f.config.VerificationMode, f.config.Sandbox = "certificate", true
+	bad := f.config
+	bad.RootCertificate = "invalid"
+	require.Error(t, service.SaveOfficialPaymentSettings(bad))
+	bad = f.config
+	bad.AppCertificate = f.config.PlatformCertificate
+	require.Error(t, service.SaveOfficialPaymentSettings(bad))
+	require.NoError(t, service.SaveOfficialPaymentSettings(f.config))
+	f.config, err = model.GetOfficialPaymentConfig(f.config.Provider, 0)
+	require.NoError(t, err)
+	request := service.OfficialPaymentRequest{Provider: f.config.Provider, Kind: "topup", Scene: "desktop", Amount: 10, RequestID: "alipay-certificate-1"}
+	quote, err := service.QuoteOfficialPayment(3, request)
+	require.NoError(t, err)
+	request.QuoteID = quote.QuoteID
+	f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "")
+	require.NoError(t, err)
+	link, err := url.Parse(f.order.PaymentURL)
+	require.NoError(t, err)
+	assert.Contains(t, link.Host, "alipaydev.com")
+	assert.NotEmpty(t, link.Query().Get("app_cert_sn"))
+	assert.NotEmpty(t, link.Query().Get("alipay_root_cert_sn"))
+	require.NoError(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, false), ""))
+}

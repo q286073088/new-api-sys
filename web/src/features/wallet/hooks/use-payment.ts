@@ -37,6 +37,11 @@ import {
   isWaffoPancakePayment,
   submitPaymentForm,
 } from '../lib'
+import {
+  isOfficialProvider,
+  officialPaymentScene,
+  quoteOfficialPayment,
+} from '../official-payment-api'
 import type { AmountRequest, AmountResponse } from '../types'
 
 // ============================================================================
@@ -64,6 +69,15 @@ export async function requestPaymentAmount(
   paymentType: string,
   calculators: PaymentAmountCalculators = defaultPaymentAmountCalculators
 ): Promise<number> {
+  if (isOfficialProvider(paymentType)) {
+    const quote = await quoteOfficialPayment({
+      provider: paymentType,
+      kind: 'topup',
+      scene: officialPaymentScene(),
+      amount: topupAmount,
+    })
+    return quote.total_cents / 100
+  }
   let calculator = calculators.regular
   if (isStripePayment(paymentType)) {
     calculator = calculators.stripe

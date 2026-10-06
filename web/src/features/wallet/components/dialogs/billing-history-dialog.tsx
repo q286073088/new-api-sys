@@ -45,7 +45,7 @@ import {
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { formatCurrencyFromUSD } from '@/lib/currency'
+import { formatCurrencyFromUSD, formatQuotaWithCurrency } from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
@@ -54,6 +54,7 @@ import {
   getPaymentMethodName,
   formatTimestamp,
 } from '../../lib/billing'
+import { isOfficialProvider } from '../../official-payment-api'
 
 interface BillingHistoryDialogProps {
   open: boolean
@@ -188,6 +189,33 @@ export function BillingHistoryDialog({
               <div className='space-y-3'>
                 {records.map((record) => {
                   const statusConfig = getStatusConfig(record.status)
+                  const provider =
+                    record.payment_provider || record.payment_method
+                  const options = {
+                    digitsLarge: 2,
+                    digitsSmall: 2,
+                    abbreviate: false,
+                  }
+                  let creditedAmount = formatCurrencyFromUSD(
+                    record.amount,
+                    options
+                  )
+                  if (record.credited_quota_snapshot != null) {
+                    creditedAmount = formatQuotaWithCurrency(
+                      record.credited_quota_snapshot,
+                      options
+                    )
+                  } else if (provider === 'admin' || provider === 'creem') {
+                    creditedAmount = formatQuotaWithCurrency(
+                      record.amount,
+                      options
+                    )
+                  } else if (provider === 'stripe') {
+                    creditedAmount = formatCurrencyFromUSD(
+                      record.money,
+                      options
+                    )
+                  }
                   return (
                     <div
                       key={record.id}
@@ -248,11 +276,7 @@ export function BillingHistoryDialog({
                             {t('Amount')}
                           </Label>
                           <div className='text-sm font-semibold'>
-                            {formatCurrencyFromUSD(record.amount, {
-                              digitsLarge: 2,
-                              digitsSmall: 2,
-                              abbreviate: false,
-                            })}
+                            {creditedAmount}
                           </div>
                         </div>
                         <div className='space-y-1'>
@@ -260,6 +284,7 @@ export function BillingHistoryDialog({
                             {t('Payment')}
                           </Label>
                           <div className='text-sm font-semibold text-red-600'>
+                            {isOfficialProvider(provider) && 'CNY '}
                             {formatNumber(record.money)}
                           </div>
                         </div>

@@ -121,7 +121,7 @@ func creditedQuotaOrZero(topUp *TopUp) int64 {
 func GetTopUpUserSummary(userID int) (TopUpUserSummary, error) {
 	var summary TopUpUserSummary
 	var orders []TopUp
-	if err := billableTopUpDetailScope(DB.Select("id", "amount", "money", "payment_method", "payment_provider", "is_gift", "complete_time")).
+	if err := billableTopUpDetailScope(DB.Select("id", "amount", "money", "payment_method", "payment_provider", "credited_quota_snapshot", "is_gift", "complete_time")).
 		Where("user_id = ? AND status = ?", userID, common.TopUpStatusSuccess).
 		Order("complete_time ASC").Find(&orders).Error; err != nil {
 		return summary, err
@@ -139,7 +139,7 @@ func GetTopUpUserSummary(userID int) (TopUpUserSummary, error) {
 		summary.LastSuccessAt = order.CompleteTime
 	}
 	var gifts []TopUp
-	if err := DB.Select("id", "amount", "money", "payment_method", "payment_provider").
+	if err := DB.Select("id", "amount", "money", "payment_method", "payment_provider", "credited_quota_snapshot").
 		Where("user_id = ? AND status = ? AND is_gift = ?", userID, common.TopUpStatusSuccess, true).
 		Find(&gifts).Error; err != nil {
 		return summary, err

@@ -86,7 +86,7 @@ func GetReferralInvitees(userID, parentID int, page *common.PageInfo) ([]Referra
 	var topUps []TopUp
 	// Subscription/balance records are not wallet top-ups. Orders use the same
 	// conversion as settlement and are rounded once per invitee.
-	if err := DB.Select("user_id", "amount", "money", "payment_method", "payment_provider").
+	if err := DB.Select("user_id", "amount", "money", "payment_method", "payment_provider", "credited_quota_snapshot").
 		Where("user_id IN ? AND status = ? AND amount > 0 AND payment_provider <> ? AND payment_method <> ?",
 			ids, common.TopUpStatusSuccess, PaymentProviderBalance, PaymentMethodBalance).
 		Where("(is_gift = ? OR is_gift IS NULL)", false).

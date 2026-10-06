@@ -97,6 +97,7 @@ func GetTopUpInfo(c *gin.Context) {
 	}
 
 	data := gin.H{
+		"official_payments":                officialPaymentMethods(),
 		"enable_online_topup":              isEpayTopUpEnabled(c.Request.Host),
 		"enable_stripe_topup":              isStripeTopUpEnabled(),
 		"enable_creem_topup":               isCreemTopUpEnabled(),

@@ -22,6 +22,10 @@ import { z } from 'zod'
 import { Wallet } from '@/features/wallet'
 
 const walletSearchSchema = z.object({
+  official_order: z
+    .string()
+    .regex(/^OP[0-9a-f]{30}$/)
+    .optional(),
   show_history: z.boolean().optional(),
 })
 
@@ -31,6 +35,15 @@ export const Route = createFileRoute('/_authenticated/wallet/')({
 })
 
 function RouteComponent() {
-  const { show_history } = Route.useSearch()
-  return <Wallet initialShowHistory={show_history} />
+  const { show_history, official_order } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  return (
+    <Wallet
+      initialShowHistory={show_history}
+      returnOrder={official_order}
+      onOfficialClose={() =>
+        void navigate({ search: { show_history }, replace: true })
+      }
+    />
+  )
 }

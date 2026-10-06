@@ -356,6 +356,8 @@ func migrateDB() error {
 		&Midjourney{},
 		&TopUp{},
 		&EpayOrderBinding{},
+		&OfficialPaymentConfigVersion{},
+		&OfficialPaymentOrder{},
 		&ReferralReward{},
 		&QuotaData{},
 		&Task{},
