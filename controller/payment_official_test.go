@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -52,6 +53,7 @@ type officialGatewayFixture struct {
 	certificate                        string
 	badCipher                          bool
 	config                             setting.OfficialPaymentConfig
+	sellerID                           string
 	platformKey                        *rsa.PrivateKey
 	order                              *model.OfficialPaymentOrder
 	paid, closed, notFound, failPrepay bool
@@ -184,7 +186,11 @@ func (f *officialGatewayFixture) notification(t *testing.T, wrongAmount, badSign
 		if wrongAmount {
 			money = "0.01"
 		}
-		values := url.Values{"app_id": {f.config.AppID}, "seller_id": {f.config.MerchantID}, "out_trade_no": {f.order.TradeNo},
+		sellerID := f.config.MerchantID
+		if f.sellerID != "" {
+			sellerID = f.sellerID
+		}
+		values := url.Values{"app_id": {f.config.AppID}, "seller_id": {sellerID}, "out_trade_no": {f.order.TradeNo},
 			"trade_no": {"upstream-" + f.order.TradeNo}, "total_amount": {money}, "trade_status": {"TRADE_SUCCESS"}, "sign_type": {"RSA2"}}
 		signer, err := alipay.New("test", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(f.platformKey)})), true)
 		require.NoError(t, err)
@@ -526,4 +532,251 @@ func TestOfficialPaymentAlipayCertificatesAndSandbox(t *testing.T) {
 	assert.NotEmpty(t, link.Query().Get("app_cert_sn"))
 	assert.NotEmpty(t, link.Query().Get("alipay_root_cert_sn"))
 	require.NoError(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, false), ""))
+}
+
+func TestOfficialPaymentAlipayDefaultSeller(t *testing.T) {
+	for _, scene := range []string{"desktop", "mobile"} {
+		for _, queryFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/query_first_%t", scene, queryFirst), func(t *testing.T) {
+				f := newOfficialGatewayFixture(t, model.PaymentProviderAlipayOfficial)
+				f.config.MerchantID = "  "
+				require.NoError(t, service.SaveOfficialPaymentSettings(f.config))
+				var err error
+				f.config, err = model.GetOfficialPaymentConfig(f.config.Provider, 0)
+				require.NoError(t, err)
+				assert.Empty(t, f.config.MerchantID)
+				f.sellerID = "2088123456789012"
+				request := service.OfficialPaymentRequest{Provider: f.config.Provider, Kind: "topup", Scene: scene, Amount: 10, RequestID: "default-seller-test-1"}
+				quote, err := service.QuoteOfficialPayment(3, request)
+				require.NoError(t, err)
+				request.QuoteID = quote.QuoteID
+				f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "")
+				require.NoError(t, err)
+				link, err := url.Parse(f.order.PaymentURL)
+				require.NoError(t, err)
+				var biz map[string]any
+				require.NoError(t, common.UnmarshalJsonStr(link.Query().Get("biz_content"), &biz))
+				assert.NotContains(t, biz, "seller_id")
+				// Later settings do not change the account selected by this checkout.
+				updated := f.config
+				updated.MerchantID, updated.Enabled = "other-seller", false
+				require.NoError(t, service.SaveOfficialPaymentSettings(updated))
+				require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, true), ""))
+				require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, true, false), ""))
+				app := f.config.AppID
+				f.config.AppID = "other-app"
+				require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, false), ""))
+				f.config.AppID = app
+				f.paid = true
+				if queryFirst {
+					_, err = service.SyncOfficialPayment(context.Background(), f.order, 3, "")
+					require.NoError(t, err)
+				}
+				for range 2 {
+					require.NoError(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, false), ""))
+				}
+				result, err := service.SyncOfficialPayment(context.Background(), f.order, 3, "")
+				require.NoError(t, err)
+				assert.Equal(t, common.TopUpStatusSuccess, result.Status)
+				var buyer model.User
+				require.NoError(t, model.DB.First(&buyer, 3).Error)
+				assert.Equal(t, 10000, buyer.Quota)
+			})
+		}
+	}
+	t.Run("explicit seller remains enforced", func(t *testing.T) {
+		f := newOfficialGatewayFixture(t, model.PaymentProviderAlipayOfficial)
+		f.order = &model.OfficialPaymentOrder{TradeNo: "not-created", TotalCents: 1000}
+		f.sellerID = "other-seller"
+		require.ErrorIs(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, false), ""), model.ErrPaymentMethodMismatch)
+	})
+	t.Run("wechat merchant remains required", func(t *testing.T) {
+		f := newOfficialGatewayFixture(t, model.PaymentProviderWechatOfficial)
+		f.config.MerchantID = " "
+		require.Error(t, service.SaveOfficialPaymentSettings(f.config))
+	})
+}
+
+func TestOfficialWechatMerchantMaterialRotation(t *testing.T) {
+	for _, scenario := range []string{"notification", "api_only", "public_only", "mixed_keys", "query", "close", "other_merchant", "changed_app", "concurrent", "certificate", "certificate_unavailable", "certificate_to_public"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newOfficialGatewayFixture(t, model.PaymentProviderWechatOfficial)
+			if scenario == "certificate_to_public" {
+				template := &x509.Certificate{SerialNumber: big.NewInt(21), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+				der, err := x509.CreateCertificate(rand.Reader, template, template, &f.platformKey.PublicKey, f.platformKey)
+				require.NoError(t, err)
+				f.config.PlatformCertificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+				template.SerialNumber = big.NewInt(22)
+				der, err = x509.CreateCertificate(rand.Reader, template, template, &f.platformKey.PublicKey, f.platformKey)
+				require.NoError(t, err)
+				f.certificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+				f.config.VerificationMode, f.config.PublicKeyID = "certificate", "16"
+				require.NoError(t, service.SaveOfficialPaymentSettings(f.config))
+				f.config, err = model.GetOfficialPaymentConfig(f.config.Provider, 0)
+				require.NoError(t, err)
+			}
+			request := service.OfficialPaymentRequest{Provider: f.config.Provider, Kind: "topup", Scene: "desktop", Amount: 10, RequestID: "merchant-rotation-001"}
+			quote, err := service.QuoteOfficialPayment(3, request)
+			require.NoError(t, err)
+			request.QuoteID = quote.QuoteID
+			f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "127.0.0.1")
+			require.NoError(t, err)
+			anchor := f.config
+			oldPlatform := f.platformKey
+			oldNotice := f.notification(t, false, false)
+			merchantKey, err := rsa.GenerateKey(rand.Reader, 2048)
+			require.NoError(t, err)
+			private, err := x509.MarshalPKCS8PrivateKey(merchantKey)
+			require.NoError(t, err)
+			updated := anchor
+			if scenario == "certificate_to_public" {
+				updated.VerificationMode = "public_key"
+				f.failQuery = true // The retired certificate endpoint is no longer available.
+			}
+			updated.PrivateKey = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private}))
+			updated.CertificateSerial = "NEW_MERCHANT_SERIAL"
+			if scenario != "public_only" {
+				updated.APIv3Key = "23456789012345678901234567890123"
+			}
+			if scenario != "api_only" {
+				f.platformKey, err = rsa.GenerateKey(rand.Reader, 2048)
+				require.NoError(t, err)
+				public, err := x509.MarshalPKIXPublicKey(&f.platformKey.PublicKey)
+				require.NoError(t, err)
+				updated.PublicKey = string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: public}))
+				updated.PublicKeyID = "PUB_KEY_ID_ROTATED"
+			}
+			if scenario == "changed_app" {
+				updated.AppID = "new-app"
+			}
+			if scenario == "certificate" || scenario == "certificate_unavailable" {
+				template := &x509.Certificate{SerialNumber: big.NewInt(17), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+				der, err := x509.CreateCertificate(rand.Reader, template, template, &oldPlatform.PublicKey, oldPlatform)
+				require.NoError(t, err)
+				updated.PlatformCertificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+				template.SerialNumber = big.NewInt(18)
+				der, err = x509.CreateCertificate(rand.Reader, template, template, &f.platformKey.PublicKey, f.platformKey)
+				require.NoError(t, err)
+				f.certificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+				updated.VerificationMode, updated.PublicKeyID = "certificate", "12"
+				if scenario == "certificate_unavailable" {
+					updated.PlatformCertificate = f.certificate
+					f.failQuery = true // A known valid notification does not require certificate download.
+				}
+			}
+			require.NoError(t, service.SaveOfficialPaymentSettings(updated))
+			f.config, err = model.GetOfficialPaymentConfig(updated.Provider, 0)
+			require.NoError(t, err)
+			if scenario == "other_merchant" {
+				other := f.config
+				other.MerchantID, other.CertificateSerial = "different-merchant", "OTHER_SERIAL"
+				require.NoError(t, service.SaveOfficialPaymentSettings(other))
+				invalid := *f
+				invalid.config = other
+				require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), anchor.Provider, anchor.Version, invalid.notification(t, false, false), ""))
+			}
+			if scenario == "changed_app" {
+				require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), anchor.Provider, anchor.Version, f.notification(t, false, false), ""))
+				f.config.AppID = anchor.AppID // The existing trade still belongs to the original app.
+			}
+			newNotice := f.notification(t, false, false)
+			if scenario == "mixed_keys" {
+				mixed := *f
+				mixed.platformKey, mixed.config.PublicKeyID = oldPlatform, anchor.PublicKeyID
+				require.NoError(t, service.HandleOfficialPaymentNotify(context.Background(), anchor.Provider, anchor.Version, mixed.notification(t, false, false), ""))
+			}
+			switch scenario {
+			case "query", "close", "changed_app", "other_merchant", "certificate":
+				transport := http.DefaultTransport
+				http.DefaultTransport = officialPaymentTransport(func(r *http.Request) (*http.Response, error) {
+					header := strings.TrimPrefix(r.Header.Get("Authorization"), "WECHATPAY2-SHA256-RSA2048 ")
+					fields := make(map[string]string)
+					for part := range strings.SplitSeq(header, ",") {
+						name, value, _ := strings.Cut(strings.TrimSpace(part), "=")
+						fields[name] = strings.Trim(value, "\"")
+					}
+					require.Equal(t, anchor.MerchantID, fields["mchid"])
+					require.Equal(t, updated.CertificateSerial, fields["serial_no"])
+					var body []byte
+					if r.Body != nil {
+						body, err = io.ReadAll(r.Body)
+						require.NoError(t, err)
+						r.Body = io.NopCloser(bytes.NewReader(body))
+					}
+					message := r.Method + "\n" + r.URL.RequestURI() + "\n" + fields["timestamp"] + "\n" + fields["nonce_str"] + "\n" + string(body) + "\n"
+					digest := sha256.Sum256([]byte(message))
+					signature, err := base64.StdEncoding.DecodeString(fields["signature"])
+					require.NoError(t, err)
+					require.NoError(t, rsa.VerifyPKCS1v15(&merchantKey.PublicKey, crypto.SHA256, digest[:], signature))
+					return transport.RoundTrip(r)
+				})
+				f.paid = scenario != "close"
+				if scenario == "close" {
+					f.order.ExpiresAt = time.Now().Add(-time.Minute).Unix()
+					require.NoError(t, model.DB.Model(f.order).Update("expires_at", f.order.ExpiresAt).Error)
+				}
+				result, err := service.SyncOfficialPayment(context.Background(), f.order, 3, "")
+				require.NoError(t, err)
+				if scenario == "close" {
+					assert.Equal(t, common.TopUpStatusExpired, result.Status)
+					assert.True(t, f.closed)
+					return
+				}
+			case "concurrent":
+				sqlDB, err := model.DB.DB()
+				require.NoError(t, err)
+				sqlDB.SetMaxOpenConns(1)
+				var wg sync.WaitGroup
+				results := make(chan error, 2)
+				for _, notice := range []*http.Request{oldNotice, newNotice} {
+					wg.Go(func() {
+						results <- service.HandleOfficialPaymentNotify(context.Background(), anchor.Provider, anchor.Version, notice, "")
+					})
+				}
+				wg.Wait()
+				close(results)
+				for err := range results {
+					require.NoError(t, err)
+				}
+			default:
+				require.NoError(t, service.HandleOfficialPaymentNotify(context.Background(), anchor.Provider, anchor.Version, newNotice, ""))
+				require.NoError(t, service.HandleOfficialPaymentNotify(context.Background(), anchor.Provider, anchor.Version, oldNotice, ""))
+			}
+			stored, err := model.GetOfficialPaymentOrder(f.order.TradeNo, 3)
+			require.NoError(t, err)
+			assert.Equal(t, anchor.Version, stored.ConfigVersion)
+			assert.Equal(t, anchor.AppID, stored.AppID)
+			assert.Equal(t, anchor.MerchantID, stored.MerchantID)
+			assert.Equal(t, quote.TotalCents, stored.TotalCents)
+			assert.Equal(t, common.TopUpStatusSuccess, stored.Status)
+			var buyer model.User
+			require.NoError(t, model.DB.First(&buyer, 3).Error)
+			assert.Equal(t, 10000, buyer.Quota)
+		})
+	}
+}
+
+func TestOfficialWechatH5RetryRefreshesLinkUnlessPaid(t *testing.T) {
+	for _, paid := range []bool{false, true} {
+		t.Run(fmt.Sprintf("paid_%t", paid), func(t *testing.T) {
+			f := newOfficialGatewayFixture(t, model.PaymentProviderWechatOfficial)
+			request := service.OfficialPaymentRequest{Provider: f.config.Provider, Kind: "topup", Scene: "mobile", Amount: 10, RequestID: "h5-retry-request-001"}
+			quote, err := service.QuoteOfficialPayment(3, request)
+			require.NoError(t, err)
+			request.QuoteID = quote.QuoteID
+			f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "127.0.0.1")
+			require.NoError(t, err)
+			f.paid = paid
+			result, err := service.CheckoutOfficialPayment(context.Background(), 3, request, "127.0.0.1")
+			require.NoError(t, err)
+			assert.Equal(t, f.order.TradeNo, result.TradeNo)
+			assert.Equal(t, f.order.TotalCents, result.TotalCents)
+			if paid {
+				assert.Equal(t, 1, f.prepayCalls)
+				assert.Equal(t, common.TopUpStatusSuccess, result.Status)
+			} else {
+				assert.Equal(t, 2, f.prepayCalls)
+			}
+		})
+	}
 }

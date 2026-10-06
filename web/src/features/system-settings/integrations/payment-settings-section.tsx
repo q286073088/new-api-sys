@@ -65,6 +65,7 @@ import { CreemProductsVisualEditor } from './creem-products-visual-editor'
 import { EpayDomainsEditor } from './epay-domains-editor'
 import { OfficialPaymentSettings } from './official-payment-settings'
 import { PaymentMethodsVisualEditor } from './payment-methods-visual-editor'
+import { useOfficialPaymentSettings } from './use-official-payment-settings'
 import {
   formatJsonForEditor,
   getJsonError,
@@ -231,6 +232,9 @@ export function PaymentSettingsSection({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const updateOption = useUpdateOption()
+  // Keep both forms mounted so switching tabs preserves their unsaved values.
+  const alipaySettings = useOfficialPaymentSettings('alipay_official')
+  const wechatSettings = useOfficialPaymentSettings('wechat_official')
   const initialFormValues = React.useMemo<PaymentFormValues>(
     () => ({
       ...defaultValues,
@@ -245,6 +249,7 @@ export function PaymentSettingsSection({
     [initialFormValues]
   )
 
+  const [paymentTab, setPaymentTab] = React.useState('general')
   const [payMethodsVisualMode, setPayMethodsVisualMode] = React.useState(true)
   const [amountOptionsVisualMode, setAmountOptionsVisualMode] =
     React.useState(true)
@@ -727,13 +732,37 @@ export function PaymentSettingsSection({
       waffoPancakeSelection.storeID !== waffoPancakeSavedBinding.storeID ||
       waffoPancakeSelection.productID !== waffoPancakeSavedBinding.productID
 
-    if (updates.length === 0 && !hasWaffoPancakeChanges) {
+    const officialChanges = [alipaySettings, wechatSettings].filter(
+      (settings) => settings.isDirty
+    )
+    for (const settings of officialChanges) {
+      if (!(await settings.form.trigger())) {
+        setPaymentTab(
+          settings === alipaySettings ? 'alipay-official' : 'wechat-official'
+        )
+        return
+      }
+    }
+    if (
+      updates.length === 0 &&
+      !hasWaffoPancakeChanges &&
+      officialChanges.length === 0
+    ) {
       toast.info(t('No changes to save'))
       return
     }
 
-    for (const update of updates) {
-      await updateOption.mutateAsync(update)
+    try {
+      // Channel validation reads the shared callback address from the server.
+      for (const update of updates) {
+        await updateOption.mutateAsync(update)
+      }
+      for (const settings of officialChanges) {
+        await settings.save.mutateAsync(settings.form.getValues())
+      }
+    } catch {
+      // Each mutation reports its error; unsaved channel values are retained.
+      return
     }
 
     if (!hasWaffoPancakeChanges) {
@@ -892,10 +921,19 @@ export function PaymentSettingsSection({
         >
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending || isSubmitting}
+            isSaving={
+              updateOption.isPending ||
+              isSubmitting ||
+              alipaySettings.save.isPending ||
+              wechatSettings.save.isPending
+            }
             saveLabel='Save all settings'
           />
-          <Tabs defaultValue='general' className='min-w-0'>
+          <Tabs
+            value={paymentTab}
+            onValueChange={setPaymentTab}
+            className='min-w-0'
+          >
             <div className='overflow-x-auto pb-1'>
               <TabsList className='grid min-w-[64rem] grid-cols-8'>
                 <TabsTrigger value='general'>{t('General')}</TabsTrigger>
@@ -1164,13 +1202,19 @@ export function PaymentSettingsSection({
               value='alipay-official'
               className={paymentTabContentClassName}
             >
-              <OfficialPaymentSettings provider='alipay_official' />
+              <OfficialPaymentSettings
+                settings={alipaySettings}
+                disabled={isSubmitting}
+              />
             </TabsContent>
             <TabsContent
               value='wechat-official'
               className={paymentTabContentClassName}
             >
-              <OfficialPaymentSettings provider='wechat_official' />
+              <OfficialPaymentSettings
+                settings={wechatSettings}
+                disabled={isSubmitting}
+              />
             </TabsContent>
             <TabsContent value='epay' className={paymentTabContentClassName}>
               <div className='space-y-4'>

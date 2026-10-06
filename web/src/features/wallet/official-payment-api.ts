@@ -17,7 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import {
+  createServerError,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 
 export type OfficialProvider = 'alipay_official' | 'wechat_official'
 export interface OfficialMethod {
@@ -47,6 +50,16 @@ export interface OfficialOrder {
   expires_at: number
   action: 'redirect' | 'qrcode' | ''
   payment_url: string
+}
+
+export class OfficialPaymentCheckoutError extends Error {
+  readonly order: OfficialOrder
+
+  constructor(order: OfficialOrder, cause: Error) {
+    super(cause.message, { cause })
+    this.name = 'OfficialPaymentCheckoutError'
+    this.order = order
+  }
 }
 export function isOfficialProvider(value: string): value is OfficialProvider {
   return value === 'alipay_official' || value === 'wechat_official'
@@ -78,8 +91,11 @@ export async function checkoutOfficialPayment(
     quote_id: quote.quote_id,
     request_id: requestID,
   })
-  if (!response.data.success && response.data.data?.trade_no) {
-    return response.data.data
+  if (response.data.success === false && response.data.data?.trade_no) {
+    throw new OfficialPaymentCheckoutError(
+      response.data.data,
+      createServerError(response.data)
+    )
   }
   return requireServerSuccess(response.data).data
 }

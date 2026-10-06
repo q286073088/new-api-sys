@@ -74,6 +74,30 @@ func SaveOfficialPaymentConfig(c setting.OfficialPaymentConfig) error {
 	})
 }
 
+// OfficialPaymentConfigVersions retains the checkout's configuration as the
+// trust anchor while allowing later credentials for that merchant to rotate.
+func OfficialPaymentConfigVersions(provider string, fromVersion int) ([]setting.OfficialPaymentConfig, error) {
+	if !IsOfficialPaymentProvider(provider) || fromVersion <= 0 {
+		return nil, errors.New("invalid payment configuration version")
+	}
+	var rows []OfficialPaymentConfigVersion
+	err := DB.Session(&gorm.Session{Logger: gormlogger.Default.LogMode(gormlogger.Silent)}).
+		Where("provider = ? AND id >= ?", provider, fromVersion).Order("id DESC").Find(&rows).Error
+	if err != nil {
+		return nil, errors.New("could not read payment configuration versions")
+	}
+	configs := make([]setting.OfficialPaymentConfig, 0, len(rows))
+	for _, row := range rows {
+		var cfg setting.OfficialPaymentConfig
+		if err := common.UnmarshalJsonStr(row.Config, &cfg); err != nil {
+			return nil, errors.New("invalid saved payment configuration")
+		}
+		cfg.Provider, cfg.Version = row.Provider, row.ID
+		configs = append(configs, cfg)
+	}
+	return configs, nil
+}
+
 // OfficialPaymentOrder is the immutable checkout snapshot, plus mutable payment
 // state. Nullable platform IDs allow multiple unpaid orders on all three DBs.
 type OfficialPaymentOrder struct {
@@ -156,8 +180,11 @@ func CompleteOfficialPayment(receipt OfficialPaymentReceipt, callerIP string) er
 		if err := lockForUpdate(tx).Where("trade_no = ?", receipt.TradeNo).First(&order).Error; err != nil {
 			return err
 		}
+		// An omitted Alipay seller delegates to the account linked to AppID.
+		// Signed notifications identify that seller; signed queries omit it.
 		if !IsOfficialPaymentProvider(receipt.Provider) || order.Provider != receipt.Provider || order.ConfigVersion != receipt.ConfigVersion ||
-			order.AppID != receipt.AppID || order.MerchantID != receipt.MerchantID || order.Currency != receipt.Currency ||
+			order.AppID != receipt.AppID || (order.MerchantID != receipt.MerchantID &&
+			!(order.Provider == PaymentProviderAlipayOfficial && order.MerchantID == "")) || order.Currency != receipt.Currency ||
 			order.TotalCents != receipt.TotalCents || receipt.PlatformTradeNo == "" || len(receipt.PlatformTradeNo) > 128 {
 			return errors.New("payment receipt does not match checkout")
 		}

@@ -1,12 +1,15 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -21,7 +24,7 @@ import (
 	"github.com/smartwalle/alipay/v3"
 	"github.com/smartwalle/ncrypto"
 	"github.com/wechatpay-apiv3/wechatpay-go/core"
-	"github.com/wechatpay-apiv3/wechatpay-go/core/auth/validators"
+	"github.com/wechatpay-apiv3/wechatpay-go/core/auth"
 	"github.com/wechatpay-apiv3/wechatpay-go/core/auth/verifiers"
 	"github.com/wechatpay-apiv3/wechatpay-go/core/downloader"
 	"github.com/wechatpay-apiv3/wechatpay-go/core/notify"
@@ -39,12 +42,13 @@ var officialReceiptAmount = regexp.MustCompile(`^[0-9]{1,10}(\.[0-9]{1,2})?$`)
 // certificate download even if the operator's original certificate rotated.
 var officialWechatCertificates = struct {
 	sync.Mutex
-	items map[int]officialWechatCertificateEntry
-}{items: make(map[int]officialWechatCertificateEntry)}
+	items map[[32]byte]officialWechatCertificateEntry
+}{items: make(map[[32]byte]officialWechatCertificateEntry)}
 
 type officialWechatCertificateEntry struct {
 	visitor *downloader.CertificateDownloader
 	loaded  time.Time
+	checked time.Time
 }
 
 func newOfficialAlipay(cfg setting.OfficialPaymentConfig) (*alipay.Client, error) {
@@ -69,63 +73,161 @@ func newOfficialAlipay(cfg setting.OfficialPaymentConfig) (*alipay.Client, error
 	return c, err
 }
 
-func newOfficialWechat(cfg setting.OfficialPaymentConfig) (*core.Client, *notify.Handler, error) {
-	key, err := utils.LoadPrivateKey(cfg.PrivateKey)
+// The merchant's current credentials can change independently of an order's
+// immutable app, merchant, and configuration version. Verification retains the
+// original and later trusted keys to accept notices during rotation overlap.
+type officialWechatVerifier struct {
+	config       setting.OfficialPaymentConfig
+	privateKey   *rsa.PrivateKey
+	verifiers    []auth.Verifier
+	apiKeys      []string
+	certificates bool
+}
+
+func newOfficialWechat(cfg setting.OfficialPaymentConfig) (*core.Client, *officialWechatVerifier, error) {
+	configs := []setting.OfficialPaymentConfig{cfg}
+	if cfg.Version > 0 {
+		var err error
+		configs, err = model.OfficialPaymentConfigVersions(cfg.Provider, cfg.Version)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	v := &officialWechatVerifier{}
+	seenKeys := make(map[string]bool)
+	for _, candidate := range configs {
+		if candidate.Provider != cfg.Provider || candidate.MerchantID != cfg.MerchantID {
+			continue
+		}
+		key, err := utils.LoadPrivateKey(candidate.PrivateKey)
+		if err != nil || key.N.BitLen() < 2048 || candidate.CertificateSerial == "" || len(candidate.APIv3Key) != 32 {
+			continue
+		}
+		var verifier auth.Verifier
+		switch candidate.VerificationMode {
+		case "public_key":
+			publicKey, err := utils.LoadPublicKey(candidate.PublicKey)
+			if err != nil || publicKey.N.BitLen() < 2048 || candidate.PublicKeyID == "" {
+				continue
+			}
+			verifier = verifiers.NewSHA256WithRSAPubkeyVerifier(candidate.PublicKeyID, *publicKey)
+		case "certificate":
+			cert, err := utils.LoadCertificate(candidate.PlatformCertificate)
+			if err != nil {
+				continue
+			}
+			publicKey, ok := cert.PublicKey.(*rsa.PublicKey)
+			if !ok || publicKey.N.BitLen() < 2048 {
+				continue
+			}
+			verifier = verifiers.NewSHA256WithRSAVerifier(core.NewCertificateMapWithList([]*x509.Certificate{cert}))
+			v.certificates = true
+		default:
+			continue
+		}
+		if v.privateKey == nil {
+			v.config, v.privateKey = candidate, key
+		}
+		v.verifiers = append(v.verifiers, verifier)
+		if candidate.VerificationMode == "certificate" {
+			officialWechatCertificates.Lock()
+			cached := officialWechatCertificates.items[officialWechatCertificateCacheKey(candidate)]
+			officialWechatCertificates.Unlock()
+			if cached.visitor != nil {
+				// Keep downloaded certificates usable while this merchant switches
+				// to public-key mode or replaces its API v3 download credentials.
+				v.verifiers = append(v.verifiers, verifiers.NewSHA256WithRSAVerifier(cached.visitor))
+			}
+		}
+		if !seenKeys[candidate.APIv3Key] {
+			v.apiKeys = append(v.apiKeys, candidate.APIv3Key)
+			seenKeys[candidate.APIv3Key] = true
+		}
+	}
+	if v.privateKey == nil {
+		return nil, nil, errors.New("invalid WeChat merchant credentials")
+	}
+	client, err := core.NewClient(context.Background(),
+		option.WithMerchantCredential(cfg.MerchantID, v.config.CertificateSerial, v.privateKey),
+		option.WithVerifier(v), option.WithHTTPClient(&http.Client{Timeout: 15 * time.Second}))
+	return client, v, err
+}
+
+func officialWechatCertificateCacheKey(cfg setting.OfficialPaymentConfig) [32]byte {
+	// Include the credential material so an updated key cannot reuse a downloader
+	// initialized with a retired API key, including after database replacement.
+	return sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s\x00%s\x00%s\x00%s", cfg.Version,
+		cfg.MerchantID, cfg.CertificateSerial, cfg.PrivateKey, cfg.APIv3Key)))
+}
+
+func (v *officialWechatVerifier) certificateDownloader(ctx context.Context, force bool) (*downloader.CertificateDownloader, error) {
+	cacheKey := officialWechatCertificateCacheKey(v.config)
+	now := time.Now()
+	officialWechatCertificates.Lock()
+	entry := officialWechatCertificates.items[cacheKey]
+	if (!force && entry.visitor != nil && now.Sub(entry.loaded) < 5*time.Minute) || now.Sub(entry.checked) < 15*time.Second {
+		officialWechatCertificates.Unlock()
+		if entry.visitor == nil {
+			return nil, errors.New("WeChat certificate refresh pending")
+		}
+		return entry.visitor, nil
+	}
+	entry.checked = now
+	officialWechatCertificates.items[cacheKey] = entry
+	officialWechatCertificates.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	visitor, err := downloader.NewCertificateDownloader(ctx, v.config.MerchantID, v.privateKey, v.config.CertificateSerial, v.config.APIv3Key)
 	if err != nil {
-		return nil, nil, err
-	}
-	if key.N.BitLen() < 2048 || cfg.CertificateSerial == "" {
-		return nil, nil, errors.New("invalid merchant key or certificate serial")
-	}
-	var authOption core.ClientOption
-	var handler *notify.Handler
-	switch cfg.VerificationMode {
-	case "public_key":
-		publicKey, err := utils.LoadPublicKey(cfg.PublicKey)
-		if err != nil {
-			return nil, nil, err
+		if entry.visitor != nil {
+			return entry.visitor, nil
 		}
-		if cfg.PublicKeyID == "" || publicKey.N.BitLen() < 2048 {
-			return nil, nil, errors.New("invalid WeChat public key")
-		}
-		authOption = option.WithWechatPayPublicKeyAuthCipher(cfg.MerchantID, cfg.CertificateSerial, key, cfg.PublicKeyID, publicKey)
-		handler = notify.NewNotifyHandler(cfg.APIv3Key, verifiers.NewSHA256WithRSAPubkeyVerifier(cfg.PublicKeyID, *publicKey))
-	case "certificate":
-		cert, err := utils.LoadCertificate(cfg.PlatformCertificate)
-		if err != nil {
-			return nil, nil, err
-		}
-		certs := []*x509.Certificate{cert}
-		authOption = option.WithWechatPayAuthCipher(cfg.MerchantID, cfg.CertificateSerial, key, certs)
-		handler = notify.NewNotifyHandler(cfg.APIv3Key, verifiers.NewSHA256WithRSAVerifier(core.NewCertificateMapWithList(certs)))
-	default:
-		return nil, nil, errors.New("unknown signature verification mode")
+		return nil, errors.New("WeChat certificate refresh failed")
 	}
-	c, err := core.NewClient(context.Background(), authOption, option.WithHTTPClient(&http.Client{Timeout: 15 * time.Second}))
-	if err == nil && cfg.VerificationMode == "certificate" && cfg.Version > 0 {
-		officialWechatCertificates.Lock()
-		defer officialWechatCertificates.Unlock()
-		entry, ok := officialWechatCertificates.items[cfg.Version]
-		if !ok || time.Since(entry.loaded) > 5*time.Minute {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			visitor, downloadErr := downloader.NewCertificateDownloader(ctx, cfg.MerchantID, key, cfg.CertificateSerial, cfg.APIv3Key)
-			if downloadErr != nil {
-				return nil, nil, errors.New("微信支付平台证书更新失败")
+	officialWechatCertificates.Lock()
+	for key, cached := range officialWechatCertificates.items {
+		if now.Sub(cached.checked) > time.Hour {
+			delete(officialWechatCertificates.items, key)
+		}
+	}
+	officialWechatCertificates.items[cacheKey] = officialWechatCertificateEntry{visitor: visitor, loaded: now, checked: now}
+	officialWechatCertificates.Unlock()
+	return visitor, nil
+}
+
+func (v *officialWechatVerifier) Verify(ctx context.Context, serial, message, signature string) error {
+	knownSerial := false
+	for _, verifier := range v.verifiers {
+		if verifier.Verify(ctx, serial, message, signature) == nil {
+			return nil
+		}
+		if configuredSerial, err := verifier.GetSerial(ctx); err == nil && configuredSerial == serial {
+			knownSerial = true
+		}
+	}
+	if !knownSerial && v.certificates && v.config.Version > 0 && !strings.HasPrefix(serial, "PUB_KEY_ID_") {
+		visitor, err := v.certificateDownloader(ctx, false)
+		if err == nil {
+			if _, ok := visitor.Get(ctx, serial); ok {
+				return verifiers.NewSHA256WithRSAVerifier(visitor).Verify(ctx, serial, message, signature)
 			}
-			entry = officialWechatCertificateEntry{visitor: visitor, loaded: time.Now()}
-			for version, cached := range officialWechatCertificates.items {
-				if time.Since(cached.loaded) > time.Hour {
-					delete(officialWechatCertificates.items, version)
-				}
-			}
-			officialWechatCertificates.items[cfg.Version] = entry
 		}
-		verifier := verifiers.NewSHA256WithRSAVerifier(entry.visitor)
-		c = core.NewClientWithValidator(c, validators.NewWechatPayResponseValidator(verifier))
-		handler = notify.NewNotifyHandler(cfg.APIv3Key, verifier)
+		visitor, err = v.certificateDownloader(ctx, true)
+		if err == nil {
+			return verifiers.NewSHA256WithRSAVerifier(visitor).Verify(ctx, serial, message, signature)
+		}
 	}
-	return c, handler, err
+	return errors.New("untrusted WeChat payment signature")
+}
+
+func (v *officialWechatVerifier) GetSerial(ctx context.Context) (string, error) {
+	if v.config.VerificationMode == "certificate" && v.config.Version > 0 {
+		visitor, err := v.certificateDownloader(ctx, false)
+		if err == nil {
+			return verifiers.NewSHA256WithRSAVerifier(visitor).GetSerial(ctx)
+		}
+	}
+	return v.verifiers[0].GetSerial(ctx)
 }
 
 func validateOfficialClient(cfg setting.OfficialPaymentConfig) error {
@@ -284,7 +386,7 @@ func HandleOfficialPaymentNotify(ctx context.Context, provider string, version i
 		if err != nil {
 			return err
 		}
-		if n.AppId != cfg.AppID || n.SellerId != cfg.MerchantID {
+		if n.AppId != cfg.AppID || n.SellerId == "" || len(n.SellerId) > 64 || (cfg.MerchantID != "" && n.SellerId != cfg.MerchantID) {
 			return model.ErrPaymentMethodMismatch
 		}
 		if n.TradeStatus != alipay.TradeStatusSuccess && n.TradeStatus != alipay.TradeStatusFinished {
@@ -297,19 +399,37 @@ func HandleOfficialPaymentNotify(ctx context.Context, provider string, version i
 		return model.CompleteOfficialPayment(model.OfficialPaymentReceipt{Provider: provider, ConfigVersion: version, TradeNo: n.OutTradeNo,
 			PlatformTradeNo: n.TradeNo, AppID: n.AppId, MerchantID: n.SellerId, Currency: "CNY", TotalCents: cents}, ip)
 	}
-	_, handler, err := newOfficialWechat(cfg)
+	_, verifier, err := newOfficialWechat(cfg)
 	if err != nil {
 		return err
 	}
-	transaction := new(payments.Transaction)
-	event, err := handler.ParseNotifyRequest(ctx, request, transaction)
+	body, err := io.ReadAll(request.Body)
+	_ = request.Body.Close()
 	if err != nil {
 		return err
+	}
+	// SDK validation always precedes decryption. Keep signing and encryption
+	// key rotation independent, and retry only locally over trusted key material.
+	var transaction payments.Transaction
+	var event *notify.Request
+	for _, apiKey := range verifier.apiKeys {
+		handler, handlerErr := notify.NewRSANotifyHandler(apiKey, verifier)
+		if handlerErr != nil {
+			continue
+		}
+		request.Body = io.NopCloser(bytes.NewReader(body))
+		event, err = handler.ParseNotifyRequest(ctx, request, &transaction)
+		if err == nil {
+			break
+		}
+	}
+	if err != nil || event == nil {
+		return errors.New("invalid WeChat payment notification")
 	}
 	if event.EventType != "TRANSACTION.SUCCESS" || transaction.TradeState == nil || *transaction.TradeState != "SUCCESS" {
 		return nil
 	}
-	receipt, err := officialWechatReceipt(cfg, transaction)
+	receipt, err := officialWechatReceipt(cfg, &transaction)
 	if err != nil {
 		return err
 	}

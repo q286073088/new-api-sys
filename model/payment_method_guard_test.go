@@ -444,6 +444,12 @@ func TestOfficialPaymentDatabaseMatrix(t *testing.T) {
 					old, err := GetOfficialPaymentConfig(provider, oldVersion)
 					require.NoError(t, err)
 					assert.Equal(t, "original-secret", old.PrivateKey)
+					versions, err := OfficialPaymentConfigVersions(provider, oldVersion)
+					require.NoError(t, err)
+					require.Len(t, versions, 2)
+					assert.Equal(t, "replacement-secret", versions[0].PrivateKey)
+					assert.Equal(t, oldVersion, versions[1].Version)
+					assert.Equal(t, provider, versions[0].Provider)
 					assert.Error(t, SaveOfficialPaymentConfig(cfg), "stale save must not replace newer configuration")
 					for _, kind := range []string{"topup", "subscription"} {
 						tradeNo := provider + "-" + kind
@@ -555,6 +561,42 @@ func TestOfficialPaymentDatabaseMatrix(t *testing.T) {
 				require.NoError(t, err)
 				assert.Nil(t, stored.PlatformTradeNo)
 				assert.Equal(t, common.TopUpStatusPending, stored.Status)
+
+				// An implicit Alipay seller must support query and notify
+				// receipts racing, without relaxing explicit merchant checks.
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", 3).Update("quota", 20000).Error)
+				for _, kind := range []string{"topup", "subscription"} {
+					var implicit OfficialPaymentOrder
+					require.NoError(t, DB.Where("provider = ? AND kind = ? AND status = ?", PaymentProviderAlipayOfficial, kind, common.TopUpStatusSuccess).First(&implicit).Error)
+					implicit.ID, implicit.PlatformTradeNo = 0, nil
+					implicit.TradeNo, implicit.MerchantID, implicit.Status = "default-seller-"+kind, "", common.TopUpStatusPending
+					require.NoError(t, CreateOfficialPaymentOrder(&implicit))
+					query := OfficialPaymentReceipt{Provider: implicit.Provider, ConfigVersion: implicit.ConfigVersion,
+						TradeNo: implicit.TradeNo, PlatformTradeNo: "platform-" + implicit.TradeNo, AppID: implicit.AppID, Currency: "CNY", TotalCents: implicit.TotalCents}
+					notification := query
+					notification.MerchantID = "2088123456789012"
+					start := make(chan struct{})
+					results := make(chan error, 2)
+					var workers sync.WaitGroup
+					for _, receipt := range []OfficialPaymentReceipt{query, notification} {
+						workers.Go(func() { <-start; results <- CompleteOfficialPayment(receipt, "") })
+					}
+					close(start)
+					workers.Wait()
+					close(results)
+					for err := range results {
+						require.NoError(t, err)
+					}
+					require.NoError(t, CompleteOfficialPayment(notification, ""))
+					assert.Equal(t, common.TopUpStatusSuccess, GetTopUpByTradeNo(implicit.TradeNo).Status)
+				}
+				require.NoError(t, DB.First(&user, 3).Error)
+				assert.Equal(t, 30000, user.Quota)
+				require.NoError(t, DB.Model(&UserSubscription{}).Where("user_id = ?", 3).Count(&count).Error)
+				assert.EqualValues(t, 3, count)
+				summary, err = InvoiceSummaryForUser(DB, 3)
+				require.NoError(t, err)
+				assert.Equal(t, expected+1800, summary.AvailableAmountCents)
 
 			})
 		}

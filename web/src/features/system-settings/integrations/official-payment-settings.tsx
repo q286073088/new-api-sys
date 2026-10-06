@@ -16,14 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { zodResolver } from '@hookform/resolvers/zod'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
-import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
-import { z } from 'zod'
 
+import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
 import { PasswordInput } from '@/components/password-input'
 import { Button } from '@/components/ui/button'
 import {
@@ -45,71 +41,31 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import type { OfficialProvider } from '@/features/wallet/official-payment-api'
-import { api } from '@/lib/api'
-import { requireServerSuccess } from '@/lib/server-error-message'
 
 import {
   SettingsFormGrid,
   SettingsSwitchItem,
   SettingsSwitchContent,
 } from '../components/settings-form-layout'
+import type {
+  OfficialPaymentConfig,
+  useOfficialPaymentSettings,
+} from './use-official-payment-settings'
 
-const schema = z.object({
-  version: z.number(),
-  provider: z.enum(['alipay_official', 'wechat_official']),
-  enabled: z.boolean(),
-  desktop: z.boolean(),
-  mobile: z.boolean(),
-  sandbox: z.boolean(),
-  app_id: z.string().max(64),
-  merchant_id: z.string().max(64),
-  private_key: z.string().max(16384),
-  verification_mode: z.enum(['public_key', 'certificate']),
-  public_key: z.string().max(16384),
-  public_key_id: z.string().max(128),
-  app_certificate: z.string().max(16384),
-  root_certificate: z.string().max(16384),
-  platform_certificate: z.string().max(16384),
-  certificate_serial: z.string().max(128),
-  api_v3_key: z.string().max(32),
-  website_url: z.string().max(2048),
-  website_name: z.string().max(128),
-  private_key_configured: z.boolean(),
-  api_v3_key_configured: z.boolean(),
-})
-type Config = z.infer<typeof schema>
 type TextField = {
-  [K in keyof Config]: Config[K] extends string ? K : never
-}[keyof Config]
+  [K in keyof OfficialPaymentConfig]: OfficialPaymentConfig[K] extends string
+    ? K
+    : never
+}[keyof OfficialPaymentConfig]
 
-export function OfficialPaymentSettings(props: { provider: OfficialProvider }) {
+export function OfficialPaymentSettings(props: {
+  settings: ReturnType<typeof useOfficialPaymentSettings>
+  disabled?: boolean
+}) {
   const { t } = useTranslation()
-  const queryClient = useQueryClient()
-  const configs = useQuery({
-    queryKey: ['official-payment-settings'],
-    queryFn: async (): Promise<Config[]> => {
-      const response = await api.get('/api/option/official-payments')
-      return requireServerSuccess(response.data).data
-    },
-  })
-  const form = useForm<Config>({ resolver: zodResolver(schema) })
-  const saved = configs.data?.find((item) => item.provider === props.provider)
-  useEffect(() => {
-    if (saved) form.reset(saved)
-  }, [saved, form])
-  const save = useMutation({
-    mutationFn: async (values: Config): Promise<Config[]> => {
-      const response = await api.put('/api/option/official-payments', values)
-      return requireServerSuccess(response.data).data
-    },
-    onSuccess: (data) => {
-      queryClient.setQueryData(['official-payment-settings'], data)
-      toast.success(t('Settings saved successfully'))
-    },
-  })
+  const { form, saved, save, isError } = props.settings
   const mode = form.watch('verification_mode')
-  const isWechat = props.provider === 'wechat_official'
+  const isWechat = saved?.provider === 'wechat_official'
   const fields: {
     name: TextField
     label: string
@@ -173,16 +129,25 @@ export function OfficialPaymentSettings(props: { provider: OfficialProvider }) {
     }
   }
   if (!saved) {
-    return (
-      <p>{configs.isError ? t('Failed to load settings') : t('Loading...')}</p>
-    )
+    if (isError) {
+      return (
+        <ErrorState
+          title={t('Failed to load settings')}
+          onRetry={() => void props.settings.refetch()}
+        />
+      )
+    }
+    return <LoadingState />
   }
   return (
     <Form {...form}>
-      <div className='space-y-6'>
+      <fieldset
+        disabled={props.disabled || save.isPending}
+        className='min-w-0 space-y-6'
+      >
         <p className='text-muted-foreground text-sm'>
           {t(
-            'Save this channel separately. Existing orders keep their original merchant configuration.'
+            'Use Save all settings or save this channel below. Existing orders keep their original merchant configuration.'
           )}
         </p>
         <SettingsFormGrid>
@@ -193,7 +158,10 @@ export function OfficialPaymentSettings(props: { provider: OfficialProvider }) {
               ['mobile', t('Mobile browser payment')],
               ...(!isWechat ? [['sandbox', t('Sandbox mode')]] : []),
             ] as [
-              keyof Pick<Config, 'enabled' | 'desktop' | 'mobile' | 'sandbox'>,
+              keyof Pick<
+                OfficialPaymentConfig,
+                'enabled' | 'desktop' | 'mobile' | 'sandbox'
+              >,
               string,
             ][]
           ).map(([name, label]) => (
@@ -208,7 +176,7 @@ export function OfficialPaymentSettings(props: { provider: OfficialProvider }) {
                   </SettingsSwitchContent>
                   <FormControl>
                     <Switch
-                      checked={field.value}
+                      checked={field.value ?? false}
                       onCheckedChange={field.onChange}
                     />
                   </FormControl>
@@ -222,7 +190,10 @@ export function OfficialPaymentSettings(props: { provider: OfficialProvider }) {
             render={({ field }) => (
               <FormItem>
                 <FormLabel>{t('Signature verification mode')}</FormLabel>
-                <Select value={field.value} onValueChange={field.onChange}>
+                <Select
+                  value={field.value ?? 'public_key'}
+                  onValueChange={field.onChange}
+                >
                   <FormControl>
                     <SelectTrigger>
                       <SelectValue />
@@ -271,6 +242,13 @@ export function OfficialPaymentSettings(props: { provider: OfficialProvider }) {
                   <FormItem>
                     <FormLabel>{item.label}</FormLabel>
                     <FormControl>{input}</FormControl>
+                    {item.name === 'merchant_id' && !isWechat && (
+                      <FormDescription>
+                        {t(
+                          'Optional. Leave blank to use the Alipay account linked to your merchant agreement.'
+                        )}
+                      </FormDescription>
+                    )}
                     {item.secret && (
                       <FormDescription>
                         {t('Leave blank to keep the saved secret')}
@@ -294,7 +272,7 @@ export function OfficialPaymentSettings(props: { provider: OfficialProvider }) {
         >
           {t('Save this payment channel')}
         </Button>
-      </div>
+      </fieldset>
     </Form>
   )
 }

@@ -189,7 +189,10 @@ func CheckoutOfficialPayment(ctx context.Context, userID int, req OfficialPaymen
 	if order.Status != common.TopUpStatusPending {
 		return order, nil
 	}
-	if order.PaymentURL != "" && order.ExpiresAt > time.Now().Unix() {
+	// WeChat H5 links last only five minutes. A resumed checkout queries the
+	// existing order before obtaining a fresh link under the same trade number.
+	refreshH5 := order.Provider == model.PaymentProviderWechatOfficial && order.Scene == "mobile"
+	if order.PaymentURL != "" && order.ExpiresAt > time.Now().Unix() && !refreshH5 {
 		return order, nil
 	}
 	if !created {
@@ -241,7 +244,7 @@ func SaveOfficialPaymentSettings(cfg setting.OfficialPaymentConfig) error {
 		if !cfg.Desktop && !cfg.Mobile {
 			return errors.New("请至少启用一种支付场景")
 		}
-		if cfg.AppID == "" || cfg.MerchantID == "" || len(cfg.AppID) > 64 || len(cfg.MerchantID) > 64 {
+		if cfg.AppID == "" || (cfg.Provider == model.PaymentProviderWechatOfficial && cfg.MerchantID == "") || len(cfg.AppID) > 64 || len(cfg.MerchantID) > 64 {
 			return errors.New("应用 ID 或商户号无效")
 		}
 		callback, err := url.Parse(GetCallbackAddress())

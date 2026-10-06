@@ -27,6 +27,7 @@ import {
   waitFor,
 } from '@testing-library/react'
 import i18next from 'i18next'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -127,6 +128,7 @@ it('allows cancellation and retry when quoting fails', async () => {
 })
 
 it('retains a timed-out order and retries checkout with the same request ID', async () => {
+  const errorToast = vi.spyOn(toast, 'error')
   const post = vi
     .spyOn(api, 'post')
     .mockResolvedValueOnce({
@@ -136,7 +138,11 @@ it('retains a timed-out order and retries checkout with the same request ID', as
       },
     })
     .mockResolvedValueOnce({
-      data: { success: false, data: { ...order, payment_url: '', action: '' } },
+      data: {
+        success: false,
+        message: 'Payment gateway is temporarily unavailable',
+        data: { ...order, payment_url: '', action: '' },
+      },
     })
     .mockResolvedValue({ data: { success: true, data: order } })
   vi.spyOn(api, 'get').mockResolvedValue({
@@ -149,9 +155,114 @@ it('retains a timed-out order and retries checkout with the same request ID', as
     ).toBeEnabled()
   )
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Payment' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Retry payment' }))
+  const retry = await screen.findByRole('button', { name: 'Retry payment' })
+  expect(errorToast).toHaveBeenCalledWith(
+    'Payment gateway is temporarily unavailable'
+  )
+  expect(useOfficialPaymentStore.getState().attempt?.tradeNo).toBe(
+    order.trade_no
+  )
+  fireEvent.click(retry)
   await waitFor(() => expect(post).toHaveBeenCalledTimes(3))
   expect(post.mock.calls[1][1]).toEqual(post.mock.calls[2][1])
+})
+
+it('preserves a failed redirect order without navigating to its payment URL', async () => {
+  const previousURL = window.location.href
+  const redirectOrder: OfficialOrder = {
+    ...order,
+    action: 'redirect',
+    payment_url: new URL('#failed-payment', previousURL).href,
+  }
+  const errorToast = vi.spyOn(toast, 'error')
+  vi.spyOn(api, 'post')
+    .mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: { quote_id: 'quote', total_cents: 1234, currency: 'CNY' },
+      },
+    })
+    .mockResolvedValue({
+      data: {
+        success: false,
+        message: 'Payment status is still being confirmed',
+        data: redirectOrder,
+      },
+    })
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: redirectOrder },
+  })
+  try {
+    paymentDialog({ request: { ...request, scene: 'mobile' } })
+    await screen.findByText('CNY 12.34')
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Payment' }))
+    await screen.findByText(order.trade_no)
+    expect(window.location.href).toBe(previousURL)
+    expect(errorToast).toHaveBeenCalledWith(
+      'Payment status is still being confirmed'
+    )
+    expect(screen.getByRole('button', { name: 'Retry payment' })).toBeEnabled()
+    expect(useOfficialPaymentStore.getState().attempt?.tradeNo).toBe(
+      order.trade_no
+    )
+  } finally {
+    window.history.replaceState(null, '', previousURL)
+  }
+})
+
+it('resumes a pending mobile redirect by retrying the original checkout before navigating', async () => {
+  const previousURL = window.location.href
+  const originalRequest: OfficialPaymentRequest = {
+    ...request,
+    scene: 'mobile',
+  }
+  const quote = {
+    quote_id: 'original-quote',
+    total_cents: 1234,
+    currency: 'CNY' as const,
+  }
+  const requestID = 'original-mobile-request'
+  useOfficialPaymentStore.getState().save({
+    userID: 3,
+    request: originalRequest,
+    quote,
+    requestID,
+    tradeNo: order.trade_no,
+  })
+  const pendingOrder: OfficialOrder = {
+    ...order,
+    action: 'redirect',
+    payment_url: new URL('#old-payment', previousURL).href,
+  }
+  const refreshedURL = new URL('#resumed-payment', previousURL).href
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: pendingOrder },
+  })
+  const post = vi.spyOn(api, 'post').mockImplementation(async (path) => ({
+    data: {
+      success: true,
+      data: path.endsWith('/sync')
+        ? pendingOrder
+        : { ...pendingOrder, payment_url: refreshedURL },
+    },
+  }))
+  try {
+    paymentDialog({ request: null, resume: true, returnOrder: order.trade_no })
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Retry payment' })
+    )
+    await waitFor(() => expect(window.location.href).toBe(refreshedURL))
+    expect(post).toHaveBeenCalledWith('/api/user/official-payments/checkout', {
+      ...originalRequest,
+      quote_id: quote.quote_id,
+      request_id: requestID,
+    })
+    expect(useOfficialPaymentStore.getState().attempt?.tradeNo).toBe(
+      order.trade_no
+    )
+  } finally {
+    window.history.replaceState(null, '', previousURL)
+  }
 })
 
 it('refreshes a returned mobile order and reports success once', async () => {

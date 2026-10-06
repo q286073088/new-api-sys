@@ -35,6 +35,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import {
   checkoutOfficialPayment,
   getOfficialOrder,
+  OfficialPaymentCheckoutError,
   quoteOfficialPayment,
   type OfficialOrder,
   type OfficialPaymentRequest,
@@ -121,7 +122,18 @@ export function OfficialPaymentDialog(props: Props) {
         window.location.assign(result.payment_url)
       }
     },
-    onError: (error) => {
+    onError: (error, pending) => {
+      if (dismissed.current.has(pending.requestID)) return
+      if (error instanceof OfficialPaymentCheckoutError) {
+        setOrder(error.order)
+        queryClient.setQueryData(
+          ['official-payment-order', error.order.trade_no],
+          error.order
+        )
+        const saved = { ...pending, tradeNo: error.order.trade_no }
+        setAttempt(saved)
+        useOfficialPaymentStore.getState().save(saved)
+      }
       handleServerError(error, t('Payment request failed'))
       // Only a definite quote rejection allows a new confirmation. A network
       // error must retain the exact original request, even across reloads.
@@ -270,11 +282,13 @@ export function OfficialPaymentDialog(props: Props) {
           <Button variant='outline' onClick={close}>
             {t('Close')}
           </Button>
-          {current?.status === 'pending' && !current.payment_url && attempt && (
-            <Button disabled={checkout.isPending} onClick={confirm}>
-              {t('Retry payment')}
-            </Button>
-          )}
+          {current?.status === 'pending' &&
+            (!current.payment_url || current.action === 'redirect') &&
+            attempt && (
+              <Button disabled={checkout.isPending} onClick={confirm}>
+                {t('Retry payment')}
+              </Button>
+            )}
           {current?.status === 'pending' && (
             <Button
               disabled={sync.isPending}
