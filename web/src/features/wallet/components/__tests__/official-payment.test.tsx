@@ -91,6 +91,7 @@ afterEach(() => {
   clients.splice(0).forEach((client) => client.clear())
   vi.useRealTimers()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   useAuthStore.getState().auth.reset()
 })
 
@@ -342,6 +343,72 @@ it('restores the original checkout after a lost response and a reload', async ()
   await screen.findByRole('img', { name: 'Scan with WeChat to pay' })
   expect(post.mock.calls[1][1]).toEqual(post.mock.calls[2][1])
 })
+
+it.each<OfficialPaymentRequest>([
+  {
+    provider: 'alipay_official',
+    kind: 'subscription',
+    scene: 'mobile',
+    plan_id: 42,
+  },
+  { provider: 'wechat_official', kind: 'topup', scene: 'desktop', amount: 10 },
+])(
+  'starts $provider checkout without randomUUID and retains its request ID after a reload',
+  async (paymentRequest) => {
+    // HTTP origins can expose getRandomValues without the secure-context-only randomUUID.
+    vi.stubGlobal('crypto', {
+      getRandomValues: globalThis.crypto.getRandomValues.bind(
+        globalThis.crypto
+      ),
+    })
+    const paidOrder = {
+      ...order,
+      provider: paymentRequest.provider,
+      kind: paymentRequest.kind,
+      status: 'success',
+    }
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValueOnce({
+        data: {
+          success: true,
+          data: { quote_id: 'quote', total_cents: 1234, currency: 'CNY' },
+        },
+      })
+      .mockRejectedValueOnce(new Error('connection lost'))
+      .mockResolvedValue({ data: { success: true, data: paidOrder } })
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: paidOrder },
+    })
+    const view = paymentDialog({ request: paymentRequest })
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Confirm Payment' })
+      ).toBeEnabled()
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Payment' }))
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2))
+    const checkoutBody = post.mock.calls[1][1] as { request_id: string }
+    expect(checkoutBody.request_id).toMatch(/^[a-zA-Z0-9-]{16,64}$/)
+    expect(useOfficialPaymentStore.getState().attempt?.requestID).toBe(
+      checkoutBody.request_id
+    )
+    view.unmount()
+    const onSuccess = vi.fn()
+    paymentDialog({ request: null, resume: true, onSuccess })
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Confirm Payment' })
+      ).toBeEnabled()
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Payment' }))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce())
+    expect(post.mock.calls[2]).toEqual([
+      '/api/user/official-payments/checkout',
+      post.mock.calls[1][1],
+    ])
+  }
+)
 
 it('requires another confirmation after the server rejects a changed quote', async () => {
   const post = vi

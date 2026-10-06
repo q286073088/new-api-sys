@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { customAlphabet } from 'nanoid'
 import { QRCodeSVG } from 'qrcode.react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -45,6 +46,10 @@ import {
   type OfficialPaymentAttempt,
 } from '../../official-payment-store'
 import { PaymentConfirmDialog } from './payment-confirm-dialog'
+
+// getRandomValues also works where the secure-context-only randomUUID is absent.
+// Hex keeps the 128-bit request ID within the server's alphanumeric contract.
+const createPaymentRequestID = customAlphabet('0123456789abcdef', 32)
 
 interface Props {
   request: OfficialPaymentRequest | null
@@ -193,7 +198,7 @@ export function OfficialPaymentDialog(props: Props) {
       pending = {
         request,
         quote: quote.data,
-        requestID: crypto.randomUUID(),
+        requestID: createPaymentRequestID(),
         userID: useAuthStore.getState().auth.user?.id ?? 0,
       }
       setAttempt(pending)
