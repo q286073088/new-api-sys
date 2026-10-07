@@ -156,11 +156,17 @@ func TestQualityExecutionAndJudgement(t *testing.T) {
 				if tc.endpoint == "responses" {
 					tokenField = "max_output_tokens"
 				}
+				formatField := "response_format.type"
+				if tc.endpoint == "responses" {
+					formatField = "text.format.type"
+				}
 				if metadata.Stage == "judge" {
+					assert.Equal(t, "json_object", gjson.GetBytes(requestBody, formatField).String())
 					// Judge models have different output limits. An omitted limit
 					// lets the provider choose a supported default.
 					assert.False(t, gjson.GetBytes(requestBody, tokenField).Exists())
 				} else {
+					assert.False(t, gjson.GetBytes(requestBody, formatField).Exists())
 					assert.Equal(t, int64(4096), gjson.GetBytes(requestBody, tokenField).Int())
 				}
 				answer := tc.answer
