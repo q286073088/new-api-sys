@@ -133,7 +133,7 @@ func parseQualityVerdict(answer string) (qualityVerdict, error) {
 		}
 	}
 	if err := common.UnmarshalJsonStr(answer, &verdict); err != nil {
-		return verdict, errors.New("Invalid judge response: expected a JSON object with string fields verdict and reason")
+		return verdict, fmt.Errorf("Invalid judge response: expected a JSON object with string fields verdict and reason: %w", err)
 	}
 	if verdict.Verdict != "correct" && verdict.Verdict != "incorrect" && verdict.Verdict != "uncertain" {
 		return verdict, errors.New("Invalid judge response: verdict must be correct, incorrect, or uncertain")
@@ -201,7 +201,13 @@ func (h *qualityTestHandler) execute(ctx context.Context, result *model.QualityR
 	verdict, err := parseQualityVerdict(judgement)
 	if err != nil {
 		result.FailureStage = "judge"
-		result.Error = err.Error()
+		// Error details are only exposed to administrators. Keep a bounded
+		// preview so a successful model call with invalid output is diagnosable.
+		preview := []rune(judgement)
+		if len(preview) > 512 {
+			preview = append(preview[:512], '…')
+		}
+		result.Error = fmt.Sprintf("%s. Judge response preview: %q", err, string(preview))
 		return
 	}
 	result.Verdict = verdict.Verdict
@@ -246,12 +252,9 @@ func (h *qualityTestHandler) call(ctx context.Context, target model.QualityTarge
 	ctx, cancel := context.WithTimeout(ctx, 180*time.Second)
 	defer cancel()
 	ctx = common.WithQualityRequest(ctx, common.QualityRequest{Group: target.Group, ResultID: resultID, Stage: stage})
-	maxOutputTokens := 4096
-	if stage == "judge" {
-		maxOutputTokens = 258000
-	}
 	path := "/v1/chat/completions"
-	payload := map[string]any{"model": target.Model, "stream": false, "max_completion_tokens": maxOutputTokens}
+	tokenField := "max_completion_tokens"
+	payload := map[string]any{"model": target.Model, "stream": false}
 	messages := []map[string]string{}
 	if system != "" {
 		messages = append(messages, map[string]string{"role": "system", "content": system})
@@ -260,10 +263,17 @@ func (h *qualityTestHandler) call(ctx context.Context, target model.QualityTarge
 	payload["messages"] = messages
 	if target.Endpoint == "responses" {
 		path = "/v1/responses"
-		payload = map[string]any{"model": target.Model, "stream": false, "max_output_tokens": maxOutputTokens, "input": prompt}
+		tokenField = "max_output_tokens"
+		payload = map[string]any{"model": target.Model, "stream": false, "input": prompt}
 		if system != "" {
 			payload["instructions"] = system
 		}
+	}
+	// Providers enforce different output limits. Let judge models use their
+	// own defaults; detect incomplete answers below instead of forcing a cap
+	// that can be rejected before generation even starts.
+	if stage != "judge" {
+		payload[tokenField] = 4096
 	}
 	body, err := common.Marshal(payload)
 	if err != nil {

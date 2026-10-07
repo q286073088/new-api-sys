@@ -156,11 +156,13 @@ func TestQualityExecutionAndJudgement(t *testing.T) {
 				if tc.endpoint == "responses" {
 					tokenField = "max_output_tokens"
 				}
-				wantMaxTokens := int64(4096)
 				if metadata.Stage == "judge" {
-					wantMaxTokens = 258000
+					// Judge models have different output limits. An omitted limit
+					// lets the provider choose a supported default.
+					assert.False(t, gjson.GetBytes(requestBody, tokenField).Exists())
+				} else {
+					assert.Equal(t, int64(4096), gjson.GetBytes(requestBody, tokenField).Int())
 				}
-				assert.Equal(t, wantMaxTokens, gjson.GetBytes(requestBody, tokenField).Int())
 				answer := tc.answer
 				if calls == 2 {
 					answer = tc.judge
@@ -184,6 +186,11 @@ func TestQualityExecutionAndJudgement(t *testing.T) {
 			assert.Equal(t, tc.stage, stored.FailureStage)
 			assert.Equal(t, tc.calls, calls)
 			assert.NotZero(t, stored.FinishedAt)
+			if tc.name == "invalid judge" {
+				assert.Contains(t, stored.Error, `Judge response preview: "correct"`)
+				assert.Empty(t, stored.Verdict)
+				assert.Equal(t, "request-2", stored.JudgeRequestID)
+			}
 		})
 	}
 }
