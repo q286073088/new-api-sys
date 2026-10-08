@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Flystar Global API 开发者文档：聊天、图片生成与编辑、语音、向量、视频及异步任务的完整接入指南。">
+  <title>API 接入指南 · Flystar Global</title>
+  <style>
+    @font-face { font-family: 'Public Sans'; src: url(data:font/woff2;base64,@@PUBLIC_FONT@@) format('woff2'); font-style: normal; font-weight: 100 900; font-display: swap; }
+    @font-face { font-family: 'Lora'; src: url(data:font/woff2;base64,@@LORA_FONT@@) format('woff2'); font-style: normal; font-weight: 400 700; font-display: swap; }
+    :root { --paper:#faf9f5; --rail:#f1f0e9; --ink:#292c27; --muted:#686d63; --line:#dfdfd5; --accent:#a14b32; --accent-soft:#eee1d7; --green:#4f6454; --code:#20231f; --font:'Public Sans','PingFang SC','Microsoft YaHei',sans-serif; --mono:'SFMono-Regular',Consolas,'Liberation Mono',monospace; }
+    * { box-sizing:border-box; }
+    html { scroll-padding-top:110px; }
+    body { margin:0; background:var(--paper); color:var(--ink); font:14px/1.75 var(--font); -webkit-font-smoothing:antialiased; }
+    button,input { font:inherit; }
+    button,a,input,summary { -webkit-tap-highlight-color:transparent; }
+    button { cursor:pointer; }
+    a { color:inherit; text-decoration:none; }
+    button { color:inherit; }
+    [hidden] { display:none !important; }
+    :focus-visible { outline:2px solid var(--accent); outline-offset:4px; }
+    ::selection { background:#e7ccb8; color:#292c27; }
+    .icon { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; flex-shrink:0; }
+    .skip-link { position:fixed; left:20px; top:-80px; z-index:100; background:var(--ink); color:var(--paper); padding:10px 20px; }
+    .skip-link:focus { top:10px; }
+    .topbar { position:sticky; top:0; z-index:30; height:74px; padding:0 32px; display:flex; align-items:center; gap:28px; background:var(--paper); border-bottom:1px solid var(--line); }
+    .brand { display:flex; align-items:center; gap:10px; white-space:nowrap; }
+    .brand-mark { color:var(--accent); width:33px; height:33px; }
+    .brand-name { font:600 25px/1.1 'Lora',serif; letter-spacing:-1px; }
+    .brand-name small { display:block; font:500 8px/1.6 var(--font); letter-spacing:2.6px; margin-top:4px; }
+    .header-divider { height:24px; width:1px; background:var(--line); margin-left:2px; }
+    .header-label { color:var(--muted); font-size:13px; }
+    .header-actions { margin-left:auto; display:flex; align-items:center; gap:22px; }
+    .search-trigger { min-width:246px; display:flex; gap:11px; align-items:center; text-align:left; height:38px; padding:0 12px; border:1px solid var(--line); border-radius:6px; background:#f1f1eb; color:var(--muted); font-size:12px; }
+    kbd { margin-left:auto; border:1px solid #d5d6cc; border-radius:3px; padding:0 5px; line-height:21px; font:11px/21px var(--font); }
+    .console-link { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:600; }
+    .console-link:hover { color:var(--accent); }
+    .menu-button { display:none; background:none; border:1px solid var(--line); border-radius:5px; width:42px; height:42px; align-items:center; justify-content:center; }
+    .sidebar { position:fixed; top:74px; bottom:0; width:244px; padding:29px 18px 18px; background:var(--rail); border-right:1px solid var(--line); display:flex; flex-direction:column; z-index:20; overflow-y:auto; }
+    .sidebar-caption { padding:0 16px; margin:0 0 22px; color:#73796c; letter-spacing:1.7px; font-size:9px; font-weight:600; }
+    .nav-group { margin-bottom:25px; }
+    .nav-group > p { padding:0 16px; margin:0 0 7px; font-size:10px; color:var(--muted); }
+    .nav-item { display:flex; align-items:center; gap:10px; min-height:37px; padding:7px 14px; border-radius:5px; font-size:12px; color:#565c51; margin:2px 0; }
+    .nav-item:hover { background:#e8e8df; color:var(--ink); }
+    .nav-item[aria-current='page'] { background:var(--accent-soft); color:#813c29; font-weight:600; }
+    .nav-marker { width:5px; height:5px; border-radius:50%; border:1px solid #adb1a4; }
+    .nav-item[aria-current='page'] .nav-marker { border-color:var(--accent); background:var(--accent); }
+    .nav-badge { margin-left:auto; font:9px/1.6 var(--mono); color:#7a806e; letter-spacing:.5px; }
+    .sidebar-footer { margin-top:auto; padding:20px 15px 2px; border-top:1px solid var(--line); color:var(--muted); font-size:10px; }
+    .sidebar-footer a { display:flex; align-items:center; gap:8px; font-size:12px; margin-bottom:9px; }
+    .sidebar-footer .edition { display:flex; justify-content:space-between; color:#73796c; }
+    .main { margin-left:244px; padding:30px clamp(28px,4vw,68px) 30px; min-width:0; }
+    .content-width { max-width:1150px; margin:0 auto; }
+    .breadcrumb { color:var(--muted); font-size:11px; display:flex; align-items:center; gap:10px; padding-bottom:32px; }
+    .breadcrumb span:last-child { color:var(--ink); }
+    .breadcrumb .icon { width:13px; height:13px; }
+    .hero { max-width:100%; padding:4px 0 38px; position:relative; }
+    .eyebrow { display:flex; align-items:center; gap:9px; font:10px/1.6 var(--font); letter-spacing:2px; color:var(--accent); font-weight:600; }
+    .eyebrow i { width:20px; height:1px; background:var(--accent); }
+    h1 { font:500 clamp(34px,3.7vw,55px)/1.3 'Lora','Songti SC','Noto Serif CJK SC',serif; letter-spacing:-1.5px; margin:22px 0 15px; }
+    .hero-description { color:var(--muted); font-size:14px; max-width:580px; margin:0 0 26px; }
+    .base-url { max-width:690px; display:flex; align-items:center; gap:20px; padding:13px 16px; border:1px solid #d5d8cb; background:#f0f1e9; border-radius:6px; }
+    .base-url-label { font:9px/1.3 var(--font); color:var(--green); letter-spacing:1px; white-space:nowrap; }
+    .base-url code { font:12px/1.5 var(--mono); color:#3d5141; overflow-wrap:anywhere; }
+    .base-url button { margin-left:auto; background:none; border:0; padding:6px; display:flex; color:var(--green); }
+    .quick-links { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:13px; margin-top:26px; }
+    .quick-link { border:1px solid var(--line); padding:18px 18px 15px; border-radius:6px; min-width:0; background:#fdfcf9; display:grid; grid-template-columns:1fr 18px; row-gap:8px; }
+    .quick-link:hover { border-color:#a7b39d; background:#f3f4ed; }
+    .quick-link .quick-icon { color:var(--green); width:21px; height:21px; margin-bottom:4px; }
+    .quick-link .arrow { color:#7d8476; width:14px; height:14px; }
+    .quick-link strong { font-size:13px; font-weight:600; grid-column:1 / -1; }
+    .quick-link small { font-size:11px; color:var(--muted); grid-column:1 / -1; }
+    .quick-link.featured { border-color:#dbc5b8; background:#f5ebe3; }
+    .quick-link.featured .quick-icon { color:var(--accent); }
+    .document-layout { display:grid; grid-template-columns:minmax(0,1fr) 165px; gap:clamp(28px,4vw,68px); align-items:start; }
+    .prose { min-width:0; overflow-wrap:anywhere; font-size:13px; line-height:1.95; }
+    .prose p { margin:14px 0; }
+    .prose h2 { font-size:27px; letter-spacing:-.6px; line-height:1.5; margin:0 0 22px; font-weight:600; }
+    .prose h3 { font-size:18px; line-height:1.6; margin:36px 0 14px; font-weight:600; }
+    .prose h2:focus,.prose h3:focus { outline:none; }
+    .prose ul,.prose ol { padding-left:22px; margin:16px 0; }
+    .prose li { padding-left:4px; margin:8px 0; }
+    .prose li::marker { color:var(--accent); }
+    .prose a { color:var(--accent); text-decoration:underline; text-decoration-color:#d6bba8; text-underline-offset:3px; }
+    .prose strong { font-weight:600; color:#33372d; }
+    .prose code { font:11.5px/1.8 var(--mono); background:#eeeee6; color:#7c4936; border-radius:3px; padding:3px 5px; overflow-wrap:anywhere; }
+    .prose hr { margin:32px 0; border:0; border-top:1px solid var(--line); }
+    .guide-introduction { margin:0 0 28px; padding:12px 16px; border-left:2px solid #abb89e; background:#f0f2e9; border-radius:0 5px 5px 0; font-size:12px; color:var(--muted); }
+    .guide-introduction summary { cursor:pointer; font-size:12px; color:var(--green); }
+    .table-scroll { max-width:100%; overflow-x:auto; border:1px solid var(--line); border-radius:6px; margin:20px 0; }
+    table { border-collapse:collapse; width:100%; font-size:11.5px; text-align:left; }
+    th { font-size:10px; font-weight:600; background:#efefe7; color:#52594b; padding:12px 14px; white-space:nowrap; }
+    td { padding:12px 14px; border-top:1px solid var(--line); vertical-align:top; min-width:130px; }
+    tr:nth-child(even) td { background:#f6f5ef; }
+    td code { font-size:10.5px !important; }
+    .code-block { margin:21px 0; border:1px solid #32372e; border-radius:7px; background:var(--code); color:#d2d8c9; overflow:hidden; }
+    .code-block figcaption { display:flex; align-items:center; justify-content:space-between; padding:0 16px; min-height:40px; border-bottom:1px solid #383d34; background:#292e26; }
+    .code-language { font:10px/1.5 var(--mono); color:#aeb8a4; }
+    .copy-code { display:flex; gap:6px; align-items:center; border:0; border-radius:3px; background:none; color:#b2bda7; font-size:10px; padding:6px; min-height:32px; }
+    .copy-code:hover { color:#f1f5e9; background:#3c4335; }
+    .copy-code .icon { width:13px; height:13px; }
+    .code-block pre { padding:19px 20px 21px; margin:0; max-width:100%; overflow-x:auto; background:var(--code) !important; font:11px/1.95 var(--mono); tab-size:2; }
+    .code-block pre code { font:inherit; background:transparent; padding:0; border-radius:0; color:inherit; overflow-wrap:normal; }
+    .on-this-page { position:sticky; top:110px; padding-top:6px; font-size:10px; line-height:1.7; }
+    .on-this-page > p { font-weight:600; margin:0 0 15px; }
+    .on-this-page > a { display:block; padding:7px 0 7px 12px; border-left:1px solid var(--line); color:var(--muted); }
+    .on-this-page > a:hover,.on-this-page > a[aria-current='location'] { border-color:var(--accent); color:var(--accent); }
+    .aside-note { margin-top:30px; border-top:1px solid var(--line); padding-top:16px; color:var(--muted); font-size:9px; }
+    .aside-note code { display:block; font:9px/1.6 var(--mono); margin:6px 0 16px; overflow-wrap:anywhere; color:#505b49; }
+    .aside-note a { color:var(--accent); font-size:10px; }
+    .page-navigation { margin-top:46px; padding-top:24px; border-top:1px solid var(--line); display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+    .page-navigation a { text-decoration:none; color:var(--ink); padding:14px 16px; border:1px solid var(--line); border-radius:5px; }
+    .page-navigation a:hover { border-color:#bdc3b2; }
+    .page-navigation small { display:block; font-size:10px; color:var(--muted); margin-bottom:4px; }
+    .page-navigation strong { font-size:12px; font-weight:500; }
+    .next-page { text-align:right; }
+    .site-footer { display:flex; justify-content:space-between; gap:16px; padding-top:35px; margin-top:25px; color:#747a6e; font-size:9px; border-top:1px solid var(--line); }
+    .site-footer a:hover { color:var(--accent); }
+    .search-dialog { width:min(650px,calc(100% - 32px)); max-height:min(620px,80dvh); padding:0; background:var(--paper); border:1px solid var(--line); border-radius:12px; color:var(--ink); box-shadow:0 25px 100px #20281833; margin:13vh auto auto; }
+    .search-dialog::backdrop { background:#20251a66; }
+    .search-bar { display:flex; align-items:center; gap:14px; padding:16px 19px; border-bottom:1px solid var(--line); }
+    .search-bar input { width:100%; font-size:14px; border:0; outline:none; background:none; color:var(--ink); min-width:0; }
+    .search-bar button { border:1px solid var(--line); background:var(--rail); border-radius:4px; padding:4px 8px; font-size:10px; }
+    .search-results { max-height:420px; overflow-y:auto; padding:10px; }
+    .search-result { display:block; padding:13px; border-radius:6px; }
+    .search-result:hover,.search-result:focus-visible { background:#eceee3; }
+    .search-result strong { font-size:13px; display:block; font-weight:500; margin-bottom:6px; }
+    .search-result small { font-size:11px; color:var(--muted); display:block; }
+    .search-hint { margin:0; padding:18px; color:var(--muted); font-size:12px; }
+    .search-footer { padding:10px 18px; font-size:10px; color:var(--muted); border-top:1px solid var(--line); }
+    .toast { position:fixed; bottom:26px; left:50%; transform:translateX(-50%); border-radius:6px; padding:10px 20px; background:#333c2c; color:#f3f6ec; box-shadow:0 8px 25px #20281826; z-index:80; font-size:12px; }
+    .sidebar-backdrop { display:none; }
+    @media (min-width:1600px) { .main { padding-left:80px; padding-right:80px; } }
+    @media (max-width:1180px) { .document-layout { grid-template-columns:minmax(0,1fr); } .on-this-page { display:none; } .header-label,.header-divider { display:none; } .hero { padding-bottom:30px; } }
+    @media (max-width:800px) {
+      .topbar { height:65px; padding:0 18px; gap:12px; }
+      .brand-mark { width:27px; height:27px; }
+      .brand-name { font-size:21px; }
+      .brand-name small { font-size:7px; letter-spacing:2px; }
+      .header-actions { gap:10px; }
+      .search-trigger { min-width:0; width:40px; height:40px; justify-content:center; padding:0; background:none; }
+      .search-trigger span,.search-trigger kbd,.console-link { display:none; }
+      .menu-button { display:flex; }
+      .sidebar { display:none; width:min(290px,85vw); top:65px; z-index:40; padding-top:23px; }
+      body.menu-open .sidebar { display:flex; }
+      body.menu-open .sidebar-backdrop { display:block; position:fixed; inset:65px 0 0; background:#20251a66; z-index:35; border:0; width:100%; }
+      body.menu-open { overflow:hidden; }
+      .nav-item { min-height:44px; font-size:13px; }
+      .main { margin-left:0; padding:24px 22px; }
+      .breadcrumb { padding-bottom:25px; }
+      .hero { padding-top:0; }
+      h1 { font-size:35px; letter-spacing:-1px; }
+      h1 span { display:block; }
+      .hero-description { font-size:13px; }
+      .base-url { gap:10px; padding:12px; flex-wrap:wrap; }
+      .base-url-label { width:100%; }
+      .base-url code { font-size:11px; }
+      .base-url button { min-width:34px; min-height:34px; align-items:center; justify-content:center; }
+      .quick-links { gap:9px; }
+      .quick-link { padding:14px 11px; }
+      .quick-link strong { font-size:11px; }
+      .quick-link small { font-size:10px; }
+      .prose { font-size:13px; }
+      .prose h2 { font-size:24px; }
+      .prose h3 { font-size:17px; }
+      .code-block pre { font-size:10.5px; padding:16px; }
+      .copy-code { min-height:44px; padding:8px; }
+      .site-footer { flex-direction:column; gap:8px; }
+    }
+    @media (max-width:380px) { .main { padding:20px 16px; } .quick-links { grid-template-columns:1fr; } .quick-link { grid-template-columns:24px 1fr 18px; column-gap:10px; } .quick-link strong { grid-column:2; grid-row:1; align-self:center; } .quick-link small { grid-column:2; } .quick-link .arrow { grid-column:3; grid-row:1; } }
+    @media print { .topbar,.sidebar,.breadcrumb,.hero,.on-this-page,.page-navigation,.site-footer,.copy-code,.toast,.sidebar-backdrop,.search-dialog { display:none !important; } .main { margin:0; padding:0; } .doc-panel[hidden] { display:block !important; } .document-layout { display:block; } .doc-panel { break-before:page; } .prose { font-size:10pt; } .prose h2 { font-size:19pt; } .code-block pre { white-space:pre-wrap; overflow-wrap:anywhere; } .code-block { break-inside:avoid; } .table-scroll { overflow:visible; } th,td { min-width:0; } }
+  </style>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h4"/></symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+    <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="icon-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M21 11a8 8 0 0 1-8 8H7l-4 3V5a2 2 0 0 1 2-2h8a8 8 0 0 1 8 8Z"/><path d="M8 9h8M8 13h5"/></symbol>
+    <symbol id="icon-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 6-6 4 4 3-3 5 5"/></symbol>
+    <symbol id="icon-video" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m10 8 6 4-6 4Z"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+  </defs></svg>
+  <a class="skip-link" href="#content">跳到文档内容</a>
+  <header class="topbar">
+    <a class="brand" href="#quickstart" aria-label="Flystar Global 文档首页"><svg class="brand-mark" viewBox="0 0 40 40" aria-hidden="true"><path fill="currentColor" d="m20 1 4.8 13.8L39 20l-14.2 5.2L20 39l-5.2-13.8L1 20l13.8-5.2Z"/><circle cx="20" cy="20" r="4" fill="#faf9f5"/></svg><span class="brand-name">Flystar<small>GLOBAL AI PLATFORM</small></span></a>
+    <span class="header-divider"></span><span class="header-label">开发者文档</span>
+    <div class="header-actions"><button class="search-trigger" id="open-search" aria-label="搜索文档"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><span>搜索文档或接口…</span><kbd>⌘ K</kbd></button><a class="console-link" href="https://api.flystarglobal.com" target="_blank" rel="noopener noreferrer">进入控制台<svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></a><button class="menu-button" id="menu-toggle" aria-label="打开目录" aria-controls="sidebar" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#icon-menu"/></svg></button></div>
+  </header>
+  <button type="button" class="sidebar-backdrop" id="sidebar-backdrop" aria-label="关闭目录" tabindex="-1"></button>
+  <aside class="sidebar" id="sidebar"><p class="sidebar-caption">BUILD WITH FLYSTAR</p><nav aria-label="文档章节">@@NAVIGATION@@</nav><div class="sidebar-footer"><a href="@@MARKDOWN_DOWNLOAD@@" download="Flystar-Global-API-接入指南.md" id="download-markdown"><svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg>下载 Markdown</a><div class="edition"><span>中文 · API v1</span><span>2026.10.08</span></div></div></aside>
+  <main class="main" id="content" tabindex="-1"><div class="content-width">
+    <div class="breadcrumb"><span>文档</span><svg class="icon" aria-hidden="true"><use href="#icon-chevron"/></svg><span id="current-section">快速开始</span></div>
+    <div class="hero" id="hero"><div class="eyebrow"><i></i> FLYSTAR GLOBAL / API GUIDE</div><h1><span>一次接入，</span><span>多种模型。</span></h1><p class="hero-description">从第一条请求，到图片编辑与异步任务。<br>用统一的平台地址，为你的应用接入合适的模型能力。</p><div class="base-url"><span class="base-url-label">API BASE URL</span><code>https://api.flystarglobal.com</code><button id="copy-base-url" type="button" aria-label="复制 API 根地址"><svg class="icon" aria-hidden="true"><use href="#icon-copy"/></svg></button></div><div class="quick-links"><a class="quick-link" href="#chat"><svg class="icon quick-icon" aria-hidden="true"><use href="#icon-chat"/></svg><svg class="icon arrow" aria-hidden="true"><use href="#icon-arrow"/></svg><strong>文本与多模态</strong><small>对话、视觉与 Responses</small></a><a class="quick-link featured" href="#images-6-2"><svg class="icon quick-icon" aria-hidden="true"><use href="#icon-image"/></svg><svg class="icon arrow" aria-hidden="true"><use href="#icon-arrow"/></svg><strong>图片生成与编辑</strong><small>GPT Image · 多图参考</small></a><a class="quick-link" href="#tasks"><svg class="icon quick-icon" aria-hidden="true"><use href="#icon-video"/></svg><svg class="icon arrow" aria-hidden="true"><use href="#icon-arrow"/></svg><strong>视频与异步任务</strong><small>提交、查询与获取结果</small></a></div></div>
+    <div id="document-panels">@@PANELS@@</div>
+    <footer class="site-footer"><span>FLYSTAR GLOBAL · 开发者文档</span><span>基于 new-api · QuantumNous <span aria-hidden="true"> / </span> <a href="https://api.flystarglobal.com/pricing" target="_blank" rel="noopener noreferrer">查看模型广场 ↗</a></span></footer>
+  </div></main>
+  <dialog class="search-dialog" id="search-dialog" aria-label="搜索文档"><div class="search-bar"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><input type="search" id="search-input" placeholder="搜索模型、端点或问题…" aria-label="搜索关键词" autocomplete="off"><button id="close-search" type="button" aria-label="关闭搜索">Esc</button></div><div class="search-results" id="search-results" aria-live="polite"></div><div class="search-footer">全文本地搜索 · 支持接口路径、模型名称和关键词</div></dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <script type="application/json" id="guide-data">@@DATA@@</script>
+  <script type="module">
+    @@CLIPBOARD@@
+    const data = JSON.parse(document.getElementById('guide-data').textContent)
+    const panels = [...document.querySelectorAll('.doc-panel')]
+    const sidebar = document.getElementById('sidebar')
+    const menuToggle = document.getElementById('menu-toggle')
+    const searchDialog = document.getElementById('search-dialog')
+    const searchInput = document.getElementById('search-input')
+    const searchResults = document.getElementById('search-results')
+    const toast = document.getElementById('toast')
+    let toastTimer
+    let searchTimer
+    let headingObserver
+
+    function closeMenu() {
+      document.body.classList.remove('menu-open')
+      menuToggle.setAttribute('aria-expanded', 'false')
+      menuToggle.setAttribute('aria-label', '打开目录')
+    }
+
+    function navigateToHash(focus = false) {
+      let id
+      try { id = decodeURIComponent(location.hash.slice(1)) } catch { id = '' }
+      if (id === 'content') { document.getElementById('content').focus(); return }
+      const section = data.sections.find(item => item.id === id || item.toc.some(heading => heading.id === id)) || data.sections[0]
+      const sectionChanged = document.getElementById('current-section').textContent !== section.label
+      for (const panel of panels) panel.hidden = panel.dataset.section !== section.id
+      for (const link of document.querySelectorAll('[data-nav]')) {
+        if (link.dataset.nav === section.id) link.setAttribute('aria-current', 'page')
+        else link.removeAttribute('aria-current')
+      }
+      document.getElementById('hero').hidden = section.id !== 'quickstart'
+      document.getElementById('current-section').textContent = section.label
+      document.title = `${section.label} · Flystar Global API 文档`
+      closeMenu()
+      const target = document.getElementById(id) || document.getElementById(section.id)
+      if (id && id !== section.id) target.scrollIntoView({ block: 'start' })
+      else if (focus || sectionChanged) window.scrollTo({ top: 0 })
+      if (focus) target.focus({ preventScroll: true })
+      headingObserver?.disconnect()
+      const activePanel = panels.find(panel => !panel.hidden)
+      headingObserver = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue
+          for (const link of activePanel.querySelectorAll('.on-this-page > a')) {
+            if (link.hash === `#${entry.target.id}`) link.setAttribute('aria-current', 'location')
+            else link.removeAttribute('aria-current')
+          }
+        }
+      }, { rootMargin: '-90px 0px -65% 0px', threshold: 0 })
+      for (const heading of activePanel.querySelectorAll('h2, h3')) headingObserver.observe(heading)
+    }
+
+    function notify(message) {
+      clearTimeout(toastTimer)
+      toast.textContent = message
+      toast.hidden = false
+      toastTimer = setTimeout(() => { toast.hidden = true }, 2400)
+    }
+
+    function renderSearch() {
+      const query = searchInput.value.trim().toLowerCase()
+      const fragment = document.createDocumentFragment()
+      if (!query) {
+        const hint = document.createElement('p')
+        hint.className = 'search-hint'
+        hint.textContent = '试试搜索「图片编辑」「Base URL」或「/v1/responses」。'
+        fragment.append(hint)
+      } else {
+        const words = query.split(/\s+/u)
+        const matches = data.searchIndex.filter(item => words.every(word => `${item.title} ${item.text}`.toLowerCase().includes(word))).slice(0, 12)
+        for (const item of matches) {
+          const link = document.createElement('a')
+          link.className = 'search-result'
+          link.href = `#${item.id}`
+          const title = document.createElement('strong')
+          title.textContent = item.title
+          const preview = document.createElement('small')
+          const at = Math.max(0, item.text.toLowerCase().indexOf(words[0]) - 24)
+          preview.textContent = `${at ? '…' : ''}${item.text.slice(at, at + 120)}${item.text.length > at + 120 ? '…' : ''}`
+          link.append(title, preview)
+          fragment.append(link)
+        }
+        if (!matches.length) {
+          const empty = document.createElement('p')
+          empty.className = 'search-hint'
+          empty.textContent = '没有找到相关内容，试试更短的关键词或接口名称。'
+          fragment.append(empty)
+        }
+      }
+      searchResults.replaceChildren(fragment)
+    }
+
+    function openSearch() {
+      closeMenu()
+      renderSearch()
+      if (!searchDialog.open) searchDialog.showModal()
+      searchInput.focus()
+      searchInput.select()
+    }
+
+    document.addEventListener('click', async event => {
+      const copyButton = event.target.closest('[data-copy-code], #copy-base-url')
+      if (copyButton) {
+        const text = copyButton.id === 'copy-base-url' ? 'https://api.flystarglobal.com' : data.codeSamples[Number(copyButton.dataset.copyCode)]
+        const success = await copyToClipboard(text)
+        copyButton.focus({ preventScroll: true })
+        notify(success ? '已复制到剪贴板' : '复制失败，请选中代码后手动复制')
+      }
+      const anchor = event.target.closest('a[href^="#"]')
+      if (anchor) {
+        if (searchDialog.open) searchDialog.close()
+        if (anchor.hash === location.hash) { event.preventDefault(); navigateToHash(true) }
+      }
+    })
+    document.getElementById('open-search').addEventListener('click', openSearch)
+    document.getElementById('close-search').addEventListener('click', () => searchDialog.close())
+    searchInput.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderSearch, 160) })
+    searchInput.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown') { event.preventDefault(); searchResults.querySelector('a')?.focus() }
+      if (event.key === 'Enter') { searchResults.querySelector('a')?.click() }
+    })
+    searchDialog.addEventListener('click', event => { if (event.target === searchDialog) searchDialog.close() })
+    menuToggle.addEventListener('click', () => {
+      const isOpen = document.body.classList.toggle('menu-open')
+      menuToggle.setAttribute('aria-expanded', String(isOpen))
+      menuToggle.setAttribute('aria-label', isOpen ? '关闭目录' : '打开目录')
+      if (isOpen) sidebar.querySelector('[aria-current="page"]')?.focus()
+    })
+    document.getElementById('sidebar-backdrop').addEventListener('click', () => { closeMenu(); menuToggle.focus() })
+    document.addEventListener('keydown', event => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openSearch() }
+      if (event.key === 'Escape' && document.body.classList.contains('menu-open')) { closeMenu(); menuToggle.focus() }
+    })
+    window.addEventListener('hashchange', () => navigateToHash(true))
+    matchMedia('(min-width: 801px)').addEventListener('change', closeMenu)
+    navigateToHash()
+  </script>
+</body>
+</html>
