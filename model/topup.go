@@ -141,6 +141,13 @@ func creditTopUpQuota(tx *gorm.DB, userId int, creditedQuota int, updates map[st
 		return result.Error
 	}
 	if result.RowsAffected == 1 {
+		if !common.RedisEnabled {
+			var user User
+			if err := tx.First(&user, userId).Error; err != nil {
+				return err
+			}
+			return rearmQuotaReminderAfterCredit(tx, &user, int64(user.Quota))
+		}
 		return nil
 	}
 

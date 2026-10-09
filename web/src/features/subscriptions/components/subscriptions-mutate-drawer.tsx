@@ -31,6 +31,7 @@ import {
   sideDrawerHeaderClassName,
   sideDrawerSwitchItemClassName,
 } from '@/components/drawer-layout'
+import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import {
@@ -398,6 +399,39 @@ export function SubscriptionsMutateDrawer({
                   )}
                 />
               </div>
+
+              <FormField
+                control={form.control}
+                name='allowed_groups'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Plan quota groups')}</FormLabel>
+                    <FormControl>
+                      <MultiSelect
+                        options={groupOptions
+                          .filter((group) => group !== 'auto')
+                          .map((group) => ({
+                            value: group,
+                            label: groupLabel(group),
+                          }))}
+                        selected={field.value}
+                        onChange={field.onChange}
+                        placeholder={t('All accessible groups')}
+                        aria-label={t('Plan quota groups')}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Leave empty for all accessible groups. This limits quota use and does not grant group access.'
+                      )}{' '}
+                      {t(
+                        'Changes apply to new requests from existing subscriptions.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
               <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
                 <FormField

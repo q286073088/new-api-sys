@@ -21,8 +21,25 @@ import { api } from '@/lib/api'
 import type {
   FlowQuotaDataItem,
   QuotaDataItem,
+  TokenUsagePoint,
   UptimeGroupResult,
 } from './types'
+
+export async function getTokenUsageTrend(
+  params: {
+    start_timestamp: number
+    end_timestamp: number
+    username?: string
+    model_name?: string
+  },
+  signal?: AbortSignal
+) {
+  const res = await api.get<{ success: boolean; data: TokenUsagePoint[] }>(
+    '/api/data/token-usage',
+    { params, signal, skipErrorHandler: true }
+  )
+  return res.data
+}
 
 // ============================================================================
 // Dashboard APIs

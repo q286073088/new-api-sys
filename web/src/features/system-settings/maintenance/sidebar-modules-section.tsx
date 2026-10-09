@@ -102,6 +102,12 @@ export function SidebarModulesSection({
         title: t('Dashboard'),
         description: t('Aggregated usage metrics and trend charts.'),
       },
+      token_usage: {
+        title: t('User token usage trends'),
+        description: t(
+          'Allow users to view their own token and cache trends in Model Call Analytics. Administrators always have access.'
+        ),
+      },
       token: {
         title: t('Token management'),
         description: t('Create, revoke, and audit API tokens.'),

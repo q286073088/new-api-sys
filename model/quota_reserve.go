@@ -34,10 +34,10 @@ const userQuotaDeltaScript = `
 if tonumber(redis.call('HGET', KEYS[1], 'Id') or '0') ~= tonumber(ARGV[2])
   or tonumber(redis.call('HGET', KEYS[1], 'CacheSchema') or '0') ~= tonumber(ARGV[3])
   or redis.call('HEXISTS', KEYS[1], 'Quota') == 0 then
-  return -1
+  return {-1, 0}
 end
 redis.call('HINCRBY', KEYS[1], 'Quota', ARGV[1])
-return 1`
+return {1, redis.call('HGET', KEYS[1], 'Quota')}`
 
 const tokenQuotaReserveScript = `
 if tonumber(redis.call('HGET', KEYS[1], 'Id') or '0') ~= tonumber(ARGV[2])
@@ -85,10 +85,19 @@ func cacheTryReserveUserQuota(userID int, amount int64) (cacheQuotaResult, error
 	return quotaResultFromLua(result, err)
 }
 
-func cacheApplyUserQuotaDelta(userID int, delta int64) (cacheQuotaResult, error) {
+func cacheApplyUserQuotaDelta(userID int, delta int64) (cacheQuotaResult, int64, error) {
 	result, err := common.RDB.Eval(context.Background(), userQuotaDeltaScript,
-		[]string{getUserCacheKey(userID)}, delta, userID, userCacheSchemaVersion).Int()
-	return quotaResultFromLua(result, err)
+		[]string{getUserCacheKey(userID)}, delta, userID, userCacheSchemaVersion).Int64Slice()
+	if err != nil {
+		return cacheQuotaMiss, 0, err
+	}
+	if len(result) != 2 {
+		return cacheQuotaMiss, 0, errors.New("invalid user quota delta result")
+	}
+	if result[0] != 1 {
+		return cacheQuotaMiss, 0, nil
+	}
+	return cacheQuotaOK, result[1], nil
 }
 
 func cacheTryReserveTokenQuota(id int, key string, amount int64) (cacheQuotaResult, error) {
@@ -189,7 +198,7 @@ func TryReserveUserQuota(id int, quota int) (bool, error) {
 		return false, nil
 	}
 	if err = persistUserQuotaDelta(id, -quota); err != nil {
-		compensated, compensateErr := cacheApplyUserQuotaDelta(id, int64(quota))
+		compensated, _, compensateErr := cacheApplyUserQuotaDelta(id, int64(quota))
 		if compensateErr != nil || compensated != cacheQuotaOK {
 			common.SysError(fmt.Sprintf("failed to compensate reserved user quota: result=%d error=%v", compensated, compensateErr))
 		}

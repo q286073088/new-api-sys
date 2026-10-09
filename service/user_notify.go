@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -53,27 +54,41 @@ func NotifyUser(userId int, userEmail string, userSetting dto.UserSetting, data 
 		notifyType = dto.NotifyTypeEmail
 	}
 
-	// Check notification limit
-	canSend, err := CheckNotificationLimit(userId, data.Type)
+	// Resolve the email before reserving a reminder; accounts without a
+	// notification address have no delivery attempt to count.
+	emailToUse := userSetting.NotificationEmail
+	if emailToUse == "" {
+		emailToUse = userEmail
+	}
+	if notifyType == dto.NotifyTypeEmail && emailToUse == "" {
+		return nil
+	}
+
+	var canSend bool
+	var err error
+	dailyQuotaEmail := data.Type == dto.NotifyTypeQuotaExceed && notifyType == dto.NotifyTypeEmail
+	if dailyQuotaEmail {
+		threshold := int64(common.QuotaRemindThreshold)
+		if userSetting.QuotaWarningThreshold != 0 {
+			threshold = int64(userSetting.QuotaWarningThreshold)
+		}
+		canSend, err = model.ClaimQuotaReminder(userId, threshold, common.GetTimestamp())
+	} else {
+		canSend, err = CheckNotificationLimit(userId, data.Type)
+	}
 	if err != nil {
 		common.SysLog(fmt.Sprintf("failed to check notification limit: %s", err.Error()))
 		return err
 	}
 	if !canSend {
+		if dailyQuotaEmail {
+			return nil
+		}
 		return fmt.Errorf("notification limit exceeded for user %d with type %s", userId, notifyType)
 	}
 
 	switch notifyType {
 	case dto.NotifyTypeEmail:
-		// 优先使用设置中的通知邮箱，如果为空则使用用户的默认邮箱
-		emailToUse := userSetting.NotificationEmail
-		if emailToUse == "" {
-			emailToUse = userEmail
-		}
-		if emailToUse == "" {
-			common.SysLog(fmt.Sprintf("user %d has no email, skip sending email", userId))
-			return nil
-		}
 		return sendEmailNotify(emailToUse, data)
 	case dto.NotifyTypeWebhook:
 		webhookURLStr := userSetting.WebhookUrl
@@ -102,6 +117,22 @@ func NotifyUser(userId int, userEmail string, userSetting dto.UserSetting, data 
 		return sendGotifyNotify(gotifyUrl, gotifyToken, userSetting.GotifyPriority, data)
 	}
 	return nil
+}
+
+func notifyWalletQuotaEmail(userID int) error {
+	user, err := model.ClaimWalletQuotaReminder(userID, common.GetTimestamp())
+	if err != nil || user == nil {
+		return err
+	}
+	email := user.GetSetting().NotificationEmail
+	if email == "" {
+		email = user.Email
+	}
+	const prompt = "您的额度即将用尽"
+	const content = "{{value}}，当前剩余额度为 {{value}}，为了不影响您的使用，请及时充值。<br/>充值链接：<a href='{{value}}'>{{value}}</a>"
+	topUpLink := PaymentReturnURL("/wallet")
+	return sendEmailNotify(email, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content,
+		[]any{prompt, logger.FormatQuota(user.Quota), topUpLink, topUpLink}))
 }
 
 func sendEmailNotify(userEmail string, data dto.Notify) error {

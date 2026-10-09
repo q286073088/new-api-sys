@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type ColumnDef } from '@tanstack/react-table'
+import type { ColumnDef } from '@tanstack/react-table'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -29,6 +29,7 @@ import { formatQuota } from '@/lib/format'
 import { formatDuration, formatResetPeriod } from '../lib'
 import type { PlanRecord } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
+import { SubscriptionQuotaGroups } from './subscription-quota-groups'
 
 export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
   const { t } = useTranslation()
@@ -173,6 +174,17 @@ export function useSubscriptionsColumns(): ColumnDef<PlanRecord>[] {
           )
         },
         size: 150,
+      },
+      {
+        id: 'allowed_groups',
+        header: t('Plan quota groups'),
+        cell: ({ row }) => (
+          <SubscriptionQuotaGroups
+            groups={row.original.plan.allowed_groups}
+            compact
+          />
+        ),
+        size: 180,
       },
       {
         id: 'upgrade_group',

@@ -338,6 +338,10 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		}
 	}
 
+	if apiErr := service.ValidateSubscriptionBillingGroup(info); apiErr != nil {
+		return nil, service.TaskErrorWrapperLocal(apiErr, "subscription_group_not_allowed", http.StatusForbidden)
+	}
+
 	// 8. 构建请求体
 	requestBody, err := adaptor.BuildRequestBody(c, info)
 	if err != nil {

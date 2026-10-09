@@ -7,17 +7,22 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Calcium-Ion/go-epay/epay"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stripe/stripe-go/v81"
@@ -566,4 +571,107 @@ func TestEpayTopUpEnabledRequiresMerchantAndPaymentMethods(t *testing.T) {
 
 	operation_setting.PayMethods = nil
 	require.False(t, isEpayTopUpEnabled(""))
+}
+
+func TestSubscriptionGroupsPlanAPIUpdateSemantics(t *testing.T) {
+	confirmPaymentComplianceForTest(t)
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.SubscriptionPlan{}))
+	original := ratio_setting.GroupRatio2JSONString()
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":1}`))
+	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(original)) })
+	router := gin.New()
+	router.POST("/plans", AdminCreateSubscriptionPlan)
+	router.PUT("/plans/:id", AdminUpdateSubscriptionPlan)
+	for _, tc := range []struct {
+		method, path, body string
+		success            bool
+		groups             model.SubscriptionAllowedGroups
+	}{
+		{"POST", "/plans", `{"plan":{"title":"Plan","allowed_groups":["vip","vip"]}}`, true, model.SubscriptionAllowedGroups{"vip"}},
+		{"PUT", "/plans/1", `{"plan":{"title":"Plan"}}`, true, model.SubscriptionAllowedGroups{"vip"}},
+		{"PUT", "/plans/1", `{"plan":{"title":"Plan","allowed_groups":[]}}`, true, model.SubscriptionAllowedGroups{}},
+		{"PUT", "/plans/1", `{"plan":{"title":"Plan","allowed_groups":["auto"]}}`, false, model.SubscriptionAllowedGroups{}},
+		{"PUT", "/plans/1", `{"plan":{"title":"Plan","allowed_groups":["missing"]}}`, false, model.SubscriptionAllowedGroups{}},
+		{"PUT", "/plans/1", `{"plan":{"title":"Plan","allowed_groups":null}}`, false, model.SubscriptionAllowedGroups{}},
+	} {
+		response := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(response, req)
+		var result struct{ Success bool }
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+		assert.Equal(t, tc.success, result.Success, tc.body)
+		var plan model.SubscriptionPlan
+		require.NoError(t, db.First(&plan, 1).Error)
+		assert.Equal(t, tc.groups, plan.AllowedGroups, tc.body)
+	}
+	model.InvalidateSubscriptionPlanCache(1)
+}
+
+func TestSubscriptionGroupsTransportsKeepInFlightScopeAndRefreshNextRequest(t *testing.T) {
+	received := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	fixture := newResponsesWSBillingTest(t, `tier("base", p * 2)`, func(ws *websocket.Conn, _ *http.Request) {
+		if _, _, err := ws.ReadMessage(); err != nil {
+			return
+		}
+		calls.Add(1)
+		close(received)
+		<-release
+		_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"scope-first","status":"completed","output":[],"usage":{"input_tokens":1000,"output_tokens":0,"total_tokens":1000}}}`))
+		// Wait for the gateway to close the pinned connection after rejection.
+		_, _, _ = ws.ReadMessage()
+	})
+	fixture.httpUpstream = func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}
+	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}))
+	plan := &model.SubscriptionPlan{Title: "Scoped", AllowedGroups: model.SubscriptionAllowedGroups{"default"}}
+	require.NoError(t, model.DB.Create(plan).Error)
+	t.Cleanup(func() { model.InvalidateSubscriptionPlanCache(plan.Id) })
+	sub := &model.UserSubscription{UserId: fixture.user.Id, PlanId: plan.Id, AmountTotal: 10000, Status: "active", EndTime: common.GetTimestamp() + 3600}
+	require.NoError(t, model.DB.Create(sub).Error)
+	require.NoError(t, model.UpdateUserSetting(fixture.user.Id, dto.UserSetting{BillingPreference: "subscription_only"}))
+	_, err := model.GetSubscriptionPlanById(plan.Id)
+	require.NoError(t, err)
+	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"first"}`)))
+	select {
+	case <-received:
+	case <-time.After(3 * time.Second):
+		close(release)
+		t.Fatal("request did not reach upstream")
+	}
+	require.NoError(t, model.DB.Model(plan).Update("allowed_groups", model.SubscriptionAllowedGroups{"vip"}).Error)
+	close(release)
+	require.NoError(t, fixture.client.SetReadDeadline(time.Now().Add(3*time.Second)))
+	_, data, err := fixture.client.ReadMessage()
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "response.completed")
+	require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"second"}`)))
+	_, data, err = fixture.client.ReadMessage()
+	require.NoError(t, err)
+	var rejection struct {
+		Type   string
+		Status int
+	}
+	require.NoError(t, common.Unmarshal(data, &rejection))
+	assert.Equal(t, "error", rejection.Type)
+	assert.Equal(t, http.StatusForbidden, rejection.Status)
+	request := httptest.NewRequest(http.MethodPost, fixture.gatewayURL+"/v1/responses", strings.NewReader(`{"model":"ws-billing","input":"http"}`))
+	request.RequestURI = ""
+	request.Header.Set("Authorization", "Bearer sk-"+fixture.token.Key)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	response.Body.Close()
+	assert.Equal(t, http.StatusForbidden, response.StatusCode)
+	<-fixture.httpDone
+	require.NoError(t, model.DB.First(sub, sub.Id).Error)
+	assert.EqualValues(t, 1000, sub.AmountUsed)
+	require.NoError(t, model.DB.First(fixture.user, fixture.user.Id).Error)
+	assert.Equal(t, 100000, fixture.user.Quota)
+	assert.Equal(t, int32(1), calls.Load(), "subsequent out-of-scope requests must not reach upstream")
 }

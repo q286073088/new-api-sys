@@ -3,13 +3,16 @@ package service
 import (
 	"math"
 	"math/rand"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
@@ -1088,4 +1091,101 @@ func TestSamePriceCacheReadsRemainInInput(t *testing.T) {
 			assert.Equal(t, separateParams.Len, params.Len, "tier conditions keep the full context length")
 		})
 	}
+}
+
+func TestSubscriptionGroupsBillingPreference(t *testing.T) {
+	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.SubscriptionPreConsumeRecord{}))
+	for _, tc := range []struct {
+		name, preference, group, source string
+		amount                          int64
+		overflow, reject                bool
+	}{
+		{"matching subscription", "subscription_first", "vip", BillingSourceSubscription, 100, true, false},
+		{"outside uses wallet", "subscription_first", "default", BillingSourceWallet, 100, false, false},
+		{"subscription only rejects outside", "subscription_only", "default", "", 100, true, true},
+		{"exhausted allows wallet", "subscription_first", "vip", BillingSourceWallet, 5, true, false},
+		{"exhausted disallows wallet", "subscription_first", "vip", "", 5, false, true},
+		{"wallet only", "wallet_only", "vip", BillingSourceWallet, 100, false, false},
+		{"wallet first", "wallet_first", "vip", BillingSourceWallet, 100, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			seedUser(t, 8901, 1000)
+			plan := &model.SubscriptionPlan{Title: tc.name, AllowedGroups: model.SubscriptionAllowedGroups{"vip", "backup"}}
+			require.NoError(t, model.DB.Create(plan).Error)
+			t.Cleanup(func() {
+				model.DB.Delete(plan)
+				model.DB.Where("user_id = ?", 8901).Delete(&model.SubscriptionPreConsumeRecord{})
+				model.InvalidateSubscriptionPlanCache(plan.Id)
+			})
+			sub := &model.UserSubscription{UserId: 8901, PlanId: plan.Id, AmountTotal: tc.amount, Status: "active", EndTime: common.GetTimestamp() + 3600, AllowWalletOverflow: tc.overflow}
+			require.NoError(t, model.DB.Create(sub).Error)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			info := &relaycommon.RelayInfo{UserId: 8901, UsingGroup: tc.group, RequestId: tc.name, IsPlayground: true, ForcePreConsume: true}
+			info.UserSetting.BillingPreference = tc.preference
+			session, apiErr := NewBillingSession(c, info, 10)
+			if tc.reject {
+				require.NotNil(t, apiErr)
+				assert.Equal(t, 403, apiErr.StatusCode)
+				require.NoError(t, model.DB.First(sub, sub.Id).Error)
+				assert.Zero(t, sub.AmountUsed)
+				balance, err := model.GetUserQuota(8901, false)
+				require.NoError(t, err)
+				assert.Equal(t, 1000, balance)
+				return
+			}
+			require.Nil(t, apiErr)
+			assert.Equal(t, tc.source, info.BillingSource)
+			if tc.source == BillingSourceSubscription {
+				require.NoError(t, model.DB.Model(plan).Update("allowed_groups", model.SubscriptionAllowedGroups{"new"}).Error)
+				info.UsingGroup = "backup"
+				require.Nil(t, ValidateSubscriptionBillingGroup(info))
+				info.UsingGroup = "default"
+				require.NotNil(t, ValidateSubscriptionBillingGroup(info))
+				assert.False(t, subscriptionRequestAllowsGroup(c, "default"))
+				assert.True(t, subscriptionRequestAllowsGroup(c, "backup"))
+			}
+			require.NoError(t, session.Settle(7))
+			require.NoError(t, session.Settle(7))
+			require.NoError(t, model.DB.First(sub, sub.Id).Error)
+			balance, err := model.GetUserQuota(8901, false)
+			require.NoError(t, err)
+			if tc.source == BillingSourceSubscription {
+				assert.EqualValues(t, 7, sub.AmountUsed)
+				assert.Equal(t, 1000, balance)
+			} else {
+				assert.Zero(t, sub.AmountUsed)
+				assert.Equal(t, 993, balance)
+			}
+		})
+	}
+}
+
+func TestSubscriptionGroupsAutoRetryKeepsScopeAndModelPermissions(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	createChannelSelectAutoGroupsChannel(t, db, 301, "vip", "available-model")
+	createChannelSelectAutoGroupsChannel(t, db, 302, "default", "available-model")
+	model.InitChannelCache()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+	common.SetContextKey(c, constant.ContextKeyTokenCrossGroupRetry, true)
+	c.Set(subscriptionGroupScopeKey, model.SubscriptionAllowedGroups{"default"})
+	retry := &RetryParam{Ctx: c, TokenGroup: "auto", ModelName: "available-model", Retry: common.GetPointer(0)}
+	channel, group, err := CacheGetRandomSatisfiedChannel(retry)
+	require.NoError(t, err)
+	require.NotNil(t, channel)
+	assert.Equal(t, 302, channel.Id)
+	assert.Equal(t, "default", group)
+	retry.IncreaseRetry()
+	channel, _, err = CacheGetRandomSatisfiedChannel(retry)
+	require.NoError(t, err)
+	assert.Nil(t, channel)
+	// A permitted group does not make models without a channel available.
+	common.SetContextKey(c, constant.ContextKeyAutoGroupIndex, 0)
+	retry.ModelName = "unavailable-model"
+	channel, _, err = CacheGetRandomSatisfiedChannel(retry)
+	require.NoError(t, err)
+	assert.Nil(t, channel)
+	assert.Equal(t, 2.0, ratio_setting.GetGroupRatio("vip"))
 }

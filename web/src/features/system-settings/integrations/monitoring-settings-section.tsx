@@ -33,6 +33,7 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { InputGroup, InputGroupAddon } from '@/components/ui/input-group'
 import {
   Select,
   SelectContent,
@@ -42,6 +43,16 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import {
+  getSitePricingCurrency,
+  isValidPricingCurrency,
+  USD_PRICING_CURRENCY,
+} from '@/features/model-pricing/currency'
+import { PricingAmountInput } from '@/features/model-pricing/pricing-amount-input'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import {
   SettingsForm,
@@ -57,7 +68,7 @@ import { safeNumberFieldProps } from '../utils/numeric-field'
 const numericString = z.string().refine((value) => {
   const trimmed = value.trim()
   if (!trimmed) return true
-  return !Number.isNaN(Number(trimmed)) && Number(trimmed) >= 0
+  return Number.isFinite(Number(trimmed)) && Number(trimmed) >= 0
 }, 'Enter a non-negative number or leave empty')
 
 const monitoringSchema = z.object({
@@ -86,9 +97,12 @@ type MonitoringSettingsSectionProps = {
 }
 
 const buildFormDefaults = (
-  defaults: MonitoringSettingsSectionProps['defaultValues']
+  defaults: MonitoringSettingsSectionProps['defaultValues'],
+  quotaPerUnit: number
 ): MonitoringFormInput => ({
-  QuotaRemindThreshold: defaults.QuotaRemindThreshold ?? '',
+  QuotaRemindThreshold: defaults.QuotaRemindThreshold?.trim()
+    ? String(Number(defaults.QuotaRemindThreshold) / quotaPerUnit)
+    : '',
   perf_metrics_setting: {
     enabled: defaults['perf_metrics_setting.enabled'],
     flush_interval: defaults['perf_metrics_setting.flush_interval'],
@@ -111,9 +125,12 @@ const normalizeDefaults = (
 })
 
 const normalizeFormValues = (
-  values: MonitoringFormValues
+  values: MonitoringFormValues,
+  quotaPerUnit: number
 ): FlatMonitoringDefaults => ({
-  QuotaRemindThreshold: values.QuotaRemindThreshold.trim(),
+  QuotaRemindThreshold: values.QuotaRemindThreshold.trim()
+    ? String(Math.round(Number(values.QuotaRemindThreshold) * quotaPerUnit))
+    : '',
   'perf_metrics_setting.enabled': values.perf_metrics_setting.enabled,
   'perf_metrics_setting.flush_interval':
     values.perf_metrics_setting.flush_interval,
@@ -126,7 +143,17 @@ export function MonitoringSettingsSection({
   defaultValues,
 }: MonitoringSettingsSectionProps) {
   const { t } = useTranslation()
+  const currencyConfig = useSystemConfigStore((state) => state.config.currency)
+  const quotaPerUnit =
+    currencyConfig.quotaPerUnit > 0
+      ? currencyConfig.quotaPerUnit
+      : DEFAULT_CURRENCY_CONFIG.quotaPerUnit
+  const siteCurrency = getSitePricingCurrency(currencyConfig)
+  const currency = isValidPricingCurrency(siteCurrency)
+    ? siteCurrency
+    : USD_PRICING_CURRENCY
   const updateOption = useUpdateOption()
+  const warningInputRef = useRef<HTMLInputElement>(null)
   const baselineRef = useRef<FlatMonitoringDefaults>(
     normalizeDefaults(defaultValues)
   )
@@ -135,8 +162,8 @@ export function MonitoringSettingsSection({
   )
 
   const formDefaults = useMemo(
-    () => buildFormDefaults(defaultValues),
-    [defaultValues]
+    () => buildFormDefaults(defaultValues, quotaPerUnit),
+    [defaultValues, quotaPerUnit]
   )
 
   const form = useForm<MonitoringFormInput, unknown, MonitoringFormValues>({
@@ -157,7 +184,20 @@ export function MonitoringSettingsSection({
   const perfMetricsEnabled = form.watch('perf_metrics_setting.enabled')
 
   const onSubmit = async (values: MonitoringFormValues) => {
-    const normalized = normalizeFormValues(values)
+    if (warningInputRef.current && !warningInputRef.current.reportValidity()) {
+      return
+    }
+    const normalized = normalizeFormValues(values, quotaPerUnit)
+    const threshold = Number(normalized.QuotaRemindThreshold)
+    if (
+      !Number.isSafeInteger(threshold) ||
+      (Number(values.QuotaRemindThreshold) > 0 && threshold === 0)
+    ) {
+      form.setError('QuotaRemindThreshold', {
+        message: t('Enter a valid balance warning amount.'),
+      })
+      return
+    }
     const updates = (
       Object.keys(normalized) as Array<keyof FlatMonitoringDefaults>
     ).filter((key) => normalized[key] !== baselineRef.current[key])
@@ -191,18 +231,40 @@ export function MonitoringSettingsSection({
             name='QuotaRemindThreshold'
             render={({ field }) => (
               <FormItem>
-                <FormLabel>{t('Quota reminder (tokens)')}</FormLabel>
-                <FormControl>
-                  <Input
-                    type='number'
-                    min={0}
-                    step={1}
-                    value={field.value}
-                    onChange={(event) => field.onChange(event.target.value)}
-                  />
-                </FormControl>
+                <FormLabel>
+                  {t('Default balance warning amount ({{currency}})', {
+                    currency: currency.label,
+                  })}
+                </FormLabel>
+                <InputGroup className='has-[[data-pricing-error]]:h-auto has-[[data-pricing-error]]:flex-wrap'>
+                  <InputGroupAddon>{currency.symbol}</InputGroupAddon>
+                  <FormControl>
+                    <PricingAmountInput
+                      {...field}
+                      ref={(element) => {
+                        field.ref(element)
+                        warningInputRef.current = element
+                      }}
+                      grouped
+                      currency={currency}
+                      placeholder={t('Enter amount in {{currency}}', {
+                        currency: currency.label,
+                      })}
+                    />
+                  </FormControl>
+                  <InputGroupAddon align='inline-end'>
+                    {currency.label}
+                  </InputGroupAddon>
+                </InputGroup>
                 <FormDescription>
-                  {t('Send email alerts when a user falls below this quota')}
+                  {t(
+                    'Default warning amount in {{currency}} for users without a personal threshold. Set to 0 to disable the default reminder.',
+                    { currency: currency.label }
+                  )}
+                  <br />
+                  {t(
+                    'Email reminders require a successful paid top-up. During a low-balance period, at most one email is sent every 24 hours. After your balance recovers, a new drop triggers a new reminder.'
+                  )}
                 </FormDescription>
                 <FormMessage />
               </FormItem>

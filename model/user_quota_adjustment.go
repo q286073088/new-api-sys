@@ -112,6 +112,11 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int, options .
 			if result.RowsAffected != 1 {
 				return gorm.ErrRecordNotFound
 			}
+			if after > user.Quota && !common.RedisEnabled {
+				if err := rearmQuotaReminderAfterCredit(tx, &user, int64(after)); err != nil {
+					return err
+				}
+			}
 		}
 		adjustment = UserQuotaAdjustment{UserID: user.Id, Username: user.Username, Before: user.Quota, After: after}
 		return nil
@@ -123,7 +128,10 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int, options .
 	// Apply only the committed difference, preserving outstanding reservations.
 	// Both balances are bounded above, so their difference fits in int64.
 	delta := int64(adjustment.After) - int64(adjustment.Before)
-	if delta != 0 {
+	if delta > 0 {
+		// Both bounded wallet values keep this positive difference within int.
+		syncCreditUserQuotaCache(userID, int(delta), "manual quota adjustment")
+	} else if delta < 0 {
 		if err := cacheIncrUserQuota(userID, delta); err != nil {
 			common.SysError(fmt.Sprintf("failed to sync manual quota adjustment for user %d: %s", userID, err))
 		}

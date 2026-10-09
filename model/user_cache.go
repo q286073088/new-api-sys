@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 const userCacheSchemaVersion = 2
@@ -144,7 +145,7 @@ func cacheIncrUserQuota(userId int, delta int64) error {
 	if !common.RedisEnabled {
 		return nil
 	}
-	_, err := cacheApplyUserQuotaDelta(userId, delta)
+	_, _, err := cacheApplyUserQuotaDelta(userId, delta)
 	return err
 }
 
@@ -159,8 +160,36 @@ func syncCreditUserQuotaCache(userId int, quota int, operation string) {
 	if quota <= 0 {
 		return
 	}
-	if err := cacheIncrUserQuota(userId, int64(quota)); err != nil {
+	if !common.RedisEnabled {
+		return
+	}
+	cacheAttempted := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		user, err := lockQuotaReminderUser(tx, userId)
+		if err != nil {
+			return err
+		}
+		cacheAttempted = true
+		result, balance, err := cacheApplyUserQuotaDelta(userId, int64(quota))
+		if err != nil {
+			return err
+		}
+		if result == cacheQuotaMiss {
+			balance = int64(user.Quota)
+		}
+		// Use the balance returned by the atomic credit, so a concurrent
+		// deduction cannot hide a recovery that has already occurred.
+		return rearmQuotaReminderAfterCredit(tx, user, balance)
+	})
+	if err != nil {
 		common.SysLog(fmt.Sprintf("failed to sync %s credit to user quota cache: %s", operation, err.Error()))
+		// The wallet credit is already committed. A reminder-state failure
+		// must not prevent its cache delta or apply that delta a second time.
+		if !cacheAttempted {
+			if cacheErr := cacheIncrUserQuota(userId, int64(quota)); cacheErr != nil {
+				common.SysLog(fmt.Sprintf("failed to apply %s credit to user quota cache: %s", operation, cacheErr))
+			}
+		}
 	}
 }
 

@@ -191,6 +191,17 @@ export interface DashboardFilters {
   username?: string
 }
 
+export interface TokenUsagePoint {
+  created_at: number
+  input_uncached_tokens: number
+  output_tokens: number
+  cache_write_tokens: number
+  cache_read_tokens: number
+  input_total_tokens: number
+  requests: number
+  included_requests: number
+}
+
 export type ConsumptionDistributionChartType = 'bar' | 'area'
 
 export type ModelAnalyticsChartTab = 'trend' | 'proportion' | 'top'

@@ -17,18 +17,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Bell, Loader2, Mail, Server, Webhook } from 'lucide-react'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { PasswordInput } from '@/components/password-input'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { InputGroup, InputGroupAddon } from '@/components/ui/input-group'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import {
+  getSitePricingCurrency,
+  isValidPricingCurrency,
+  USD_PRICING_CURRENCY,
+} from '@/features/model-pricing/currency'
+import { PricingAmountInput } from '@/features/model-pricing/pricing-amount-input'
 import { handleServerError } from '@/lib/handle-server-error'
 import { ROLE } from '@/lib/roles'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import { updateUserSettings } from '../../api'
 import { NOTIFICATION_METHODS } from '../../constants'
@@ -56,6 +67,22 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
   const isAdmin = (profile?.role ?? 0) >= ROLE.ADMIN
   const [loading, setLoading] = useState(false)
   const [settings, setSettings] = useState(() => normalizeUserSettings())
+  const currencyConfig = useSystemConfigStore((state) => state.config.currency)
+  const quotaPerUnit =
+    currencyConfig.quotaPerUnit > 0
+      ? currencyConfig.quotaPerUnit
+      : DEFAULT_CURRENCY_CONFIG.quotaPerUnit
+  const siteCurrency = getSitePricingCurrency(currencyConfig)
+  const currency = isValidPricingCurrency(siteCurrency)
+    ? siteCurrency
+    : USD_PRICING_CURRENCY
+  const [warningAmountUSD, setWarningAmountUSD] = useState(() =>
+    String(
+      normalizeUserSettings(profile?.setting).quota_warning_threshold /
+        quotaPerUnit
+    )
+  )
+  const warningInputRef = useRef<HTMLInputElement>(null)
 
   // Update form field helper
   const updateField = useCallback(
@@ -69,16 +96,27 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
   )
 
   useEffect(() => {
-    if (profile?.setting) {
-      setSettings(normalizeUserSettings(profile.setting))
-    }
-  }, [profile])
+    const next = normalizeUserSettings(profile?.setting)
+    setSettings(next)
+    setWarningAmountUSD(String(next.quota_warning_threshold / quotaPerUnit))
+  }, [profile?.setting, quotaPerUnit])
 
   const handleSave = async () => {
+    if (warningInputRef.current && !warningInputRef.current.reportValidity()) {
+      return
+    }
+    const threshold = Math.round(Number(warningAmountUSD) * quotaPerUnit)
+    if (!Number.isSafeInteger(threshold) || threshold <= 0) {
+      toast.error(t('Enter a valid balance warning amount greater than zero.'))
+      return
+    }
     try {
       setLoading(true)
       const { record_ip_log: _recordIpLog, ...notificationSettings } = settings
-      const response = await updateUserSettings(notificationSettings)
+      const response = await updateUserSettings({
+        ...notificationSettings,
+        quota_warning_threshold: threshold,
+      })
 
       if (response.success) {
         toast.success(t('Settings updated successfully'))
@@ -132,19 +170,40 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
 
       {/* Warning Threshold */}
       <div className='space-y-1.5'>
-        <Label htmlFor='threshold'>{t('Quota Warning Threshold')}</Label>
-        <Input
-          id='threshold'
-          type='number'
-          className='h-9'
-          value={settings.quota_warning_threshold}
-          onChange={(e) =>
-            updateField('quota_warning_threshold', Number(e.target.value))
-          }
-          placeholder={t('Enter threshold')}
-        />
+        <Label htmlFor='threshold'>
+          {t('Balance warning amount ({{currency}})', {
+            currency: currency.label,
+          })}
+        </Label>
+        <InputGroup className='h-9 has-[[data-pricing-error]]:h-auto has-[[data-pricing-error]]:flex-wrap'>
+          <InputGroupAddon>{currency.symbol}</InputGroupAddon>
+          <PricingAmountInput
+            id='threshold'
+            ref={warningInputRef}
+            grouped
+            currency={currency}
+            value={warningAmountUSD}
+            onChange={setWarningAmountUSD}
+            placeholder={t('Enter amount in {{currency}}', {
+              currency: currency.label,
+            })}
+            aria-describedby='balance-warning-description'
+          />
+          <InputGroupAddon align='inline-end'>{currency.label}</InputGroupAddon>
+        </InputGroup>
+        <p
+          id='balance-warning-description'
+          className='text-muted-foreground text-xs'
+        >
+          {t(
+            'Notify me when my balance falls below this amount in {{currency}}.',
+            { currency: currency.label }
+          )}
+        </p>
         <p className='text-muted-foreground text-xs'>
-          {t('Get notified when balance falls below this value')}
+          {t(
+            'Email reminders require a successful paid top-up. During a low-balance period, at most one email is sent every 24 hours. After your balance recovers, a new drop triggers a new reminder.'
+          )}
         </p>
       </div>
 

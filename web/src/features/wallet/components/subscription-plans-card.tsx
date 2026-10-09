@@ -51,7 +51,12 @@ import {
   updateBillingPreference,
 } from '@/features/subscriptions/api'
 import { SubscriptionPurchaseDialog } from '@/features/subscriptions/components/dialogs/subscription-purchase-dialog'
-import { formatDuration, formatResetPeriod } from '@/features/subscriptions/lib'
+import { SubscriptionQuotaGroups } from '@/features/subscriptions/components/subscription-quota-groups'
+import {
+  formatDuration,
+  formatQuotaLabel,
+  formatResetPeriod,
+} from '@/features/subscriptions/lib'
 import type {
   PlanRecord,
   UserSubscriptionRecord,
@@ -217,11 +222,11 @@ export function SubscriptionPlansCard({
     onAvailabilityChange?.(isAvailable)
   }, [isAvailable, onAvailabilityChange])
 
-  const planTitleMap = useMemo(() => {
-    const map = new Map<number, string>()
+  const planMap = useMemo(() => {
+    const map = new Map<number, PlanRecord['plan']>()
     for (const p of plans) {
       if (p?.plan?.id) {
-        map.set(p.plan.id, p.plan.title || '')
+        map.set(p.plan.id, p.plan)
       }
     }
     return map
@@ -409,8 +414,8 @@ export function SubscriptionPlansCard({
                   const usedAmount = Number(subscription?.amount_used || 0)
                   const remainAmount =
                     totalAmount > 0 ? Math.max(0, totalAmount - usedAmount) : 0
-                  const planTitle =
-                    planTitleMap.get(subscription?.plan_id) || ''
+                  const plan = planMap.get(subscription?.plan_id)
+                  const planTitle = plan?.title || ''
                   const remainDays = getRemainingDays(sub)
                   const usagePercent = getUsagePercent(sub)
                   const now = Date.now() / 1000
@@ -419,6 +424,12 @@ export function SubscriptionPlansCard({
                   const isActive =
                     subscription?.status === 'active' && !isExpired
                   const nextResetTime = subscription?.next_reset_time ?? 0
+                  let quotaLabel = t('Total Quota')
+                  if (plan) {
+                    quotaLabel = formatQuotaLabel(plan, t)
+                  } else if (nextResetTime > 0) {
+                    quotaLabel = t('Quota per cycle')
+                  }
                   let statusBadge = (
                     <StatusBadge
                       label={t('Expired')}
@@ -473,6 +484,7 @@ export function SubscriptionPlansCard({
                           </span>
                         )}
                       </div>
+                      <SubscriptionQuotaGroups groups={sub.allowed_groups} />
                       <div className='text-muted-foreground mt-1.5'>
                         {endTimeLabel}{' '}
                         {new Date(
@@ -486,7 +498,7 @@ export function SubscriptionPlansCard({
                         </div>
                       )}
                       <div className='text-muted-foreground mt-1'>
-                        {t('Total Quota')}:{' '}
+                        {quotaLabel}:{' '}
                         {totalAmount > 0 ? (
                           <Tooltip>
                             <TooltipTrigger
@@ -546,8 +558,8 @@ export function SubscriptionPlansCard({
                   ? `${t('Quota Reset')}: ${formatResetPeriod(plan, t)}`
                   : null,
                 totalAmount > 0
-                  ? `${t('Total Quota')}: ${formatQuota(totalAmount)}`
-                  : `${t('Total Quota')}: ${t('Unlimited')}`,
+                  ? `${formatQuotaLabel(plan, t)}: ${formatQuota(totalAmount)}`
+                  : `${formatQuotaLabel(plan, t)}: ${t('Unlimited')}`,
                 limit > 0 ? `${t('Purchase Limit')}: ${limit}` : null,
                 plan.upgrade_group
                   ? `${t('Upgrade Group')}: ${plan.upgrade_group}`
@@ -602,6 +614,9 @@ export function SubscriptionPlansCard({
                       ))}
                     </div>
 
+                    <div className='mb-3'>
+                      <SubscriptionQuotaGroups groups={plan.allowed_groups} />
+                    </div>
                     <Separator className='mb-3' />
 
                     {reached ? (

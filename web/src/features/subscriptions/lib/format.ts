@@ -62,6 +62,32 @@ export function formatResetPeriod(
   return t('No Reset')
 }
 
+export function formatQuotaLabel(
+  plan: Partial<SubscriptionPlan>,
+  t: TFunction
+): string {
+  const period = plan.quota_reset_period
+  if (period === 'daily') return t('Daily quota')
+  if (period === 'weekly') return t('Weekly quota')
+  if (period === 'monthly') return t('Monthly quota')
+  if (period === 'custom') {
+    const seconds = Number(plan.quota_reset_custom_seconds || 0)
+    if (!Number.isFinite(seconds) || seconds <= 0) return t('Quota per cycle')
+    if (seconds === 86400) return t('Daily quota')
+    if (seconds === 604800) return t('Weekly quota')
+    let duration = `${seconds} ${t('seconds')}`
+    if (seconds % 86400 === 0) {
+      duration = `${seconds / 86400} ${t('days')}`
+    } else if (seconds % 3600 === 0) {
+      duration = `${seconds / 3600} ${t('hours')}`
+    } else if (seconds % 60 === 0) {
+      duration = `${seconds / 60} ${t('minutes')}`
+    }
+    return t('Quota per {{duration}}', { duration })
+  }
+  return t('Total Quota')
+}
+
 export function formatTimestamp(ts: number): string {
   if (!ts) return '-'
   return dayjs(ts * 1000).format('YYYY-MM-DD HH:mm:ss')

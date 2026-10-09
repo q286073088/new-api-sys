@@ -46,8 +46,9 @@ import {
   paySubscriptionWaffoPancake,
   paySubscriptionBalance,
 } from '../../api'
-import { formatDuration, formatResetPeriod } from '../../lib'
+import { formatDuration, formatQuotaLabel, formatResetPeriod } from '../../lib'
 import type { PlanRecord } from '../../types'
+import { SubscriptionQuotaGroups } from '../subscription-quota-groups'
 
 interface PaymentMethod {
   type: string
@@ -293,13 +294,14 @@ export function SubscriptionPurchaseDialog(props: Props) {
             )}
             <div className='flex items-center justify-between'>
               <span className='text-muted-foreground text-sm'>
-                {t('Plan Quota')}
+                {formatQuotaLabel(plan, t)}
               </span>
               <span className='flex items-center gap-1 text-sm'>
                 <Package className='h-3.5 w-3.5' />
                 {totalAmount > 0 ? formatQuota(totalAmount) : t('Unlimited')}
               </span>
             </div>
+            <SubscriptionQuotaGroups groups={plan.allowed_groups} />
             {plan.upgrade_group && (
               <div className='flex items-center justify-between'>
                 <span className='text-muted-foreground text-sm'>

@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -9,6 +11,45 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func GetTokenUsageTrend(c *gin.Context) {
+	userID := 0
+	username := c.Query("username")
+	if c.GetInt("role") < common.RoleAdminUser {
+		common.OptionMapRWMutex.RLock()
+		enabled := common.UserTokenUsageEnabled(common.OptionMap["SidebarModulesAdmin"])
+		common.OptionMapRWMutex.RUnlock()
+		if !enabled {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "code": "TOKEN_USAGE_DISABLED", "message": "Token usage trends are not enabled for users."})
+			return
+		}
+		userID = c.GetInt("id")
+		if userID <= 0 {
+			c.AbortWithStatus(http.StatusUnauthorized)
+			return
+		}
+		username = ""
+	}
+	start, end, ok := parseFlowQuotaTimeRange(c)
+	if !ok {
+		return
+	}
+	points, err := model.GetTokenUsageTrend(c.Request.Context(), start, end, userID, username, c.Query("model_name"))
+	if err != nil {
+		switch {
+		case errors.Is(err, model.ErrTokenUsageRange):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "code": "TOKEN_USAGE_RANGE", "message": "Choose a time range of up to 31 days."})
+		case errors.Is(err, model.ErrTokenUsageLimit), errors.Is(err, context.DeadlineExceeded):
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"success": false, "code": "TOKEN_USAGE_LIMIT", "message": "Too many logs. Shorten the time range or select a model."})
+		default:
+			common.SysError("token usage trend query failed: " + err.Error())
+			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "code": "TOKEN_USAGE_FAILED", "message": "Unable to load token usage trends. Please try again."})
+		}
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": points})
+}
 
 func parseFlowQuotaTimeRange(c *gin.Context) (int64, int64, bool) {
 	startTimestamp, err := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)

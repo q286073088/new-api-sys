@@ -1,6 +1,6 @@
 # Flystar Global API 接入指南
 
-本指南面向应用开发者，介绍如何通过同一个平台地址和 API Key 调用文本、视觉、图片、语音、向量、重排序及异步视频模型。
+本指南面向应用开发者，介绍如何通过同一个平台地址和 API Key 调用文本、视觉、图片、语音、向量、重排序及异步图片、视频模型。
 
 **API 地址：`https://api.flystarglobal.com`。`<CHAT_MODEL>` 等占位符须替换为平台中的实际模型 ID，API Key 使用你在平台创建的令牌。** `gpt-image-2` 是图片调用示例，使用前也需确认当前令牌可访问该模型。
 
@@ -68,6 +68,9 @@ curl --fail-with-body "$PLATFORM_API_URL/v1/models" \
 | Gemini 原生流式 | `POST /v1beta/models/<MODEL>:streamGenerateContent?alt=sse` | JSON | SSE |
 | 图片生成 | `POST /v1/images/generations` | JSON | 图片 Base64 或 URL |
 | 图片编辑、图生图 | `POST /v1/images/edits` | 优先使用 multipart | 图片 Base64 或 URL |
+| 异步图片（支持任务模式的模型，见 6.5） | `POST /v1/responses` | JSON，设置 `background: true` | 响应 ID 和 `metadata.task_id` |
+| 查询 Responses 任务 | `GET /v1/responses/<RESPONSE_ID>` | 无请求体 | 状态及完成后的 `output` |
+| 列出任务结果文件 | `GET /v1/tasks/<TASK_ID>/artifacts` | 无请求体 | `artifacts[]` |
 | 文本向量 | `POST /v1/embeddings` | JSON | 向量数组 |
 | 文档重排序 | `POST /v1/rerank` | JSON | 文档索引和相关度 |
 | 语音识别 | `POST /v1/audio/transcriptions` | multipart | 识别文本 |
@@ -197,6 +200,8 @@ Responses 使用 `input`，普通文字在 `output` 数组中的消息内容里�
 
 `background: true`、`previous_response_id`、响应查询、内置工具以及 `/v1/responses/compact` 的可用性取决于目标模型及平台接入方式。只有平台明确说明支持时才使用，不能仅凭支持 `/v1/responses` 推定这些功能全部可用。
 
+支持任务模式的万相图片模型可使用 `background: true`；完整的提交、查询和图片下载示例见 [6.5 图片异步调用](#images-6-5)。
+
 ## 5. Claude 与 Gemini 原生接口
 
 ### 5.1 Claude Messages
@@ -240,7 +245,9 @@ curl --fail-with-body \
 
 若模型同时开放 OpenAI 兼容协议，也可以按第 3 节接入；原生协议特有字段仍应按对应协议发送。
 
-## 6. 图片生成与编辑：以 gpt-image-2 为例
+## 6. 图片生成、编辑与异步调用
+
+6.1–6.4 使用 `gpt-image-2` 演示 Images API；6.5–6.6 使用支持异步任务的万相模型演示另一种调用方式。
 
 ### 6.1 文字生成图片
 
@@ -339,6 +346,127 @@ curl --fail-with-body "$PLATFORM_API_URL/v1/images/edits" \
 图片生成常比文本请求耗时长，客户端需要留出足够的等待时间。HTTP 超时不一定意味着上游没有生成图片，避免直接重复提交造成重复任务。
 
 `gpt-image-2` 的直接生成和编辑请使用 Images API。若要通过 Responses 使用图像工具，需选择平台明确支持该工具的主模型，不能把 Images API 的请求体直接发到 `/v1/responses`。
+
+### 6.5 图片异步调用：提交、查询与下载
+
+**平台支持部分图片模型的异步任务，但没有将任意 Images 请求转成后台任务的统一开关。** `/v1/images/generations` 和 `/v1/images/edits` 等待图片结果后返回；即使万相上游返回任务 ID，平台也会在这次 Images 请求内等待任务完成。给这两个接口添加 `async: true` 或 `background: true` 不能启用平台异步任务，`stream: true` 也不等于先返回任务 ID。
+
+需要“先取得任务 ID，稍后查询图片”时，可以通过 `/v1/responses` 调用支持异步任务的图片模型，并设置 `background: true`。以下以 `wan2.6-t2i` 为例：管理员需已启用 `alibaba` 任务插件、配置对应模型渠道，且当前令牌有权调用该模型。此示例不适用于直接调用 `gpt-image-2`。
+
+**第一步：提交图片任务。** 使用 `input` 描述画面；省略 `stream`，保持普通 JSON 响应：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/responses" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "wan2.6-t2i",
+    "input": "一只戴眼镜的橘猫在书店读书，温暖自然光，水彩插画",
+    "background": true,
+    "size": "1024x1024",
+    "n": 1
+  }'
+```
+
+上游接收任务后，平台返回 HTTP 200。以下为响应中的关键字段示意，此时 `output` 通常为空：
+
+```json
+{
+  "id": "resp_example",
+  "status": "queued",
+  "background": true,
+  "output": [],
+  "metadata": {
+    "task_id": "task_example",
+    "task_status": "queued",
+    "retrieval_path": "/v1/responses/resp_example"
+  }
+}
+```
+
+**分别保存 `id` 和 `metadata.task_id`。** `id` 用于 Responses 查询，`metadata.task_id` 用于通用任务与结果文件接口；不要混用，也不要自行替换 ID 前缀。
+
+**第二步：轮询任务。** 将下面两个占位值替换为本次提交响应中的实际值：
+
+```bash
+export RESPONSE_ID='<ID_FROM_CREATE_RESPONSE>'
+export TASK_ID='<METADATA_TASK_ID_FROM_CREATE_RESPONSE>'
+
+curl --fail-with-body "$PLATFORM_API_URL/v1/responses/$RESPONSE_ID" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY"
+```
+
+`status` 为 `queued` 或 `in_progress` 时继续等待；建议每 3–5 秒查询一次，并设置客户端总等待期限。`completed` 表示成功；`failed` 表示失败，查看 `error`。其他状态不能当作成功。也可以使用提交响应中的 `metadata.retrieval_path` 作为查询路径。
+
+万相插件完成后的 `output[].content[]` 包含带图片链接的 `output_text`，不是 Images API 的 `data[].b64_json`。程序下载图片建议使用下一步的结果文件接口。
+
+**第三步：列出并下载图片。** 任务完成后，使用 `TASK_ID` 列出文件：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/tasks/$TASK_ID/artifacts" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY"
+```
+
+从 `artifacts[]` 中选择 `type: "image"` 的条目，复制它的 `key`（例如 `image-1`），然后下载：
+
+```bash
+export ARTIFACT_KEY='<IMAGE_KEY_FROM_ARTIFACTS_RESPONSE>'
+
+curl --fail-with-body \
+  "$PLATFORM_API_URL/v1/tasks/$TASK_ID/artifacts/$ARTIFACT_KEY/content" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  --output async-image.png
+```
+
+多张图片需逐一下载；文件扩展名按实际图片格式调整。查询和下载均使用有权访问原任务的账号令牌。
+
+`background: true` 在上游提交完成、任务保存后才返回，并不会提前结束同步上游的生成过程。当前 `alibaba` 插件中的 Qwen-Image、Z-Image 使用同步上游，即使通过 Responses 设置该参数，提交阶段仍需等待出图。`gpt-image-2` 的 Images 调用目前也没有“提交即返回任务 ID”的平台封装；需要这种效果时，应选择支持任务模式的模型，或由自己的服务端队列管理 Images 请求。
+
+### 6.6 万相原生异步接口
+
+需要使用阿里原生请求结构时，可以直接调用平台提供的 `/ali/...` 路径。与 6.5 的 Responses 方式二选一即可；不要为了查询同一张图片再提交一次。
+
+以下同样以 `wan2.6-t2i` 为例。此接口使用 `input.messages` 和 `parameters`，客户端不需要额外发送 `X-DashScope-Async`，平台会按该异步路径设置上游请求：
+
+```bash
+curl --fail-with-body \
+  "$PLATFORM_API_URL/ali/api/v1/services/aigc/image-generation/generation" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "wan2.6-t2i",
+    "input": {
+      "messages": [{
+        "role": "user",
+        "content": [{"text": "一只戴眼镜的橘猫在书店读书，水彩插画"}]
+      }]
+    },
+    "parameters": {"n": 1, "size": "1024*1024"}
+  }'
+```
+
+提交响应的 `output.task_id` 是平台公开任务 ID，`output.task_status` 为 `PENDING`。保存该 ID 后查询：
+
+```bash
+export TASK_ID='<OUTPUT_TASK_ID_FROM_CREATE_RESPONSE>'
+
+curl --fail-with-body "$PLATFORM_API_URL/ali/api/v1/tasks/$TASK_ID" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY"
+```
+
+读取 `output.task_status`：`PENDING`、`RUNNING` 继续等待，`SUCCEEDED` 表示完成，`FAILED`、`CANCELED` 表示失败或取消；`UNKNOWN` 不能作为成功。错误说明可能位于 `message` 或 `output.message`。
+
+本例成功后的图片 URL 位于 `output.choices[].message.content[].image`。也可直接沿用 6.5 的 `GET /v1/tasks/$TASK_ID/artifacts` 和下载步骤。若改用通用查询 `GET /v1/tasks/$TASK_ID`，状态字段变为顶层 `status`，取值为 `SUCCESS`、`FAILURE` 等，见 [9.2 通用任务查询](#tasks-9-2)。
+
+不同万相模型使用的原生异步提交路径如下，不能只替换模型名而保留错误的请求结构：
+
+| 模型 | 原生异步提交路径 | 输入要点 |
+| --- | --- | --- |
+| `wan2.6-t2i`、`wan2.6-image`、`wan2.7-image`、`wan2.7-image-pro` | `/ali/api/v1/services/aigc/image-generation/generation` | `input.messages`；普通图生图在 `content` 中同时提供 `image` URL 和 `text`，`wan2.6-t2i` 仅支持文生图 |
+| `wan2.2-t2i-flash`、`wan2.5-t2i-preview`、`wanx2.1-t2i-plus` 等 | `/ali/api/v1/services/aigc/text2image/image-synthesis` | `input.prompt`，成功图片通常位于 `output.results[].url` |
+| `wan2.5-i2i-preview`、`wanx2.1-imageedit` | `/ali/api/v1/services/aigc/image2image/image-synthesis` | 前者使用 `input.images`，后者使用 `input.base_image_url` 和 `input.function` |
+
+上述模型均可通过 `/ali/api/v1/tasks/<TASK_ID>` 查询。`/ali/api/v1/services/aigc/multimodal-generation/generation` 是同步图片路径，不用于先返回任务 ID 的调用。
 
 ## 7. 向量与重排序
 
@@ -457,6 +585,8 @@ curl --fail-with-body "$PLATFORM_API_URL/v1/videos/$VIDEO_ID/content" \
 
 音乐、特定视频和部分图像模型可能使用专用提交路径。平台会提供该模型的提交地址、请求字段及可用模型 ID；这些路径可能带平台前缀，与厂商官方域名下的路径不同。
 
+图片异步任务的完整示例见 [6.5 Responses 调用](#images-6-5) 和 [6.6 万相原生调用](#images-6-6)。Responses 使用响应中的 `metadata.task_id`，万相原生接口使用 `output.task_id`，作为下面通用接口的 `TASK_ID`。
+
 通用任务提交入口为 `POST /v1/tasks/<PLUGIN_KEY>`，但 `<PLUGIN_KEY>` 和提交体由对应模型的接入说明确定，不能统一假定只需要 `model` 和 `prompt`。优先使用该模型已公开的原生或兼容接口示例。
 
 对于平台返回的通用任务 ID，可按下列方式查询：
@@ -516,6 +646,8 @@ curl --fail-with-body \
 | `429` | 账号或模型速率限制、并发限制、上游限流 |
 | `5xx` 或超时 | 平台/上游状态、客户端等待时间，以及是否已产生任务 |
 | 图片响应中没有 `url` | 是否返回了 `data[].b64_json` |
+| 图片添加 `async: true` 后仍在等待 | Images API 没有统一异步开关；支持任务模式的模型应按 6.5 或 6.6 提交 |
+| 异步图片查询返回 `404` | 是否把 Responses 的 `id` 和 `metadata.task_id` 混用，或用了其他账号无权访问的任务 ID |
 | SSE 收到 HTTP 200 后失败 | 后续事件中是否出现错误，是否收到了正常结束事件 |
 | 视频提交成功但没有结果 | 是否仍在排队/生成，是否已经查询终态和结果文件 |
 
@@ -539,3 +671,4 @@ curl --fail-with-body \
 - [OpenAI GPT Image 2 模型说明](https://developers.openai.com/api/docs/models/gpt-image-2)
 - 项目路由：`router/relay-router.go`、`router/task-plugin-protocol-router.go`、`router/task-router.go`
 - 项目任务协议：`docs/plugin-api/v1.md`
+- 图片任务实现：`controller/plugin_protocol_image.go`、`controller/plugin_protocol.go`、`plugins/tasks/alibaba/plugin.js`

@@ -23,6 +23,10 @@ import i18next from 'i18next'
 export const safeServerErrorMessage = Symbol('safeServerErrorMessage')
 
 const serverErrorMessageKeys = {
+  TOKEN_USAGE_DISABLED: 'Token usage trends are not enabled for users.',
+  TOKEN_USAGE_RANGE: 'Choose a time range of up to 31 days.',
+  TOKEN_USAGE_LIMIT: 'Too many logs. Shorten the time range or select a model.',
+  TOKEN_USAGE_FAILED: 'Unable to load token usage trends. Please try again.',
   TELEGRAM_OAUTH_NOT_CONFIGURED:
     'Telegram OAuth is not configured or enabled. Please contact your administrator.',
   TELEGRAM_OAUTH_CONFLICT:

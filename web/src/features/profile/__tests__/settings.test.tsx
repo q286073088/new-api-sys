@@ -17,9 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import {
+  DEFAULT_CURRENCY_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 import { updateUserSettings } from '../api'
 import { NotificationTab } from '../components/tabs/notification-tab'
@@ -55,7 +60,16 @@ const settings = {
   upstream_model_update_notify_enabled: true,
 }
 
-afterEach(() => vi.restoreAllMocks())
+const initialConfig = useSystemConfigStore.getState().config
+beforeEach(() =>
+  useSystemConfigStore.setState({
+    config: { ...initialConfig, currency: { ...DEFAULT_CURRENCY_CONFIG } },
+  })
+)
+afterEach(() => {
+  vi.restoreAllMocks()
+  useSystemConfigStore.setState({ config: initialConfig })
+})
 
 describe('user settings saves across profile and security', () => {
   it('disabling IP recording sends the latest complete notification settings', async () => {
@@ -180,8 +194,8 @@ describe('user settings saves across profile and security', () => {
       screen.queryByRole('switch', { name: 'Record IP Address' })
     ).not.toBeInTheDocument()
     fireEvent.change(
-      screen.getByRole('spinbutton', { name: 'Quota Warning Threshold' }),
-      { target: { value: '2700' } }
+      screen.getByRole('textbox', { name: 'Balance warning amount (USD)' }),
+      { target: { value: '0.0054' } }
     )
     fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
     await waitFor(() => expect(onUpdate).toHaveBeenCalled())
@@ -191,4 +205,101 @@ describe('user settings saves across profile and security', () => {
       record_ip_log: false,
     })
   })
+
+  it.each([
+    ['USD', 1, 'USD', '1'],
+    ['CNY', 7, 'CNY', '7'],
+    ['TOKENS', 1, 'USD', '1'],
+  ] as const)(
+    'shows the default warning as money in %s mode',
+    (quotaDisplayType, usdExchangeRate, label, amount) => {
+      useSystemConfigStore.getState().setConfig({
+        currency: {
+          ...DEFAULT_CURRENCY_CONFIG,
+          quotaDisplayType,
+          usdExchangeRate,
+        },
+      })
+      render(<NotificationTab profile={profile} onUpdate={vi.fn()} />)
+      expect(
+        screen.getByRole('textbox', {
+          name: `Balance warning amount (${label})`,
+        })
+      ).toHaveValue(amount)
+      expect(screen.queryByDisplayValue('500000')).not.toBeInTheDocument()
+    }
+  )
+
+  it('preserves an existing small threshold when saving without edits', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: { ...profile, setting: JSON.stringify(settings) },
+      },
+    })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    render(
+      <NotificationTab
+        profile={{ ...profile, setting: JSON.stringify(settings) }}
+        onUpdate={vi.fn()}
+      />
+    )
+    expect(
+      screen.getByRole('textbox', { name: 'Balance warning amount (USD)' })
+    ).toHaveValue('0.0024')
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/user/setting',
+        expect.objectContaining({ quota_warning_threshold: 1200 })
+      )
+    )
+  })
+
+  it('keeps decimal typing intact and converts CNY to stored quota only on save', async () => {
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CNY',
+        usdExchangeRate: 7,
+      },
+    })
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: profile },
+    })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    render(<NotificationTab profile={profile} onUpdate={vi.fn()} />)
+    const user = userEvent.setup()
+    const input = screen.getByRole('textbox', {
+      name: 'Balance warning amount (CNY)',
+    })
+    await user.clear(input)
+    await user.type(input, '0.14')
+    expect(input).toHaveValue('0.14')
+    await user.click(screen.getByRole('button', { name: 'Save Settings' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/user/setting',
+        expect.objectContaining({ quota_warning_threshold: 10000 })
+      )
+    )
+  })
+
+  it.each(['', '0'])(
+    'rejects an empty or zero personal warning amount (%s)',
+    async (value) => {
+      const put = vi.spyOn(api, 'put')
+      render(<NotificationTab profile={profile} onUpdate={vi.fn()} />)
+      fireEvent.change(
+        screen.getByRole('textbox', { name: 'Balance warning amount (USD)' }),
+        { target: { value } }
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
+      expect(put).not.toHaveBeenCalled()
+    }
+  )
 })
