@@ -1,0 +1,795 @@
+{
+  "cases": [
+    {
+      "name": "canvas first and last frames become string images",
+      "hook": "protocols",
+      "args": [
+        {
+          "model": "grok-imagine-video",
+          "body": {
+            "kind": "json",
+            "value": {
+              "model": "grok-imagine-video",
+              "prompt": "A flower moves",
+              "seconds": 8,
+              "resolution": "720p",
+              "image": {
+                "url": "data:image/jpeg;base64,TEST"
+              },
+              "last_frame": {
+                "url": "https://example.com/last.jpg"
+              },
+              "generate_audio": false
+            }
+          }
+        }
+      ],
+      "path": [
+        "openai_video",
+        "decodeRequest"
+      ],
+      "expected": {
+        "kind": "submit",
+        "model": "grok-imagine-video",
+        "action": "image_to_video",
+        "requestBody": {
+          "model": "grok-imagine-video",
+          "prompt": "A flower moves",
+          "duration": 8,
+          "resolution": "720p",
+          "images": [
+            "data:image/jpeg;base64,TEST",
+            "https://example.com/last.jpg"
+          ],
+          "metadata": {
+            "generate_audio": false
+          }
+        }
+      }
+    },
+    {
+      "name": "create URL https://api.aixoras.com",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "duration": 8,
+            "resolution": "720p",
+            "images": [
+              "data:image/jpeg;base64,TEST",
+              "https://example.com/last.jpg"
+            ],
+            "metadata": {
+              "generate_audio": false
+            }
+          }
+        }
+      ],
+      "expected": {
+        "url": "https://api.aixoras.com/v1/video/generations",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer fixture-key",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "grok-imagine-video",
+          "prompt": "A flower moves",
+          "duration": 8,
+          "resolution": "720p",
+          "images": [
+            "data:image/jpeg;base64,TEST",
+            "https://example.com/last.jpg"
+          ],
+          "metadata": {
+            "generate_audio": false
+          }
+        }
+      }
+    },
+    {
+      "name": "create URL https://api.aixoras.com/v1/",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com/v1/",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "duration": 8,
+            "resolution": "720p",
+            "images": [
+              "data:image/jpeg;base64,TEST",
+              "https://example.com/last.jpg"
+            ],
+            "metadata": {
+              "generate_audio": false
+            }
+          }
+        }
+      ],
+      "expected": {
+        "url": "https://api.aixoras.com/v1/video/generations",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer fixture-key",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "grok-imagine-video",
+          "prompt": "A flower moves",
+          "duration": 8,
+          "resolution": "720p",
+          "images": [
+            "data:image/jpeg;base64,TEST",
+            "https://example.com/last.jpg"
+          ],
+          "metadata": {
+            "generate_audio": false
+          }
+        }
+      }
+    },
+    {
+      "name": "reference array and duplicate URLs",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "prompt": "test",
+            "seconds": "8",
+            "resolution": "720p",
+            "reference_images": [
+              {
+                "url": "https://example.com/a.jpg"
+              },
+              {
+                "url": "https://example.com/a.jpg"
+              },
+              {
+                "url": "https://example.com/b.jpg"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "url": "https://api.aixoras.com/v1/video/generations",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer fixture-key",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "grok-imagine-video",
+          "prompt": "test",
+          "duration": 8,
+          "resolution": "720p",
+          "images": [
+            "https://example.com/a.jpg",
+            "https://example.com/b.jpg"
+          ]
+        }
+      }
+    },
+    {
+      "name": "documented task ID task_1",
+      "hook": "parseSubmitResponse",
+      "args": [
+        {},
+        {
+          "body": {
+            "id": "task_1",
+            "task_id": "task_1",
+            "status": "queued"
+          }
+        }
+      ],
+      "expected": {
+        "taskId": "task_1",
+        "taskData": {
+          "id": "task_1",
+          "task_id": "task_1",
+          "status": "queued"
+        }
+      }
+    },
+    {
+      "name": "documented task ID task_2",
+      "hook": "parseSubmitResponse",
+      "args": [
+        {},
+        {
+          "body": {
+            "id": "task_2",
+            "status": "queued"
+          }
+        }
+      ],
+      "expected": {
+        "taskId": "task_2",
+        "taskData": {
+          "id": "task_2",
+          "status": "queued"
+        }
+      }
+    },
+    {
+      "name": "missing ID fails",
+      "hook": "parseSubmitResponse",
+      "args": [
+        {},
+        {
+          "body": {}
+        }
+      ],
+      "expectedError": "Grok Video did not return a task_id or id"
+    },
+    {
+      "name": "query path with encoded ID",
+      "hook": "buildQueryRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "taskId": "task/id"
+        }
+      ],
+      "expected": {
+        "url": "https://api.aixoras.com/v1/video/generations/task%2Fid",
+        "method": "GET",
+        "headers": {
+          "Authorization": "Bearer fixture-key"
+        }
+      }
+    },
+    {
+      "name": "queued",
+      "hook": "parseTaskResult",
+      "args": [
+        {},
+        {
+          "status": "queued",
+          "progress": 12
+        }
+      ],
+      "expected": {
+        "status": "QUEUED",
+        "progress": "12%"
+      }
+    },
+    {
+      "name": "in_progress",
+      "hook": "parseTaskResult",
+      "args": [
+        {},
+        {
+          "status": "in_progress",
+          "progress": 12
+        }
+      ],
+      "expected": {
+        "status": "IN_PROGRESS",
+        "progress": "12%"
+      }
+    },
+    {
+      "name": "documented completion",
+      "hook": "parseTaskResult",
+      "args": [
+        {},
+        {
+          "status": "completed",
+          "progress": 100,
+          "seconds": "8",
+          "metadata": {
+            "url": "https://example.com/video.mp4"
+          }
+        }
+      ],
+      "expected": {
+        "status": "SUCCESS",
+        "progress": "100%"
+      }
+    },
+    {
+      "name": "failure reason",
+      "hook": "parseTaskResult",
+      "args": [
+        {},
+        {
+          "status": "failed",
+          "error": {
+            "message": "upstream rejected"
+          }
+        }
+      ],
+      "expected": {
+        "status": "FAILURE",
+        "reason": "upstream rejected"
+      }
+    },
+    {
+      "name": "unknown is not pending",
+      "hook": "parseTaskResult",
+      "args": [
+        {},
+        {
+          "status": "unexpected"
+        }
+      ],
+      "expected": {
+        "status": "UNKNOWN",
+        "reason": "Unrecognized Grok Video status: unexpected"
+      }
+    },
+    {
+      "name": "completed without video must not settle as success",
+      "hook": "parseTaskResult",
+      "args": [
+        {},
+        {
+          "status": "completed"
+        }
+      ],
+      "expectedError": "Grok Video completed without a video URL"
+    },
+    {
+      "name": "download does not leak API token",
+      "hook": "buildContentRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "artifactKey": "video",
+          "data": {
+            "status": "completed",
+            "progress": 100,
+            "seconds": "8",
+            "metadata": {
+              "url": "https://example.com/video.mp4"
+            }
+          },
+          "clientRequest": {
+            "method": "GET"
+          }
+        }
+      ],
+      "expected": {
+        "url": "https://example.com/video.mp4",
+        "method": "GET",
+        "credentialless": true
+      }
+    },
+    {
+      "name": "result artifact",
+      "hook": "listArtifacts",
+      "args": [
+        {
+          "status": "SUCCESS",
+          "data": {
+            "status": "completed",
+            "progress": 100,
+            "seconds": "8",
+            "metadata": {
+              "url": "https://example.com/video.mp4"
+            }
+          }
+        }
+      ],
+      "expected": [
+        {
+          "key": "video",
+          "type": "video",
+          "mimeType": "video/mp4"
+        }
+      ]
+    },
+    {
+      "name": "video result available to canvas",
+      "hook": "protocols",
+      "args": [
+        {},
+        {
+          "status": "SUCCESS",
+          "data": {
+            "status": "completed",
+            "progress": 100,
+            "seconds": "8",
+            "metadata": {
+              "url": "https://example.com/video.mp4"
+            }
+          }
+        }
+      ],
+      "path": [
+        "openai_video",
+        "render"
+      ],
+      "expected": {
+        "status": "completed",
+        "progress": 100,
+        "seconds": "8",
+        "metadata": {
+          "url": "https://example.com/video.mp4"
+        },
+        "url": "https://example.com/video.mp4"
+      }
+    },
+    {
+      "name": "submitted usage matches upstream payload",
+      "hook": "extractUsage",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "duration": 8,
+            "resolution": "720p",
+            "images": [
+              "data:image/jpeg;base64,TEST",
+              "https://example.com/last.jpg"
+            ],
+            "metadata": {
+              "generate_audio": false
+            }
+          }
+        }
+      ],
+      "expected": {
+        "seconds": 8,
+        "resolution": "720p",
+        "input_images": 2
+      }
+    },
+    {
+      "name": "legacy per call ratio unchanged",
+      "hook": "extractUsage",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "duration": 8,
+            "resolution": "720p",
+            "images": [
+              "data:image/jpeg;base64,TEST",
+              "https://example.com/last.jpg"
+            ],
+            "metadata": {
+              "generate_audio": false
+            }
+          },
+          "usagePurpose": "billing_ratios"
+        }
+      ],
+      "expected": {
+        "seconds": 8
+      }
+    },
+    {
+      "name": "completion duration",
+      "hook": "extractUsageOnComplete",
+      "args": [
+        {},
+        {},
+        {
+          "status": "completed",
+          "progress": 100,
+          "seconds": "8",
+          "metadata": {
+            "url": "https://example.com/video.mp4"
+          }
+        }
+      ],
+      "expected": {
+        "seconds": 8
+      }
+    },
+    {
+      "name": "invalid duration 0",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "seconds": 8,
+            "resolution": "720p",
+            "image": {
+              "url": "data:image/jpeg;base64,TEST"
+            },
+            "last_frame": {
+              "url": "https://example.com/last.jpg"
+            },
+            "generate_audio": false,
+            "duration": 0
+          }
+        }
+      ],
+      "expectedError": "duration must be an integer between 1 and 15 seconds"
+    },
+    {
+      "name": "invalid duration -1",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "seconds": 8,
+            "resolution": "720p",
+            "image": {
+              "url": "data:image/jpeg;base64,TEST"
+            },
+            "last_frame": {
+              "url": "https://example.com/last.jpg"
+            },
+            "generate_audio": false,
+            "duration": -1
+          }
+        }
+      ],
+      "expectedError": "duration must be an integer between 1 and 15 seconds"
+    },
+    {
+      "name": "invalid duration 16",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "seconds": 8,
+            "resolution": "720p",
+            "image": {
+              "url": "data:image/jpeg;base64,TEST"
+            },
+            "last_frame": {
+              "url": "https://example.com/last.jpg"
+            },
+            "generate_audio": false,
+            "duration": 16
+          }
+        }
+      ],
+      "expectedError": "duration must be an integer between 1 and 15 seconds"
+    },
+    {
+      "name": "invalid duration 1.5",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "seconds": 8,
+            "resolution": "720p",
+            "image": {
+              "url": "data:image/jpeg;base64,TEST"
+            },
+            "last_frame": {
+              "url": "https://example.com/last.jpg"
+            },
+            "generate_audio": false,
+            "duration": 1.5
+          }
+        }
+      ],
+      "expectedError": "duration must be an integer between 1 and 15 seconds"
+    },
+    {
+      "name": "invalid duration True",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "seconds": 8,
+            "resolution": "720p",
+            "image": {
+              "url": "data:image/jpeg;base64,TEST"
+            },
+            "last_frame": {
+              "url": "https://example.com/last.jpg"
+            },
+            "generate_audio": false,
+            "duration": true
+          }
+        }
+      ],
+      "expectedError": "duration must be an integer between 1 and 15 seconds"
+    },
+    {
+      "name": "invalid duration Infinity",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "seconds": 8,
+            "resolution": "720p",
+            "image": {
+              "url": "data:image/jpeg;base64,TEST"
+            },
+            "last_frame": {
+              "url": "https://example.com/last.jpg"
+            },
+            "generate_audio": false,
+            "duration": "Infinity"
+          }
+        }
+      ],
+      "expectedError": "duration must be an integer between 1 and 15 seconds"
+    },
+    {
+      "name": "metadata cannot override billed duration",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "seconds": 8,
+            "resolution": "720p",
+            "image": {
+              "url": "data:image/jpeg;base64,TEST"
+            },
+            "last_frame": {
+              "url": "https://example.com/last.jpg"
+            },
+            "generate_audio": false,
+            "metadata": {
+              "duration": 999999
+            }
+          }
+        }
+      ],
+      "expectedError": "Unsupported metadata field: duration"
+    },
+    {
+      "name": "invalid completion facts retain reservation",
+      "hook": "extractUsageOnComplete",
+      "args": [
+        {},
+        {},
+        {
+          "status": "completed",
+          "progress": 100,
+          "seconds": "999999",
+          "metadata": {
+            "url": "https://example.com/video.mp4"
+          }
+        }
+      ],
+      "expected": {}
+    },
+    {
+      "name": "Grok resolution bound",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "grok-imagine-video",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "seconds": 8,
+            "resolution": "1080p",
+            "image": {
+              "url": "data:image/jpeg;base64,TEST"
+            },
+            "last_frame": {
+              "url": "https://example.com/last.jpg"
+            },
+            "generate_audio": false
+          }
+        }
+      ],
+      "expectedError": "Unsupported resolution for grok-imagine-video"
+    },
+    {
+      "name": "mapped machine identity",
+      "hook": "buildSubmitRequest",
+      "args": [
+        {
+          "baseUrl": "https://api.aixoras.com",
+          "model": "my-grok",
+          "upstreamModel": "grok-imagine-video",
+          "apiKey": "fixture-key",
+          "requestBody": {
+            "model": "grok-imagine-video",
+            "prompt": "A flower moves",
+            "duration": 8,
+            "resolution": "720p",
+            "images": [
+              "data:image/jpeg;base64,TEST",
+              "https://example.com/last.jpg"
+            ],
+            "metadata": {
+              "generate_audio": false
+            }
+          }
+        }
+      ],
+      "expected": {
+        "url": "https://api.aixoras.com/v1/video/generations",
+        "method": "POST",
+        "headers": {
+          "Authorization": "Bearer fixture-key",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "model": "grok-imagine-video",
+          "prompt": "A flower moves",
+          "duration": 8,
+          "resolution": "720p",
+          "images": [
+            "data:image/jpeg;base64,TEST",
+            "https://example.com/last.jpg"
+          ],
+          "metadata": {
+            "generate_audio": false
+          }
+        }
+      }
+    }
+  ]
+}
