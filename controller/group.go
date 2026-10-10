@@ -4,9 +4,10 @@ import (
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
-
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
@@ -38,7 +39,7 @@ func GetUserGroups(c *gin.Context) {
 	for id := range userUsableGroups {
 		names[id] = setting.GetGroupName(id)
 	}
-	if c.GetInt("role") >= common.RoleAdminUser {
+	if middleware.Can(c, authz.GroupRead) {
 		for id, name := range setting.GetGroupNames() {
 			names[id] = name
 		}

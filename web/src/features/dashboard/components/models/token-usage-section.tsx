@@ -20,7 +20,7 @@ import { lazy, Suspense } from 'react'
 
 import { LoadingState } from '@/components/loading-state'
 import { useStatus } from '@/hooks/use-status'
-import { ROLE } from '@/lib/roles'
+import { hasPermission } from '@/lib/admin-permissions'
 import { useAuthStore } from '@/stores/auth-store'
 
 import type { DashboardFilters, QuotaDataItem } from '../../types'
@@ -37,9 +37,10 @@ export function TokenUsageSection(props: {
 }) {
   const user = useAuthStore((state) => state.auth.user)
   const { status } = useStatus()
+  const canViewStatistics = hasPermission(user, 'statistics', 'read')
   if (
     !user ||
-    (user.role < ROLE.ADMIN && status?.token_usage_user_enabled !== true)
+    (!canViewStatistics && status?.token_usage_user_enabled !== true)
   ) {
     return null
   }
@@ -47,11 +48,11 @@ export function TokenUsageSection(props: {
   return (
     <Suspense fallback={<LoadingState />}>
       <LazyTokenUsageTrend
-        key={`${user.id}:${user.role}`}
+        key={`${user.id}:${canViewStatistics}`}
         filters={props.filters}
         models={props.models}
         userId={user.id}
-        isAdmin={user.role >= ROLE.ADMIN}
+        isAdmin={canViewStatistics}
       />
     </Suspense>
   )

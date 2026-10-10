@@ -75,6 +75,7 @@ export function BillingHistoryDialog({
     loading,
     completing,
     isAdmin,
+    canCompleteOrder,
     handlePageChange,
     handlePageSizeChange,
     handleSearch,
@@ -291,7 +292,7 @@ export function BillingHistoryDialog({
                       </div>
 
                       {/* Admin Actions */}
-                      {isAdmin && record.status === 'pending' && (
+                      {canCompleteOrder && record.status === 'pending' && (
                         <div className='mt-4 flex justify-end'>
                           <Button
                             size='sm'

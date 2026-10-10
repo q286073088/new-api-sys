@@ -4,8 +4,8 @@ import "strconv"
 
 // Permission identifies a single action on a resource.
 type Permission struct {
-	Resource string
-	Action   string
+	Resource string `json:"resource"`
+	Action   string `json:"action"`
 }
 
 // PermissionsMap is a resource -> action -> allowed lookup.

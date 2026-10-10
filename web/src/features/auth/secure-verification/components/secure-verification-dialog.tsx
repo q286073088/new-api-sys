@@ -152,6 +152,8 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
           id={formId}
           onSubmit={(event) => {
             event.preventDefault()
+            // Portaled verification dialogs may be opened inside another form.
+            event.stopPropagation()
             if (canVerify) void props.onVerify()
           }}
           className='space-y-4 py-2'

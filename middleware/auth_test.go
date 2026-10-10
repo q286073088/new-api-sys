@@ -3,7 +3,6 @@ package middleware
 import (
 	"crypto/hmac"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -224,26 +223,6 @@ func TestTryUserAuthCredentialClassification(t *testing.T) {
 	requiredResponse := httptest.NewRecorder()
 	requiredRouter.ServeHTTP(requiredResponse, requiredRequest)
 	assert.Equal(t, http.StatusUnauthorized, requiredResponse.Code, "required dashboard authentication must not adopt optional-auth fallback semantics")
-
-	var patUserQueries int
-	forcedCacheError := errors.New("forced PAT user cache lookup failure")
-	const callbackName = "test:optional-auth-pat-user-cache-failure"
-	require.NoError(t, model.DB.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
-		if tx.Statement.Table != "users" {
-			return
-		}
-		patUserQueries++
-		if patUserQueries == 2 {
-			tx.AddError(forcedCacheError)
-		}
-	}))
-	cacheFailureRequest := httptest.NewRequest(http.MethodGet, "/optional", nil)
-	cacheFailureRequest.Header.Set("Authorization", "Bearer optional.pat.with-dots")
-	cacheFailureResponse := httptest.NewRecorder()
-	router.ServeHTTP(cacheFailureResponse, cacheFailureRequest)
-	model.DB.Callback().Query().Remove(callbackName)
-	assert.Equal(t, http.StatusInternalServerError, cacheFailureResponse.Code)
-	assert.Contains(t, cacheFailureResponse.Body.String(), "AUTH_INTERNAL_ERROR")
 
 	sqlDB, err := model.DB.DB()
 	require.NoError(t, err)

@@ -139,14 +139,16 @@ func ValidateLoginSession(identity AuthIdentity) (*model.UserSession, *model.Use
 	if session.UserID != identity.UserID || session.Status != model.UserSessionStatusActive || session.RevokedAt != 0 || session.ExpiresAt <= now || session.Version != identity.SessionVersion || session.UserAuthVersion != identity.UserAuthVersion {
 		return nil, nil, ErrLoginSessionRevoked
 	}
-	user, err := model.GetUserCache(identity.UserID)
+	// Dashboard sessions must observe committed AuthVersion and identity changes
+	// on every request, even when another node still has a valid Redis entry.
+	user, err := model.GetUserById(identity.UserID, false)
 	if err != nil {
 		return nil, nil, err
 	}
 	if user.Status != common.UserStatusEnabled || user.AuthVersion != identity.UserAuthVersion {
 		return nil, nil, ErrLoginSessionRevoked
 	}
-	return session, user, nil
+	return session, user.ToBaseUser(), nil
 }
 
 // ValidateSessionReference validates a server-side flow bound to an existing

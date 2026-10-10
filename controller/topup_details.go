@@ -57,6 +57,21 @@ func GetTopUpDetails(c *gin.Context) {
 	common.ApiSuccess(c, page)
 }
 
+func ExportTopUpDetails(c *gin.Context) {
+	filter, err := topUpDetailFilter(c)
+	if err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
+	items, err := model.GetTopUpDetailsForExport(c.Request.Context(), filter)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	common.ApiSuccess(c, gin.H{"items": items, "total": len(items)})
+}
+
 func GetTopUpDetail(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {

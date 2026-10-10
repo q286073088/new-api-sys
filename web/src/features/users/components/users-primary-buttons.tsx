@@ -21,12 +21,15 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { usePermission } from '@/hooks/use-permission'
 
 import { UsersEmailDialog } from './users-email-dialog'
 import { useUsers } from './users-provider'
 
 export function UsersPrimaryButtons(props: { selectedUserIds: number[] }) {
   const { t } = useTranslation()
+  const canEmail = usePermission('user', 'email')
+  const canCreate = usePermission('user', 'write')
   const { setOpen, setCurrentRow } = useUsers()
   const [emailRecipients, setEmailRecipients] = useState<number[] | null>(null)
 
@@ -37,17 +40,21 @@ export function UsersPrimaryButtons(props: { selectedUserIds: number[] }) {
 
   return (
     <div className='flex flex-wrap gap-2'>
-      <Button
-        size='sm'
-        variant='outline'
-        onClick={() => setEmailRecipients([...props.selectedUserIds])}
-      >
-        {t('Re-engage users')}
-      </Button>
-      <Button size='sm' onClick={handleCreate}>
-        <Plus className='h-4 w-4' />
-        {t('Add User')}
-      </Button>
+      {canEmail && (
+        <Button
+          size='sm'
+          variant='outline'
+          onClick={() => setEmailRecipients([...props.selectedUserIds])}
+        >
+          {t('Re-engage users')}
+        </Button>
+      )}
+      {canCreate && (
+        <Button size='sm' onClick={handleCreate}>
+          <Plus className='h-4 w-4' />
+          {t('Add User')}
+        </Button>
+      )}
       {emailRecipients !== null && (
         <UsersEmailDialog
           ids={emailRecipients.length > 0 ? emailRecipients : undefined}

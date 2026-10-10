@@ -52,6 +52,7 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { usePermission } from '@/hooks/use-permission'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
@@ -79,6 +80,9 @@ export function PrefillGroupManagementDialog({
   onEditGroup,
 }: PrefillGroupManagementDialogProps) {
   const { t } = useTranslation()
+  const canRead = usePermission('group')
+  const canWrite = usePermission('group', 'write')
+  const canDelete = usePermission('group', 'delete')
   const queryClient = useQueryClient()
   const isMobile = useIsMobile()
   const [deleteState, setDeleteState] = useState<{
@@ -96,7 +100,7 @@ export function PrefillGroupManagementDialog({
   } = useQuery({
     queryKey: prefillGroupsQueryKeys.list(),
     queryFn: async () => requireServerSuccess(await getPrefillGroups()),
-    enabled: open,
+    enabled: open && canRead,
   })
 
   const groups = useMemo(() => data?.data ?? [], [data?.data])
@@ -222,6 +226,7 @@ export function PrefillGroupManagementDialog({
                   size='icon'
                   variant='outline'
                   onClick={() => onEditGroup(group)}
+                  disabled={!canWrite}
                 >
                   <Pencil className='h-4 w-4' />
                   <span className='sr-only'>{t('Edit group')}</span>
@@ -231,6 +236,7 @@ export function PrefillGroupManagementDialog({
                   variant='ghost'
                   className='text-destructive hover:text-destructive'
                   onClick={() => handleDeleteClick(group)}
+                  disabled={!canDelete}
                 >
                   <Trash2 className='h-4 w-4' />
                   <span className='sr-only'>{t('Delete group')}</span>
@@ -373,7 +379,9 @@ export function PrefillGroupManagementDialog({
                 deleteLabel={t('Delete group')}
                 menuLabel={t('Open menu')}
                 onEdit={() => onEditGroup(group)}
+                editDisabled={!canWrite}
                 onDelete={() => handleDeleteClick(group)}
+                deleteDisabled={!canDelete}
               />
             ),
           },
@@ -410,7 +418,7 @@ export function PrefillGroupManagementDialog({
       >
         <div className='bg-muted/30 flex flex-wrap items-center justify-between gap-3 rounded-md border p-2 text-sm'>
           <div className='flex flex-wrap items-center gap-2'>
-            <Button size='sm' onClick={onCreateGroup}>
+            <Button size='sm' onClick={onCreateGroup} disabled={!canWrite}>
               <Plus className='mr-2 h-4 w-4' />
               {t('New Group')}
             </Button>

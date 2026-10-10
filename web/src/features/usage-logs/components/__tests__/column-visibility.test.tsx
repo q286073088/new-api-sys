@@ -60,7 +60,12 @@ function LogsFixture() {
 }
 
 async function renderLogs(role: number = ROLE.USER) {
-  useAuthStore.getState().auth.setUser({ id: 2, username: 'viewer', role })
+  useAuthStore.getState().auth.setUser({
+    id: 2,
+    username: 'viewer',
+    role,
+    permissions: { admin_permissions: { log: { read: true } } },
+  })
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     if (url === '/api/group/') {
       return { data: { success: true, data: [] } }

@@ -23,7 +23,9 @@ import {
   waitFor,
   type RenderResult,
 } from '@testing-library/react'
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test } from 'vitest'
+
+import { useAuthStore } from '@/stores/auth-store'
 
 import type { Redemption } from '../../types'
 
@@ -177,6 +179,19 @@ async function waitForLoadedForm(): Promise<void> {
   await waitFor(() => expect(getSaveButton()).toBeEnabled())
 }
 
+beforeEach(() => {
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'code-manager',
+    role: 10,
+    permissions: {
+      admin_permissions: {
+        redemption: { read: true, write: true, generate: true },
+      },
+    },
+  })
+})
+
 afterEach(() => {
   apiClient.get = originalGet
   apiClient.put = originalPut
@@ -184,9 +199,28 @@ afterEach(() => {
   toast.dismiss()
   localStorage.clear()
   renderedDrawer = null
+  useAuthStore.getState().auth.reset()
 })
 
 describe('redemption drawer', () => {
+  test('ordinary editors can rename a code while its value remains read-only', async () => {
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'code-editor',
+      role: 10,
+      permissions: {
+        admin_permissions: { redemption: { read: true, write: true } },
+      },
+    })
+    const original = redemption(1)
+    apiClient.get = async () => ({ data: { success: true, data: original } })
+    await renderDrawer(original)
+    await waitForLoadedForm()
+    expect(
+      screen.getByRole('spinbutton', { name: 'Quota (USD)' })
+    ).toHaveAttribute('readonly')
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeEnabled()
+  })
   test('shows the reported CNY quota without floating-point noise', async () => {
     const original = redemption(1, 13888889)
     apiClient.get = async () => ({ data: { success: true, data: original } })

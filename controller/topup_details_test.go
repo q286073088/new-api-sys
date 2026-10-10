@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -12,22 +14,128 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"gorm.io/gorm"
 )
 
 func performTopupDetailsRequest(t *testing.T, method, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	ctx, _ := gin.CreateTestContext(recorder)
-	ctx.Request = httptest.NewRequest(method, path, nil)
-	switch method {
-	case http.MethodGet:
-		GetTopUpDetails(ctx)
-	}
+	router := gin.New()
+	router.GET("/api/user/topup/details", GetTopUpDetails)
+	router.GET("/api/user/topup/details/export", ExportTopUpDetails)
+	router.GET("/api/user/topup/details/:id", GetTopUpDetail)
+	router.ServeHTTP(recorder, httptest.NewRequest(method, path, nil))
 	return recorder
+}
+
+func TestFinanceExportsPreserveCompleteSnapshotDuringChanges(t *testing.T) {
+	for _, kind := range []string{"orders", "invoices"} {
+		t.Run(kind, func(t *testing.T) {
+			db := setupManageUserTestDB(t)
+			require.NoError(t, db.AutoMigrate(&model.OfficialPaymentOrder{}, &model.InvoiceApplication{}))
+			owner := model.User{Username: "snapshot-owner", Role: common.RoleCommonUser, AffCode: "snapshot-owner"}
+			require.NoError(t, db.Create(&owner).Error)
+			orders := make([]model.TopUp, 101)
+			invoices := make([]model.InvoiceApplication, 101)
+			for i := range orders {
+				orders[i] = model.TopUp{UserId: owner.Id, TradeNo: fmt.Sprintf("SNAPSHOT_%03d", i), PaymentMethod: model.PaymentProviderAlipayOfficial, PaymentProvider: model.PaymentProviderAlipayOfficial, Status: common.TopUpStatusSuccess, CreateTime: 100, Money: 12.01, Amount: 2}
+				invoices[i] = model.InvoiceApplication{UserID: owner.Id, Status: model.InvoicePending, Title: fmt.Sprintf("Invoice %03d", i), TaxNumber: "001234567890123456", BankAccount: "001234567890123456789", AmountCents: 1201}
+			}
+			require.NoError(t, db.Create(&orders).Error)
+			require.NoError(t, db.Create(&invoices).Error)
+			tradeNo := "2026092322001474791408312146"
+			require.NoError(t, db.Create(&model.OfficialPaymentOrder{TradeNo: orders[0].TradeNo, UserID: owner.Id, Provider: orders[0].PaymentProvider, PlatformTradeNo: &tradeNo, AppID: "private-app-id"}).Error)
+			outsideOrder := model.TopUp{UserId: owner.Id, TradeNo: "OUTSIDE", PaymentMethod: "wxpay", Status: common.TopUpStatusSuccess, CreateTime: 200}
+			require.NoError(t, db.Create(&outsideOrder).Error)
+			require.NoError(t, db.Create(&model.InvoiceApplication{UserID: owner.Id + 1, Status: model.InvoicePending, Title: "Other customer"}).Error)
+			router := gin.New()
+			path := "/api/user/topup/details/export"
+			query := "?keyword=SNAPSHOT&status=success&payment_method=alipay_official&from=100&to=200&p=2&page_size=1"
+			handler := gin.HandlerFunc(ExportTopUpDetails)
+			if kind == "invoices" {
+				path = "/api/user/invoice/admin/export"
+				query = fmt.Sprintf("?user_id=%d&status=pending&p=2&page_size=1", owner.Id)
+				handler = AdminExportInvoices
+			}
+			router.GET(path, handler)
+
+			// A writer commits after the SELECT has read its rows but before the
+			// response is assembled. The live filter keeps the same total count.
+			changed := false
+			require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:finance_export_change", func(tx *gorm.DB) {
+				if changed || tx.Error != nil {
+					return
+				}
+				changed = true
+				err := db.Transaction(func(writer *gorm.DB) error {
+					if kind == "orders" {
+						if err := writer.Model(&orders[0]).Update("status", common.TopUpStatusPending).Error; err != nil {
+							return err
+						}
+						replacement := orders[0]
+						replacement.Id = 0
+						replacement.TradeNo = "SNAPSHOT_NEW"
+						replacement.Status = common.TopUpStatusSuccess
+						return writer.Create(&replacement).Error
+					}
+					if err := writer.Model(&invoices[0]).Update("status", model.InvoiceApproved).Error; err != nil {
+						return err
+					}
+					replacement := invoices[0]
+					replacement.ID = 0
+					replacement.Title = "New invoice"
+					replacement.Status = model.InvoicePending
+					return writer.Create(&replacement).Error
+				})
+				_ = tx.AddError(err)
+			}))
+			t.Cleanup(func() { _ = db.Callback().Query().Remove("test:finance_export_change") })
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path+query, nil))
+			require.Equal(t, http.StatusOK, response.Code)
+			body := response.Body.String()
+			require.True(t, gjson.Get(body, "success").Bool(), body)
+			assert.True(t, changed)
+			assert.Equal(t, "private, no-store", response.Header().Get("Cache-Control"))
+			assert.EqualValues(t, 101, gjson.Get(body, "data.total").Int())
+			items := gjson.Get(body, "data.items").Array()
+			require.Len(t, items, 101)
+			for i, item := range items {
+				assert.EqualValues(t, 101-i, item.Get("id").Int())
+			}
+			if kind == "orders" {
+				assert.Equal(t, "SNAPSHOT_000", items[100].Get("trade_no").String())
+				assert.Equal(t, tradeNo, items[100].Get("platform_trade_no").String())
+				assert.Equal(t, common.TopUpStatusSuccess, items[100].Get("status").String())
+				assert.NotContains(t, body, "private-app-id")
+			} else {
+				assert.Equal(t, "Invoice 000", items[100].Get("title").String())
+				assert.Equal(t, model.InvoicePending, items[100].Get("status").String())
+				assert.Equal(t, "001234567890123456789", items[100].Get("bank_account").String())
+			}
+			// A new export sees the committed replacement, with no stale snapshot reuse.
+			response = httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path+query, nil))
+			body = response.Body.String()
+			require.True(t, gjson.Get(body, "success").Bool(), body)
+			assert.EqualValues(t, 101, gjson.Get(body, "data.total").Int())
+			assert.Len(t, gjson.Get(body, "data.items").Array(), 101)
+			assert.Greater(t, gjson.Get(body, "data.items.0.id").Int(), int64(101))
+			assert.EqualValues(t, 2, gjson.Get(body, "data.items.100.id").Int())
+
+			cancelled, cancel := context.WithCancel(t.Context())
+			cancel()
+			response = httptest.NewRecorder()
+			router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path+query, nil).WithContext(cancelled))
+			assert.False(t, gjson.Get(response.Body.String(), "success").Bool())
+			assert.False(t, gjson.Get(response.Body.String(), "data.items").Exists())
+		})
+	}
 }
 
 func TestTopUpDetailsListAndSummary(t *testing.T) {
 	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.OfficialPaymentOrder{}))
 	user := model.User{Username: "order-owner", DisplayName: "Order Owner", Role: common.RoleCommonUser, AffCode: "order-aff"}
 	require.NoError(t, db.Create(&user).Error)
 	gift := model.TopUp{UserId: user.Id, Amount: 300, TradeNo: "ADMIN_GIFT", PaymentMethod: model.PaymentMethodAdmin, PaymentProvider: model.PaymentProviderAdmin, Status: common.TopUpStatusSuccess, IsGift: true, CompleteTime: 100}
@@ -83,6 +191,89 @@ func TestTopUpDetailsListAndSummary(t *testing.T) {
 	giftQuota := int64(300 + 12*common.QuotaPerUnit)
 	assert.Equal(t, giftQuota, summary.Get("gift_quota").Int())
 	assert.Equal(t, int64(500+10*common.QuotaPerUnit)+giftQuota, summary.Get("total_credited_quota").Int())
+}
+
+func TestTopUpDetailsPlatformTradeNo(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.OfficialPaymentOrder{}))
+	user := model.User{Username: "transaction-owner", AffCode: "transaction-aff"}
+	require.NoError(t, db.Create(&user).Error)
+	tests := []struct {
+		name, provider, kind, status, platformTradeNo, want string
+		missingSnapshot, otherOwner                         bool
+	}{
+		{name: "alipay_topup", platformTradeNo: "2026092322001474791408312146", want: "2026092322001474791408312146"},
+		{name: "alipay_subscription", kind: "subscription", platformTradeNo: "2026092322001474791408312147", want: "2026092322001474791408312147"},
+		{name: "pending", status: common.TopUpStatusPending},
+		{name: "legacy", missingSnapshot: true},
+		{name: "epay", provider: model.PaymentProviderEpay, platformTradeNo: "different-provider-transaction"},
+		{name: "other_owner", otherOwner: true, platformTradeNo: "different-owner-transaction"},
+	}
+	for _, test := range tests {
+		provider, status, kind := test.provider, test.status, test.kind
+		if provider == "" {
+			provider = model.PaymentProviderAlipayOfficial
+		}
+		if status == "" {
+			status = common.TopUpStatusSuccess
+		}
+		if kind == "" {
+			kind = "topup"
+		}
+		topup := model.TopUp{UserId: user.Id, TradeNo: test.name, PaymentProvider: provider, PaymentMethod: provider, Status: status, Money: 10}
+		require.NoError(t, db.Create(&topup).Error)
+		if !test.missingSnapshot {
+			payment := model.OfficialPaymentOrder{TradeNo: test.name, UserID: user.Id, Provider: model.PaymentProviderAlipayOfficial,
+				Kind: kind, Status: status, AppID: "private-app-id", PaymentURL: "https://example.test/private-payment-link"}
+			if test.platformTradeNo != "" {
+				payment.PlatformTradeNo = &test.platformTradeNo
+			}
+			if test.otherOwner {
+				payment.UserID++
+			}
+			require.NoError(t, db.Create(&payment).Error)
+		}
+		t.Run(test.name, func(t *testing.T) {
+			list := performTopupDetailsRequest(t, http.MethodGet, "/api/user/topup/details?keyword="+test.name)
+			require.Equal(t, http.StatusOK, list.Code)
+			body := list.Body.String()
+			require.True(t, gjson.Get(body, "success").Bool(), body)
+			require.Equal(t, int64(1), gjson.Get(body, "data.total").Int())
+			assert.Equal(t, test.want, gjson.Get(body, "data.items.0.platform_trade_no").String())
+			assert.Equal(t, gjson.String, gjson.Get(body, "data.items.0.platform_trade_no").Type)
+			assert.NotContains(t, body, "private-app-id")
+			assert.NotContains(t, body, "private-payment-link")
+
+			detail := performTopupDetailsRequest(t, http.MethodGet, "/api/user/topup/details/"+strconv.Itoa(topup.Id))
+			require.Equal(t, http.StatusOK, detail.Code)
+			body = detail.Body.String()
+			require.True(t, gjson.Get(body, "success").Bool(), body)
+			assert.Equal(t, test.name, gjson.Get(body, "data.trade_no").String())
+			assert.Equal(t, test.want, gjson.Get(body, "data.platform_trade_no").String())
+			assert.NotContains(t, body, "private-app-id")
+			assert.NotContains(t, body, "private-payment-link")
+		})
+	}
+	for _, test := range []struct {
+		query string
+		want  int64
+	}{
+		{query: "?keyword=2026092322001474791408312146", want: 1},
+		{query: "?keyword=1408312147", want: 1},
+		{query: "?keyword=2026092322001474791408312146&status=pending"},
+		{query: "?keyword=different-provider-transaction"},
+		{query: "?keyword=different-owner-transaction"},
+		{query: "?p=1&page_size=2", want: int64(len(tests))},
+	} {
+		t.Run(test.query, func(t *testing.T) {
+			response := performTopupDetailsRequest(t, http.MethodGet, "/api/user/topup/details"+test.query)
+			require.Equal(t, http.StatusOK, response.Code)
+			body := response.Body.String()
+			require.True(t, gjson.Get(body, "success").Bool(), body)
+			assert.Equal(t, test.want, gjson.Get(body, "data.total").Int())
+			assert.Len(t, gjson.Get(body, "data.items").Array(), int(min(test.want, 2)))
+		})
+	}
 }
 
 func itoa(value int) string {

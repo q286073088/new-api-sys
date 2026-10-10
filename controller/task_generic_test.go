@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -123,6 +124,10 @@ func TestTaskArtifactAuthorizationKeepsForeignTasksHidden(t *testing.T) {
 	admin, _ := gin.CreateTestContext(httptest.NewRecorder())
 	admin.Set("id", 8)
 	admin.Set("role", common.RoleAdminUser)
+	_, exists, err = getTaskForArtifactRequest(admin, task.TaskID)
+	require.NoError(t, err)
+	assert.False(t, exists, "staff identity alone must not expose another user's artifacts")
+	admin.Set("authorization_subject", &authz.Subject{Permissions: authz.PermissionsMap{"task": {"read": true}}})
 	found, exists, err := getTaskForArtifactRequest(admin, task.TaskID)
 	require.NoError(t, err)
 	require.True(t, exists)

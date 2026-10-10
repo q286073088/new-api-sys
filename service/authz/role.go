@@ -1,86 +1,87 @@
 package authz
 
+import (
+	"cmp"
+	"slices"
+
+	"github.com/QuantumNous/new-api/model"
+	"gorm.io/gorm"
+)
+
 const (
 	BuiltInRoleRoot  = "root"
 	BuiltInRoleAdmin = "admin"
+	RoleFinance      = "finance"
+	RoleOperations   = "operations"
 )
 
-// RoleSpec describes a role. A superuser role is allowed every permission
-// without an explicit policy entry.
-type RoleSpec struct {
-	Key         string
-	Name        string
-	Description string
-	BuiltIn     bool
-	Superuser   bool
-	Sort        int
-}
-
-var builtInRoles = []RoleSpec{
-	{
-		Key:         BuiltInRoleRoot,
-		Name:        "Root",
-		Description: "Built-in root authorization role",
-		BuiltIn:     true,
-		Superuser:   true,
-		Sort:        0,
-	},
-	{
-		Key:         BuiltInRoleAdmin,
-		Name:        "Admin",
-		Description: "Built-in admin authorization role",
-		BuiltIn:     true,
-		Superuser:   false,
-		Sort:        10,
-	},
-}
-
-// RoleDescriptor exposes a role together with its baseline grant matrix.
 type RoleDescriptor struct {
-	Key       string         `json:"key"`
-	Name      string         `json:"name"`
-	BuiltIn   bool           `json:"built_in"`
-	Superuser bool           `json:"superuser"`
-	Grants    PermissionsMap `json:"grants"`
+	model.AuthzRole
+	Superuser   bool           `json:"superuser"`
+	ReadOnly    bool           `json:"read_only"`
+	MemberCount int            `json:"member_count"`
+	Grants      PermissionsMap `json:"grants"`
 }
 
-// Roles returns the role descriptors with their baseline grants.
-func Roles() []RoleDescriptor {
-	result := make([]RoleDescriptor, 0, len(builtInRoles))
-	for _, spec := range builtInRoles {
-		result = append(result, RoleDescriptor{
-			Key:       spec.Key,
-			Name:      spec.Name,
-			BuiltIn:   spec.BuiltIn,
-			Superuser: spec.Superuser,
-			Grants:    roleGrants(spec),
-		})
+func ListRoles() ([]RoleDescriptor, error) {
+	snapshot, err := currentSnapshot()
+	if err != nil {
+		return nil, err
 	}
-	return result
-}
-
-func roleGrants(spec RoleSpec) PermissionsMap {
-	grants := make(PermissionsMap, len(registry))
-	for _, resource := range registry {
-		actions := make(map[string]bool, len(resource.Actions))
-		for _, action := range resource.Actions {
-			actions[action.Action] = spec.Superuser || actionHasRole(action, spec.Key)
+	// Account deletion does not change role policies. Membership totals must not
+	// wait for a policy-cache refresh before the UI allows deleting an empty role.
+	var counts []struct {
+		RoleKey     string
+		MemberCount int
+	}
+	if err := roleMembersQuery(database()).
+		Select("authz_user_roles.role_key, COUNT(*) AS member_count").
+		Group("authz_user_roles.role_key").Scan(&counts).Error; err != nil {
+		return nil, err
+	}
+	memberCounts := make(map[string]int, len(counts))
+	for _, count := range counts {
+		memberCounts[count.RoleKey] = count.MemberCount
+	}
+	roles := make([]RoleDescriptor, 0, len(snapshot.roles))
+	for _, role := range snapshot.roles {
+		role.MemberCount = memberCounts[role.Key]
+		roles = append(roles, role)
+	}
+	slices.SortFunc(roles, func(a, b RoleDescriptor) int {
+		if order := cmp.Compare(a.Sort, b.Sort); order != 0 {
+			return order
 		}
-		grants[resource.Resource] = actions
-	}
-	return grants
+		return cmp.Compare(a.Id, b.Id)
+	})
+	return roles, nil
 }
 
-func roleSpec(roleKey string) (RoleSpec, bool) {
-	for _, spec := range builtInRoles {
-		if spec.Key == roleKey {
-			return spec, true
-		}
+func GetRole(key string) (RoleDescriptor, error) {
+	snapshot, err := currentSnapshot()
+	if err != nil {
+		return RoleDescriptor{}, err
 	}
-	return RoleSpec{}, false
+	role, ok := snapshot.roles[key]
+	if !ok {
+		return RoleDescriptor{}, ErrRoleNotFound
+	}
+	var count int64
+	if err := roleMembersQuery(database()).Where("authz_user_roles.role_key = ?", key).Count(&count).Error; err != nil {
+		return RoleDescriptor{}, err
+	}
+	role.MemberCount = int(count)
+	return role, nil
 }
 
-func isSuperuserRole(roleKey string) bool {
-	spec, ok := roleSpec(roleKey)
-	return ok && spec.Superuser
+func roleMembersQuery(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.User{}).Joins("JOIN authz_user_roles ON authz_user_roles.user_id = users.id")
+}
+
+func AssignedRoleKeys(userID int) ([]string, error) {
+	snapshot, err := currentSnapshot()
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{}, snapshot.assignments[userID]...), nil
 }

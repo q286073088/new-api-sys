@@ -20,6 +20,7 @@ import { useMemo } from 'react'
 
 import type { NavGroup, NavItem } from '@/components/layout/types'
 import { useStatus } from '@/hooks/use-status'
+import { canVisitAdminPage } from '@/lib/admin-permissions'
 import { useAuthStore } from '@/stores/auth-store'
 
 type SidebarSectionConfig = {
@@ -62,6 +63,8 @@ const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
   },
   admin: {
     enabled: true,
+    role_management: true,
+    business_report: true,
     channel: true,
     models: true,
     redemption: true,
@@ -119,6 +122,9 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/profile': { section: 'personal', module: 'personal' },
   '/security': { section: 'personal', module: 'security' },
   '/referrals': { section: 'personal', module: 'referral' },
+  '/roles': { section: 'admin', module: 'role_management' },
+  '/dashboard/business': { section: 'admin', module: 'business_report' },
+  '/models/vendors': { section: 'admin', module: 'models' },
   '/channels': { section: 'admin', module: 'channel' },
   '/models': { section: 'admin', module: 'models' },
   '/models/metadata': { section: 'admin', module: 'models' },
@@ -315,7 +321,22 @@ export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
       navGroups
         .map((group) => ({
           ...group,
-          items: filterNavItems(group.items, adminConfig, userConfig),
+          items: filterNavItems(group.items, adminConfig, userConfig)
+            .map((item) =>
+              'items' in item && item.items
+                ? {
+                    ...item,
+                    items: item.items.filter((child) =>
+                      canVisitAdminPage(auth.user, child.url as string)
+                    ),
+                  }
+                : item
+            )
+            .filter((item) =>
+              'url' in item
+                ? canVisitAdminPage(auth.user, item.url as string)
+                : !('items' in item) || !!item.items?.length
+            ),
         }))
         .map((group) => ({
           ...group,
@@ -345,7 +366,7 @@ export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
       userConfig,
       status?.referral_enabled,
       status?.invoice_enabled,
-      auth?.user?.invoice_allowed,
+      auth.user,
     ]
   )
 
@@ -369,7 +390,10 @@ export function useIsSidebarModuleVisible(url: string): boolean {
       ? null
       : parseUserSidebarConfig(auth?.user?.sidebar_modules)
 
-  return isModuleEnabled(url, adminConfig, userConfig)
+  return (
+    canVisitAdminPage(auth.user, url) &&
+    isModuleEnabled(url, adminConfig, userConfig)
+  )
 }
 
 /** Recommendation pages are available only while the administrator enables rebates. */

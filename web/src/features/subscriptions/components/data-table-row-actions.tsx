@@ -26,6 +26,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { usePermission } from '@/hooks/use-permission'
 
 import type { PlanRecord } from '../types'
 import { useSubscriptions } from './subscriptions-provider'
@@ -36,6 +37,8 @@ interface DataTableRowActionsProps {
 
 export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const { t } = useTranslation()
+  const canWrite = usePermission('subscription', 'write')
+  const canReset = usePermission('subscription', 'reset')
   const { setOpen, setCurrentRow, complianceConfirmed } = useSubscriptions()
   const isEnabled = row.original.plan.enabled
   const toggleLabel = isEnabled ? t('Disable') : t('Enable')
@@ -63,7 +66,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             <Button
               variant='ghost'
               size='icon-sm'
-              disabled={!complianceConfirmed}
+              disabled={!complianceConfirmed || !canWrite}
               onClick={handleEdit}
               aria-label={t('Edit')}
             />
@@ -80,7 +83,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             <Button
               variant='ghost'
               size='icon-sm'
-              disabled={!complianceConfirmed}
+              disabled={!complianceConfirmed || !canReset}
               onClick={handleResetSubscriptions}
               aria-label={t('Reset subscription quota')}
             />
@@ -97,7 +100,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             <Button
               variant='ghost'
               size='icon-sm'
-              disabled={!complianceConfirmed}
+              disabled={!complianceConfirmed || !canWrite}
               onClick={handleToggleStatus}
               aria-label={toggleLabel}
               className={

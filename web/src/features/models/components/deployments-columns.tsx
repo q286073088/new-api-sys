@@ -29,6 +29,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuShortcut,
 } from '@/components/ui/dropdown-menu'
+import { usePermission } from '@/hooks/use-permission'
 import { formatTimestampToDate } from '@/lib/format'
 
 import { getDeploymentStatusConfig } from '../constants'
@@ -47,6 +48,9 @@ export function useDeploymentsColumns(opts: {
   onDelete: (deployment: Deployment) => void
 }): ColumnDef<Deployment>[] {
   const { t } = useTranslation()
+  const canWrite = usePermission('deployment', 'write')
+  const canOperate = usePermission('deployment', 'operate')
+  const canDelete = usePermission('deployment', 'delete')
   const STATUS = getDeploymentStatusConfig(t)
 
   return [
@@ -272,19 +276,28 @@ export function useDeploymentsColumns(opts: {
                   <Info size={16} />
                 </DropdownMenuShortcut>
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => opts.onUpdateConfig(id)}>
+              <DropdownMenuItem
+                disabled={!canWrite}
+                onClick={() => opts.onUpdateConfig(id)}
+              >
                 {t('Update configuration')}
                 <DropdownMenuShortcut>
                   <Settings2 size={16} />
                 </DropdownMenuShortcut>
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => opts.onExtend(id)}>
+              <DropdownMenuItem
+                disabled={!canOperate}
+                onClick={() => opts.onExtend(id)}
+              >
                 {t('Extend deployment')}
                 <DropdownMenuShortcut>
                   <Timer size={16} />
                 </DropdownMenuShortcut>
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => opts.onRename(id, currentName)}>
+              <DropdownMenuItem
+                disabled={!canWrite}
+                onClick={() => opts.onRename(id, currentName)}
+              >
                 {t('Rename deployment')}
                 <DropdownMenuShortcut>
                   <Pencil size={16} />
@@ -292,6 +305,7 @@ export function useDeploymentsColumns(opts: {
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
+                disabled={!canDelete}
                 onClick={() => opts.onDelete(row.original)}
                 className='text-destructive focus:text-destructive'
               >

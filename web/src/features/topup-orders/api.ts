@@ -32,6 +32,7 @@ export type TopupOrder = {
   credited_quota: number
   money: number
   trade_no: string
+  platform_trade_no: string
   payment_method: string
   payment_provider: string
   create_time: number
@@ -67,15 +68,39 @@ export type TopupOrderFilters = {
   to?: number
 }
 
-async function request<T>(url: string, params?: object) {
+async function request<T>(url: string, params?: object, signal?: AbortSignal) {
   const response = await api.get<{
     success: boolean
     message?: string
     data: T
-  }>(url, { params })
+  }>(url, { params, signal })
   const payload = response.data
   if (!payload.success) throw createServerError(payload)
   return payload.data
+}
+
+export function getTopupOrders(
+  page: number,
+  pageSize: number,
+  filters: TopupOrderFilters,
+  signal?: AbortSignal
+) {
+  return request<TopupOrderPage>(
+    '/api/user/topup/details',
+    { p: page, page_size: pageSize, ...filters },
+    signal
+  )
+}
+
+export function getTopupOrdersExport(
+  filters: TopupOrderFilters,
+  signal?: AbortSignal
+) {
+  return request<Pick<TopupOrderPage, 'items' | 'total'>>(
+    '/api/user/topup/details/export',
+    filters,
+    signal
+  )
 }
 
 export function useTopupOrders(
@@ -85,12 +110,7 @@ export function useTopupOrders(
 ) {
   return useQuery({
     queryKey: ['topup-orders', page, pageSize, filters],
-    queryFn: () =>
-      request<TopupOrderPage>('/api/user/topup/details', {
-        p: page,
-        page_size: pageSize,
-        ...filters,
-      }),
+    queryFn: () => getTopupOrders(page, pageSize, filters),
     placeholderData: keepPreviousData,
   })
 }

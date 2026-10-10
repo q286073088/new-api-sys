@@ -25,7 +25,7 @@ func TestGetTaskPluginOptionsAdminForbiddenRootAllowed(t *testing.T) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, db.AutoMigrate(&model.CasbinRule{}, &model.AuthzRole{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthzUserRole{}, &model.AuthzState{}))
 	require.NoError(t, authz.Init(db))
 	t.Cleanup(func() { common.IsMasterNode = wasMaster })
 

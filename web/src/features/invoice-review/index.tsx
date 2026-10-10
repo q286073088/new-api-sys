@@ -1,13 +1,15 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getCoreRowModel, useReactTable } from '@tanstack/react-table'
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { CopyButton } from '@/components/copy-button'
 import { DataTablePagination } from '@/components/data-table'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
-import { StatusBadge, type StatusVariant } from '@/components/status-badge'
+import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -16,33 +18,33 @@ import { Label } from '@/components/ui/label'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { InvoiceApplication } from '@/features/invoices/api'
 import { InvoiceDownloadButton } from '@/features/invoices/invoice-download-button'
+import { usePermission } from '@/hooks/use-permission'
 import { formatTimestampToDate } from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getAdminInvoices, reviewInvoice } from './api'
+import { invoiceCompanyFields, invoiceStatuses } from './constants'
+import { InvoiceReviewExportButton } from './export-button'
 
 const money = (cents: number) => (cents / 100).toFixed(2)
-const invoiceStatuses = {
-  pending: { label: '审核中', variant: 'warning' },
-  approved: { label: '已通过', variant: 'success' },
-  rejected: { label: '已拒绝', variant: 'danger' },
-} as const satisfies Record<
-  InvoiceApplication['status'],
-  { label: string; variant: StatusVariant }
->
 
 export function InvoiceReview() {
+  const { t } = useTranslation()
+  const canExport = usePermission('invoice', 'export')
+  const canReview = usePermission('invoice', 'review')
   const userId = useAuthStore((state) => state.auth.user?.id)
   const queryClient = useQueryClient()
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 20 })
   const [status, setStatus] = useState('pending')
+  const statusFilter = status === 'all' ? undefined : status
   const query = useQuery({
     queryKey: ['admin-invoices', userId, pagination, status],
     queryFn: () =>
       getAdminInvoices(
         pagination.pageIndex + 1,
         pagination.pageSize,
-        status === 'all' ? undefined : status
+        statusFilter
       ),
   })
   const items = query.data?.items ?? []
@@ -69,7 +71,7 @@ export function InvoiceReview() {
         taxPaid[item.id] ?? false,
         files[item.id]
       )
-      toast.success('发票审核完成')
+      toast.success(t('Invoice reviewed'))
       if (
         items.length === 1 &&
         pagination.pageIndex > 0 &&
@@ -88,104 +90,152 @@ export function InvoiceReview() {
       await queryClient.invalidateQueries({
         queryKey: ['admin-invoices', userId],
       })
-    } catch {
-      toast.error('发票审核失败')
+    } catch (error) {
+      handleServerError(error, t('Failed to review invoice'))
     } finally {
       setSaving(null)
     }
   }
   return (
     <SectionPageLayout fixedContent>
-      <SectionPageLayout.Title>发票审核</SectionPageLayout.Title>
+      <SectionPageLayout.Title>{t('Invoice review')}</SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <div className='space-y-3 overflow-auto'>
-          <Tabs
-            value={status}
-            onValueChange={(value) => {
-              setStatus(value)
-              setPagination((current) => ({ ...current, pageIndex: 0 }))
-            }}
-          >
-            <TabsList aria-label='发票状态'>
-              <TabsTrigger value='pending'>待审核</TabsTrigger>
-              <TabsTrigger value='approved'>已通过</TabsTrigger>
-              <TabsTrigger value='rejected'>已拒绝</TabsTrigger>
-              <TabsTrigger value='all'>全部</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          {query.isError ? (
-            <ErrorState onRetry={() => void query.refetch()} />
-          ) : query.isLoading ? (
+          <div className='flex flex-wrap items-center justify-between gap-3'>
+            <Tabs
+              value={status}
+              onValueChange={(value) => {
+                setStatus(value)
+                setPagination((current) => ({ ...current, pageIndex: 0 }))
+              }}
+            >
+              <TabsList aria-label={t('Invoice status')}>
+                <TabsTrigger value='pending'>{t('Pending')}</TabsTrigger>
+                <TabsTrigger value='approved'>{t('Approved')}</TabsTrigger>
+                <TabsTrigger value='rejected'>{t('Rejected')}</TabsTrigger>
+                <TabsTrigger value='all'>{t('All')}</TabsTrigger>
+              </TabsList>
+            </Tabs>
+            {canExport && (
+              <InvoiceReviewExportButton
+                status={statusFilter}
+                disabled={
+                  query.isFetching ||
+                  query.isError ||
+                  !query.data?.total ||
+                  saving !== null
+                }
+              />
+            )}
+          </div>
+          {query.isError && <ErrorState onRetry={() => void query.refetch()} />}
+          {!query.isError && query.isLoading && (
             <div className='text-muted-foreground flex min-h-40 items-center justify-center text-sm'>
-              加载中...
+              {t('Loading...')}
             </div>
-          ) : items.length === 0 ? (
+          )}
+          {!query.isError && !query.isLoading && items.length === 0 && (
             <EmptyState
-              title='暂无发票申请'
-              description='当前筛选条件下没有发票申请。'
+              title={t('No invoice applications')}
+              description={t(
+                'No invoice applications match the current filters.'
+              )}
               bordered
             />
-          ) : (
+          )}
+          {!query.isError &&
+            !query.isLoading &&
             items.map((item) => (
               <Card key={item.id} size='sm'>
                 <CardContent className='space-y-3'>
                   <div className='flex flex-wrap items-center justify-between gap-2'>
                     <div className='text-sm font-medium'>
-                      #{item.id} · 用户 ID {item.user_id} · ¥
+                      #{item.id} · {t('User ID')} {item.user_id} · ¥
                       {money(item.amount_cents)}
                     </div>
                     <StatusBadge
-                      label={invoiceStatuses[item.status].label}
+                      label={t(invoiceStatuses[item.status].label)}
                       variant={invoiceStatuses[item.status].variant}
                       copyable={false}
                     />
                   </div>
                   <div className='text-muted-foreground grid gap-1 text-sm sm:grid-cols-2'>
                     <span>
-                      类型：{item.type === 'general' ? '普票' : '专票'}
+                      {t('Invoice type')}:{' '}
+                      {item.type === 'general'
+                        ? t('General invoice (1% tax)')
+                        : t('Special invoice (6% tax)')}
                     </span>
                     <span>
-                      申请时间：{formatTimestampToDate(item.created_at)}
+                      {t('Created at')}:{' '}
+                      {formatTimestampToDate(item.created_at)}
                     </span>
-                    <span>接收邮箱：{item.email || '-'}</span>
                     {item.type === 'special' && (
                       <span>
-                        额外税费（5%）：¥{money(item.extra_tax_cents)}
+                        {t('Additional tax (5%)')}: ¥
+                        {money(item.extra_tax_cents)}
                       </span>
                     )}
                   </div>
-                  <div className='text-muted-foreground grid gap-1 text-sm sm:grid-cols-2'>
-                    <span>发票抬头：{item.title || '-'}</span>
-                    <span>税号：{item.tax_number || '-'}</span>
-                    {item.type === 'special' && (
-                      <>
-                        <span>地址：{item.address || '-'}</span>
-                        <span>电话：{item.phone || '-'}</span>
-                        <span>开户行：{item.bank_name || '-'}</span>
-                        <span>银行账号：{item.bank_account || '-'}</span>
-                      </>
-                    )}
+                  <div className='space-y-2'>
+                    <CopyButton
+                      size='sm'
+                      variant='outline'
+                      aria-label={t('Copy company information')}
+                      value={invoiceCompanyFields
+                        .filter((field) => item[field.key]?.trim())
+                        .map((field) => `${t(field.label)}: ${item[field.key]}`)
+                        .join('\n')}
+                    >
+                      {t('Copy company information')}
+                    </CopyButton>
+                    <div className='text-muted-foreground grid gap-1 text-sm break-all sm:grid-cols-2'>
+                      {invoiceCompanyFields
+                        .filter(
+                          (field) =>
+                            item.type === 'special' ||
+                            field.key === 'title' ||
+                            field.key === 'tax_number' ||
+                            field.key === 'email' ||
+                            item[field.key]
+                        )
+                        .map((field) => (
+                          <span key={field.key}>
+                            {t(field.label)}: {item[field.key] || '-'}
+                          </span>
+                        ))}
+                    </div>
                   </div>
                   {item.admin_note && (
                     <p className='text-muted-foreground text-sm'>
-                      审核备注：{item.admin_note}
+                      {t('Review note')}: {item.admin_note}
                     </p>
                   )}
-                  {item.status === 'pending' && (
+                  {canReview && item.status === 'pending' && (
                     <div className='space-y-3 border-t pt-3'>
                       <Input
                         type='file'
+                        aria-label={t('Invoice file')}
                         accept='.pdf,.png,.jpg,.jpeg'
-                        onChange={(e) =>
-                          setFiles({ ...files, [item.id]: e.target.files?.[0] })
-                        }
+                        onChange={(event) => {
+                          const file = event.target.files?.[0]
+                          setFiles((current) => ({
+                            ...current,
+                            [item.id]: file,
+                          }))
+                        }}
                       />
                       <Input
-                        placeholder='审核备注'
+                        placeholder={t('Review note')}
+                        aria-label={t('Review note')}
                         value={notes[item.id] ?? ''}
-                        onChange={(e) =>
-                          setNotes({ ...notes, [item.id]: e.target.value })
-                        }
+                        onChange={(event) => {
+                          const note = event.target.value
+                          setNotes((current) => ({
+                            ...current,
+                            [item.id]: note,
+                          }))
+                        }}
                       />
                       {item.type === 'special' && (
                         <div className='flex items-start gap-2'>
@@ -193,10 +243,10 @@ export function InvoiceReview() {
                             id={`invoice-tax-paid-${item.id}`}
                             checked={taxPaid[item.id] ?? false}
                             onCheckedChange={(value) =>
-                              setTaxPaid({
-                                ...taxPaid,
+                              setTaxPaid((current) => ({
+                                ...current,
                                 [item.id]: value === true,
-                              })
+                              }))
                             }
                             className='mt-0.5'
                           />
@@ -204,7 +254,9 @@ export function InvoiceReview() {
                             htmlFor={`invoice-tax-paid-${item.id}`}
                             className='text-muted-foreground font-normal'
                           >
-                            我已确认线下收取额外 5% 税费。
+                            {t(
+                              'I have confirmed offline collection of the additional 5% tax.'
+                            )}
                           </Label>
                         </div>
                       )}
@@ -218,7 +270,7 @@ export function InvoiceReview() {
                           }
                           onClick={() => void action(item, 'approved')}
                         >
-                          通过
+                          {t('Approve')}
                         </Button>
                         <Button
                           size='sm'
@@ -226,7 +278,7 @@ export function InvoiceReview() {
                           disabled={saving !== null}
                           onClick={() => void action(item, 'rejected')}
                         >
-                          拒绝
+                          {t('Reject')}
                         </Button>
                       </div>
                     </div>
@@ -236,8 +288,7 @@ export function InvoiceReview() {
                   )}
                 </CardContent>
               </Card>
-            ))
-          )}
+            ))}
           <DataTablePagination table={table} compact />
         </div>
       </SectionPageLayout.Content>

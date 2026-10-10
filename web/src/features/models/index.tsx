@@ -25,7 +25,9 @@ import { useTranslation } from 'react-i18next'
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { hasPermission, canVisitAdminPage } from '@/lib/admin-permissions'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { listDeployments } from './api'
 import { DeploymentAccessGuard } from './components/deployment-access-guard'
@@ -62,6 +64,7 @@ const SECTION_META: Record<
 }
 
 function ModelsContent() {
+  const user = useAuthStore((state) => state.auth.user)
   const { t } = useTranslation()
   const navigate = useNavigate({ from: '/models/$section' })
   const { tabCategory, setTabCategory, setOpen, setCurrentVendor } = useModels()
@@ -98,6 +101,7 @@ function ModelsContent() {
     actions = (
       <Button
         size='sm'
+        disabled={!hasPermission(user, 'vendor', 'write')}
         onClick={() => {
           setCurrentVendor(null)
           setOpen('create-vendor')
@@ -110,7 +114,11 @@ function ModelsContent() {
     content = <VendorsTable />
   } else if (activeSection === 'deployments') {
     actions = (
-      <Button onClick={() => setCreateDeploymentOpen(true)} size='sm'>
+      <Button
+        disabled={!hasPermission(user, 'deployment', 'write')}
+        onClick={() => setCreateDeploymentOpen(true)}
+        size='sm'
+      >
         <Plus className='size-4' />
         {t('Create deployment')}
       </Button>
@@ -130,7 +138,9 @@ function ModelsContent() {
           <div className='flex h-full min-h-0 flex-col gap-4'>
             <Tabs value={activeSection} onValueChange={handleSectionChange}>
               <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
-                {MODELS_SECTION_IDS.map((section) => (
+                {MODELS_SECTION_IDS.filter((section) =>
+                  canVisitAdminPage(user, `/models/${section}`)
+                ).map((section) => (
                   <TabsTrigger key={section} value={section}>
                     {t(SECTION_META[section].tabKey)}
                   </TabsTrigger>

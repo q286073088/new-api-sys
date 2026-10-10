@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -31,19 +32,21 @@ func TestPerfMetricsVisibleGroupsHidePrivateGroups(t *testing.T) {
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"private-vip":0.5}`))
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default"}`))
 
-	visibleGroups := func(role int, group string) []string {
+	visibleGroups := func(role int, group string, statisticsGranted bool) []string {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		if role > 0 {
 			c.Set("role", role)
 			c.Set("group", group)
 		}
+		c.Set("authorization_subject", &authz.Subject{Permissions: authz.PermissionsMap{"statistics": {"read": statisticsGranted}}})
 		return perfMetricsVisibleGroups(c)
 	}
 
-	assert.ElementsMatch(t, []string{"default", "auto"}, visibleGroups(0, ""), "visitors only see public groups")
-	assert.ElementsMatch(t, []string{"default", "auto"}, visibleGroups(common.RoleCommonUser, "default"))
-	assert.ElementsMatch(t, []string{"default", "private-vip", "auto"}, visibleGroups(common.RoleCommonUser, "private-vip"), "members may see their own group")
-	assert.ElementsMatch(t, []string{"default", "private-vip", "auto"}, visibleGroups(common.RoleAdminUser, "default"))
+	assert.ElementsMatch(t, []string{"default", "auto"}, visibleGroups(0, "", false), "visitors only see public groups")
+	assert.ElementsMatch(t, []string{"default", "auto"}, visibleGroups(common.RoleCommonUser, "default", false))
+	assert.ElementsMatch(t, []string{"default", "private-vip", "auto"}, visibleGroups(common.RoleCommonUser, "private-vip", false), "members may see their own group")
+	assert.ElementsMatch(t, []string{"default", "auto"}, visibleGroups(common.RoleAdminUser, "default", false), "staff identity alone grants no private group access")
+	assert.ElementsMatch(t, []string{"default", "private-vip", "auto"}, visibleGroups(common.RoleAdminUser, "default", true))
 }
 
 // Emulate a client that closes the request after reading the complete response,

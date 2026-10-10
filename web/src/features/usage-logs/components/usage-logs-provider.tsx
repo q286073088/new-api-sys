@@ -16,9 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useRouterState } from '@tanstack/react-router'
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, type ReactNode } from 'react'
 
+import { hasPermission } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -102,10 +104,16 @@ export function useUsageLogsContext() {
  * mine" is treated exactly like a regular user for that view.
  */
 export function useLogsViewScope() {
-  const role = useAuthStore((state) => state.auth.user?.role ?? ROLE.GUEST)
+  const user = useAuthStore((state) => state.auth.user)
+  const role = user?.role ?? ROLE.GUEST
+  const path = useRouterState({ select: (state) => state.location.pathname })
+  const resource = path.endsWith('/common') ? 'log' : 'task'
   const { viewScope, setViewScope } = useUsageLogsContext()
-  const canManageScope = role >= ROLE.ADMIN
-  const viewAccess = resolveLogsViewAccess(role, viewScope)
+  const canManageScope = hasPermission(user, resource, 'read')
+  const viewAccess = resolveLogsViewAccess(
+    role,
+    canManageScope ? viewScope : 'self'
+  )
   const isAdminView = viewAccess !== 'self'
   const isRootView = viewAccess === 'root'
 

@@ -29,6 +29,7 @@ import {
   DropdownMenuShortcut,
 } from '@/components/ui/dropdown-menu'
 import { useCanEditModelPricing } from '@/features/model-pricing/api'
+import { usePermission } from '@/hooks/use-permission'
 
 import { handleToggleModelStatus, isModelEnabled } from '../lib'
 import type { Model } from '../types'
@@ -41,6 +42,8 @@ interface DataTableRowActionsProps {
 
 export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const { t } = useTranslation()
+  const canWrite = usePermission('model', 'write')
+  const canDelete = usePermission('model', 'delete')
   const canPrice = useCanEditModelPricing()
   const model = row.original
   const { setOpen, setCurrentRow } = useModels()
@@ -67,6 +70,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
       <Button
         variant='ghost'
         size='sm'
+        disabled={!canWrite}
         onClick={handleEdit}
         title={model.id > 0 ? t('Edit') : t('Add metadata')}
       >
@@ -90,7 +94,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
 
       {model.id > 0 && (
         <DataTableRowActionMenu ariaLabel={t('Open menu')}>
-          <DropdownMenuItem onClick={handleToggleStatus}>
+          <DropdownMenuItem disabled={!canWrite} onClick={handleToggleStatus}>
             {toggleLabel}
             <DropdownMenuShortcut>
               {isEnabled ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -101,6 +105,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
               e.preventDefault()
               setDeleteConfirmOpen(true)
             }}
+            disabled={!canDelete}
             className='text-destructive focus:text-destructive'
           >
             {t('Delete')}

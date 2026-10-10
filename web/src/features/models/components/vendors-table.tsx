@@ -37,6 +37,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { usePermission } from '@/hooks/use-permission'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { formatTimestampToDate } from '@/lib/format'
 import { getLobeIcon } from '@/lib/lobe-icon'
@@ -53,6 +54,9 @@ const route = getRouteApi('/_authenticated/models/$section')
 
 export function VendorsTable() {
   const { t } = useTranslation()
+  const canWrite = usePermission('vendor', 'write')
+  const canDelete = usePermission('vendor', 'delete')
+  const canModelRead = usePermission('model')
   const navigate = useNavigate()
   const { setCurrentVendor, setOpen } = useModels()
   const [operation, setOperation] = useState<VendorOperation | null>(null)
@@ -160,6 +164,7 @@ export function VendorsTable() {
         <Button
           variant='link'
           className='h-auto p-0 tabular-nums'
+          disabled={!canModelRead}
           onClick={() =>
             void navigate({
               to: '/models/$section',
@@ -199,6 +204,7 @@ export function VendorsTable() {
           </DropdownMenuTrigger>
           <DropdownMenuContent align='end'>
             <DropdownMenuItem
+              disabled={!canWrite}
               onClick={() => {
                 setCurrentVendor(row.original)
                 setOpen('update-vendor')
@@ -208,6 +214,7 @@ export function VendorsTable() {
             </DropdownMenuItem>
             <DropdownMenuItem
               variant='destructive'
+              disabled={!canDelete}
               onClick={() =>
                 setOperation({
                   action: 'delete',
@@ -279,6 +286,7 @@ export function VendorsTable() {
           <DataTableBulkActions table={table} entityName={t('vendor')}>
             <Button
               variant='outline'
+              disabled={!canWrite || !canDelete}
               size='sm'
               onClick={() =>
                 setOperation({ action: 'merge', vendor_ids: selectedIds })
@@ -288,6 +296,7 @@ export function VendorsTable() {
             </Button>
             <Button
               variant='destructive'
+              disabled={!canDelete}
               size='sm'
               onClick={() =>
                 setOperation({ action: 'delete', vendor_ids: selectedIds })

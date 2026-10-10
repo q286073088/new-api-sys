@@ -24,12 +24,38 @@ export type AdminPermissionMatrix = Record<string, Record<string, boolean>>
 export type AdminCapabilities = AdminPermissionMatrix
 
 export const ADMIN_PERMISSION_RESOURCES = {
+  USER: 'user',
+  ORDER: 'order',
+  INVOICE: 'invoice',
+  BUSINESS_REPORT: 'business_report',
+  STATISTICS: 'statistics',
+  SUBSCRIPTION: 'subscription',
+  REDEMPTION: 'redemption',
+  QUALITY_TEST: 'quality_test',
+  LOG: 'log',
+  TASK: 'task',
+  VENDOR: 'vendor',
+  MODEL: 'model',
+  DEPLOYMENT: 'deployment',
+  GROUP: 'group',
   AUDIT: 'audit',
   CHANNEL: 'channel',
   TASK_PLUGIN: 'task_plugin',
 } as const
 
 export const ADMIN_PERMISSION_ACTIONS = {
+  EXPORT: 'export',
+  DELETE: 'delete',
+  REVIEW: 'review',
+  GRANT: 'grant',
+  RESET: 'reset',
+  REVOKE: 'revoke',
+  GENERATE: 'generate',
+  STATUS: 'status',
+  EMAIL: 'email',
+  QUOTA: 'quota',
+  SECURITY: 'security',
+  COMPLETE: 'complete',
   READ: 'read',
   OPERATE: 'operate',
   WRITE: 'write',
@@ -49,6 +75,8 @@ export interface PermissionActionDef {
   action: string
   label_key: string
   description_key: string
+  root_only?: boolean
+  requires?: { resource: string; action: string }[]
 }
 
 export interface PermissionResourceDef {
@@ -66,6 +94,7 @@ export interface PermissionRoleDef {
 }
 
 export interface PermissionCatalog {
+  role_management_enabled?: boolean
   resources: PermissionResourceDef[]
   roles: PermissionRoleDef[]
 }
@@ -82,6 +111,7 @@ export function hasPermission(
 ): boolean {
   if (!user) return false
   if (user.role === ROLE.SUPER_ADMIN) return true
+  if (user.role !== ROLE.ADMIN) return false
   return user.permissions?.admin_permissions?.[resource]?.[action] === true
 }
 
@@ -93,23 +123,87 @@ export function roleGrants(
   return catalog.roles.find((role) => role.key === roleKey)?.grants ?? {}
 }
 
-// normalizeAdminPermissions produces a full matrix for the catalog, filling any
-// value missing from `value` with the admin role's baseline grant.
+// Missing grants are always denied; an employee never inherits an admin baseline.
 export function normalizeAdminPermissions(
   value: AdminPermissionMatrix | null | undefined,
   catalog: PermissionCatalog
 ): AdminPermissionMatrix {
-  const baseline = roleGrants(catalog, ADMIN_ROLE_KEY)
   const normalized: AdminPermissionMatrix = {}
   for (const resource of catalog.resources) {
     const actions: Record<string, boolean> = {}
     for (const action of resource.actions) {
       actions[action.action] =
-        value?.[resource.resource]?.[action.action] ??
-        baseline[resource.resource]?.[action.action] ??
-        false
+        value?.[resource.resource]?.[action.action] === true &&
+        !action.root_only
     }
     normalized[resource.resource] = actions
   }
   return normalized
+}
+
+export function mergeRolePermissions(
+  roles: (PermissionRoleDef & { enabled: boolean })[],
+  keys: string[],
+  catalog: PermissionCatalog
+): AdminPermissionMatrix {
+  const grants: AdminPermissionMatrix = {}
+  for (const role of roles) {
+    if (!role.enabled || role.superuser || !keys.includes(role.key)) continue
+    for (const [resource, actions] of Object.entries(role.grants)) {
+      grants[resource] ??= {}
+      for (const [action, allowed] of Object.entries(actions)) {
+        grants[resource][action] ||= allowed
+      }
+    }
+  }
+  const effective = normalizeAdminPermissions(grants, catalog)
+  for (const resource of catalog.resources) {
+    for (const action of resource.actions) {
+      if (
+        action.requires?.some(
+          (dependency) => !effective[dependency.resource]?.[dependency.action]
+        )
+      ) {
+        effective[resource.resource][action.action] = false
+      }
+    }
+  }
+  return effective
+}
+
+export function canVisitAdminPage(
+  user: AuthUser | null | undefined,
+  path: string
+): boolean {
+  if (
+    ['/roles', '/system-settings', '/system-info', '/task-plugins'].some(
+      (prefix) => path.startsWith(prefix)
+    )
+  ) {
+    return user?.role === ROLE.SUPER_ADMIN
+  }
+  if (path === '/models' || path === '/models/') {
+    return ['model', 'vendor', 'deployment'].some((resource) =>
+      hasPermission(user, resource, 'read')
+    )
+  }
+  if (path.startsWith('/models/metadata')) {
+    return hasPermission(user, 'model', 'read')
+  }
+  const routes: Record<string, string> = {
+    '/channels': 'channel',
+    '/users': 'user',
+    '/topup-orders': 'order',
+    '/invoice-review': 'invoice',
+    '/redemption-codes': 'redemption',
+    '/subscriptions': 'subscription',
+    '/models/vendors': 'vendor',
+    '/models/deployments': 'deployment',
+    '/dashboard/business': 'business_report',
+    '/dashboard/users': 'statistics',
+  }
+  const match = Object.entries(routes).find(
+    ([prefix]) => path === prefix || path.startsWith(`${prefix}/`)
+  )
+  return !match || hasPermission(user, match[1], 'read')
 }

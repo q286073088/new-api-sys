@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { AuthenticatedLayout } from '@/components/layout'
+import { canVisitAdminPage } from '@/lib/admin-permissions'
 import { resolveAuthentication } from '@/lib/auth-session'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -37,6 +38,9 @@ export const Route = createFileRoute('/_authenticated')({
         to: '/sign-in',
         search: { redirect: location.href },
       })
+    }
+    if (!canVisitAdminPage(auth.user, location.pathname)) {
+      throw redirect({ to: '/403' })
     }
   },
   component: AuthenticatedLayout,

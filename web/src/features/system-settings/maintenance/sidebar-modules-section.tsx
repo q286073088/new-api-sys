@@ -148,6 +148,18 @@ export function SidebarModulesSection({
       },
     },
     admin: {
+      role_management: {
+        title: t('Role management'),
+        description: t('Assign one or more roles from the user editor.'),
+      },
+      business_report: {
+        title: t('Business Report'),
+        description: t('Business Report'),
+      },
+      topup_orders: {
+        title: t('Order Details'),
+        description: t('Order Details'),
+      },
       channel: {
         title: t('Channels'),
         description: t('Configure upstream providers and routing.'),

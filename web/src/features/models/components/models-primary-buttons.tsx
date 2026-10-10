@@ -29,11 +29,14 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useCanEditModelPricing } from '@/features/model-pricing/api'
+import { usePermission } from '@/hooks/use-permission'
 
 import { useModels } from './models-provider'
 
 export function ModelsPrimaryButtons() {
   const { t } = useTranslation()
+  const canWrite = usePermission('model', 'write')
+  const canGroup = usePermission('group', 'read')
   const { setOpen, setCurrentRow } = useModels()
   const canPrice = useCanEditModelPricing()
 
@@ -56,7 +59,12 @@ export function ModelsPrimaryButtons() {
 
   return (
     <div className='flex flex-wrap items-center gap-2'>
-      <Button onClick={handleSync} variant='outline' size='sm'>
+      <Button
+        disabled={!canWrite}
+        onClick={handleSync}
+        variant='outline'
+        size='sm'
+      >
         {t('Sync metadata')}
       </Button>
       {canPrice && (
@@ -69,7 +77,7 @@ export function ModelsPrimaryButtons() {
         </Button>
       )}
       {/* Create Model */}
-      <Button onClick={handleCreateModel} size='sm'>
+      <Button disabled={!canWrite} onClick={handleCreateModel} size='sm'>
         <Plus className='h-4 w-4' />
         {t('Add Model')}
       </Button>
@@ -93,7 +101,7 @@ export function ModelsPrimaryButtons() {
 
           <DropdownMenuSeparator />
 
-          <DropdownMenuItem onClick={handlePrefillGroups}>
+          <DropdownMenuItem disabled={!canGroup} onClick={handlePrefillGroups}>
             {t('Prefill Groups')}
             <DropdownMenuShortcut>
               <List className='h-4 w-4' />

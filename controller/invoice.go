@@ -10,9 +10,12 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func GetInvoiceSummary(c *gin.Context) {
@@ -66,7 +69,7 @@ func GetInvoiceFile(c *gin.Context) {
 	}
 	var application model.InvoiceApplication
 	query := model.DB.Where("id = ?", id)
-	if c.GetInt("role") < common.RoleAdminUser {
+	if !middleware.Can(c, authz.InvoiceRead) {
 		query = query.Where("user_id = ?", c.GetInt("id"))
 	}
 	if err := query.First(&application).Error; err != nil {
@@ -85,18 +88,35 @@ func GetInvoiceFile(c *gin.Context) {
 	name = filepath.Base(strings.ReplaceAll(strings.ReplaceAll(name, "\r", ""), "\n", ""))
 	c.Header("Content-Disposition", `attachment; filename="`+strings.ReplaceAll(name, `"`, "")+`"`)
 	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("Cache-Control", "private, no-store")
 	c.Data(http.StatusOK, file.ContentType, file.Data)
 }
 
-func AdminListInvoices(c *gin.Context) {
-	page := common.GetPageQuery(c)
-	query := model.DB.Model(&model.InvoiceApplication{})
+func adminInvoiceQuery(c *gin.Context) *gorm.DB {
+	query := model.DB.WithContext(c.Request.Context()).Model(&model.InvoiceApplication{})
 	if userID, err := strconv.Atoi(c.Query("user_id")); err == nil && userID > 0 {
 		query = query.Where("user_id = ?", userID)
 	}
 	if status := strings.TrimSpace(c.Query("status")); status != "" {
 		query = query.Where("status = ?", status)
 	}
+	return query
+}
+
+func AdminExportInvoices(c *gin.Context) {
+	// Read the entire export in one statement so review changes cannot shift pages.
+	items := make([]model.InvoiceApplication, 0)
+	if err := adminInvoiceQuery(c).Order("id DESC").Find(&items).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	common.ApiSuccess(c, gin.H{"items": items, "total": len(items)})
+}
+
+func AdminListInvoices(c *gin.Context) {
+	page := common.GetPageQuery(c)
+	query := adminInvoiceQuery(c)
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		common.ApiError(c, err)

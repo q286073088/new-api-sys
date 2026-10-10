@@ -26,7 +26,7 @@ import {
   parseSidebarModulesAdmin,
   serializeSidebarModulesAdmin,
 } from '@/features/system-settings/maintenance/config'
-import { useAuthStore } from '@/stores/auth-store'
+import { useAuthStore, type AuthUser } from '@/stores/auth-store'
 
 import { useSidebarConfig } from '../use-sidebar-config'
 import { useSidebarData } from '../use-sidebar-data'
@@ -45,7 +45,12 @@ afterEach(() => {
   useAuthStore.getState().auth.reset()
 })
 
-function sidebarFor(admin?: object, user?: object, canConfigure = true) {
+function sidebarFor(
+  admin?: object,
+  user?: object,
+  canConfigure = true,
+  identity?: Partial<AuthUser>
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -58,6 +63,7 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
     role: 1,
     permissions: { sidebar_settings: canConfigure },
     sidebar_modules: user ? JSON.stringify(user) : '',
+    ...identity,
   })
   function Wrapper(props: { children: ReactNode }) {
     return (
@@ -73,6 +79,63 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
   return result
 }
 
+describe('role permissions and sidebar preferences', () => {
+  it('finance sees its three modules and cannot grant itself more entries through preferences', () => {
+    const { result } = sidebarFor(
+      undefined,
+      {
+        admin: {
+          enabled: true,
+          user: true,
+          channel: true,
+          role_management: true,
+        },
+      },
+      true,
+      {
+        role: 10,
+        permissions: {
+          sidebar_settings: true,
+          admin_permissions: {
+            order: { read: true },
+            invoice: { read: true },
+            business_report: { read: true },
+          },
+        },
+      }
+    )
+    const titles = result.current
+      .flatMap((group) => group.items)
+      .map((item) => item.title)
+    expect(titles).toEqual(
+      expect.arrayContaining([
+        'Order Details',
+        'Invoice review',
+        'Business Report',
+      ])
+    )
+    expect(titles).not.toContain('Users')
+    expect(titles).not.toContain('Channels')
+    expect(titles).not.toContain('Role management')
+    expect(titles).not.toContain('System Settings')
+  })
+
+  it('disabling the admin menu also hides roles and the business report for root', () => {
+    const { result } = sidebarFor(
+      { admin: { enabled: false } },
+      undefined,
+      false,
+      { role: 100 }
+    )
+    const titles = result.current
+      .flatMap((group) => group.items)
+      .map((item) => item.title)
+    expect(titles).not.toContain('Role management')
+    expect(titles).not.toContain('Business Report')
+    expect(titles).not.toContain('Order Details')
+  })
+})
+
 describe('security sidebar visibility', () => {
   it('old configurations show Security & Access immediately after Profile and keep API Keys', () => {
     const { result } = sidebarFor(
@@ -83,7 +146,13 @@ describe('security sidebar visibility', () => {
       result.current
         .find((group) => group.id === 'personal')
         ?.items.map((item) => item.title)
-    ).toEqual(['Wallet', 'Profile', 'Security & Access', 'Referral Rewards'])
+    ).toEqual([
+      'Wallet',
+      'Invoice Center',
+      'Profile',
+      'Security & Access',
+      'Referral Rewards',
+    ])
     expect(
       result.current
         .flatMap((group) => group.items)

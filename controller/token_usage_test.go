@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -129,13 +130,25 @@ func TestTokenUsageAccess(t *testing.T) {
 	router := gin.New()
 	router.GET("/api/data/token-usage", middleware.UserAuth(), GetTokenUsageTrend)
 	path := "/api/data/token-usage?start_timestamp=7200&end_timestamp=10800&username=someone-else&user_id=999"
-	for _, role := range []int{common.RoleCommonUser, common.RoleAdminUser, common.RoleRootUser} {
-		require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("role", role).Error)
+	for _, account := range []struct {
+		name       string
+		role       int
+		statistics bool
+	}{
+		{"personal account", common.RoleCommonUser, false},
+		{"staff without statistics permission", common.RoleAdminUser, false},
+		{"statistics staff", common.RoleAdminUser, true},
+		{"root", common.RoleRootUser, true},
+	} {
+		require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("role", account.role).Error)
+		if account.role == common.RoleAdminUser && account.statistics {
+			grantControllerRole(t, user.Id, authz.PermissionsMap{"statistics": {"read": true}})
+		}
 		for _, config := range []string{"", `{}`, `{bad`, `{"console":{"token_usage":"true"}}`, `{"console":{"enabled":false,"token_usage":true}}`, `{"console":{"detail":false,"token_usage":true}}`, `{"console":{"enabled":true,"detail":true,"token_usage":true}}`} {
 			common.OptionMap["SidebarModulesAdmin"] = config
 			response := auditRequest(router, http.MethodGet, path, token)
-			if role < common.RoleAdminUser && !common.UserTokenUsageEnabled(config) {
-				assert.Equal(t, http.StatusForbidden, response.Code, config)
+			if !account.statistics && !common.UserTokenUsageEnabled(config) {
+				assert.Equal(t, http.StatusForbidden, response.Code, "%s: %s", account.name, config)
 				assert.NotContains(t, response.Body.String(), "input_total_tokens")
 				continue
 			}
@@ -148,7 +161,7 @@ func TestTokenUsageAccess(t *testing.T) {
 			require.True(t, payload.Success)
 			require.Len(t, payload.Data, 2)
 			expected := int64(900)
-			if role == common.RoleCommonUser {
+			if !account.statistics {
 				expected = 100
 			}
 			assert.Equal(t, expected, payload.Data[0].InputTotalTokens)
@@ -178,7 +191,7 @@ func TestTokenUsageRejectsPartialResults(t *testing.T) {
 	for _, path := range []string{"start_timestamp=bad&end_timestamp=8000", "start_timestamp=8000&end_timestamp=7200", fmt.Sprintf("start_timestamp=7200&end_timestamp=%d", 7201+model.TokenUsageMaxRange)} {
 		response := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(response)
-		ctx.Set("role", common.RoleAdminUser)
+		ctx.Set("role", common.RoleRootUser)
 		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/data/token-usage?"+path, nil)
 		GetTokenUsageTrend(ctx)
 		assert.Contains(t, response.Body.String(), `"success":false`)

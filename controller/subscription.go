@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -375,9 +377,9 @@ func AdminBindSubscription(c *gin.Context) {
 		common.ApiErrorMsg(c, "参数错误")
 		return
 	}
-	msg, err := model.AdminBindSubscription(req.UserId, req.PlanId, "")
+	msg, err := model.AdminBindSubscription(req.UserId, req.PlanId, "", c.GetInt("role"))
 	if err != nil {
-		common.ApiError(c, err)
+		subscriptionManagementError(c, err)
 		return
 	}
 	if msg != "" {
@@ -445,9 +447,9 @@ func AdminCreateUserSubscription(c *gin.Context) {
 		common.ApiErrorMsg(c, "参数错误")
 		return
 	}
-	msg, err := model.AdminBindSubscription(userId, req.PlanId, "")
+	msg, err := model.AdminBindSubscription(userId, req.PlanId, "", c.GetInt("role"))
 	if err != nil {
-		common.ApiError(c, err)
+		subscriptionManagementError(c, err)
 		return
 	}
 	if msg != "" {
@@ -473,9 +475,9 @@ func AdminResetUserSubscriptionsByPlan(c *gin.Context) {
 		return
 	}
 	advanceResetTime := resolveAdvanceResetTime(req.AdvanceResetTime)
-	result, err := model.AdminResetUserSubscriptionsByPlan(userId, req.PlanId, advanceResetTime)
+	result, err := model.AdminResetUserSubscriptionsByPlan(userId, req.PlanId, advanceResetTime, c.GetInt("role"))
 	if err != nil {
-		common.ApiError(c, err)
+		subscriptionManagementError(c, err)
 		return
 	}
 	recordSubscriptionResetUserLogs(c, result, auditOperatorInfo(c))
@@ -502,9 +504,9 @@ func AdminResetPlanSubscriptions(c *gin.Context) {
 		return
 	}
 	advanceResetTime := resolveAdvanceResetTime(req.AdvanceResetTime)
-	result, err := model.AdminResetPlanSubscriptions(planId, advanceResetTime)
+	result, err := model.AdminResetPlanSubscriptions(planId, advanceResetTime, c.GetInt("role"))
 	if err != nil {
-		common.ApiError(c, err)
+		subscriptionManagementError(c, err)
 		return
 	}
 	recordSubscriptionResetUserLogs(c, result, auditOperatorInfo(c))
@@ -527,9 +529,9 @@ func AdminInvalidateUserSubscription(c *gin.Context) {
 		common.ApiErrorMsg(c, "无效的订阅ID")
 		return
 	}
-	msg, err := model.AdminInvalidateUserSubscription(subId)
+	msg, err := model.AdminInvalidateUserSubscription(subId, c.GetInt("role"))
 	if err != nil {
-		common.ApiError(c, err)
+		subscriptionManagementError(c, err)
 		return
 	}
 	if msg != "" {
@@ -546,9 +548,9 @@ func AdminDeleteUserSubscription(c *gin.Context) {
 		common.ApiErrorMsg(c, "无效的订阅ID")
 		return
 	}
-	msg, err := model.AdminDeleteUserSubscription(subId)
+	msg, err := model.AdminDeleteUserSubscription(subId, c.GetInt("role"))
 	if err != nil {
-		common.ApiError(c, err)
+		subscriptionManagementError(c, err)
 		return
 	}
 	if msg != "" {
@@ -556,4 +558,12 @@ func AdminDeleteUserSubscription(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, nil)
+}
+
+func subscriptionManagementError(c *gin.Context, err error) {
+	if errors.Is(err, model.ErrSubscriptionTargetForbidden) {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	common.ApiError(c, err)
 }

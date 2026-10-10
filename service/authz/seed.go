@@ -1,66 +1,105 @@
 package authz
 
 import (
-	"fmt"
+	"strconv"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/casbin/casbin/v2"
+	casbinmodel "github.com/casbin/casbin/v2/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-func seedBuiltInRoles(db *gorm.DB) error {
-	for _, spec := range builtInRoles {
-		role := model.AuthzRole{
-			Key:         spec.Key,
-			Name:        spec.Name,
-			Description: spec.Description,
-			BuiltIn:     spec.BuiltIn,
-			Enabled:     true,
-			Sort:        spec.Sort,
-		}
-		if err := db.Clauses(clause.OnConflict{
-			Columns: []clause.Column{{Name: "key"}},
-			DoUpdates: clause.AssignmentColumns([]string{
-				"name",
-				"description",
-				"built_in",
-				"enabled",
-				"sort",
-			}),
-		}).Create(&role).Error; err != nil {
+// initializeRoles migrates the old effective permissions exactly once. Legacy
+// user policies stay in the database for review, but no longer authorize users.
+func initializeRoles(db *gorm.DB) error {
+	var existing model.AuthzState
+	if err := db.First(&existing, 1).Error; err == nil && existing.MigrationVersion == 1 {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := model.InitializeAuthorizationState(tx); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-func resetBuiltInRolePolicies(db *gorm.DB) error {
-	subjects := make([]string, 0, len(builtInRoles))
-	for _, spec := range builtInRoles {
-		subjects = append(subjects, RoleSubject(spec.Key))
-	}
-	// Scoped legacy rules must survive baseline reseeding so the adapter can
-	// retain their restrictions instead of replacing them with global grants.
-	return db.Where("ptype = ? AND v0 IN ?", "p", subjects).
-		Where("(v4 = ? OR v4 IS NULL) AND (v5 = ? OR v5 IS NULL)", "", "").
-		Delete(&model.CasbinRule{}).Error
-}
-
-func seedDefaultPolicies() error {
-	e := currentEnforcer()
-	if e == nil {
-		return fmt.Errorf("authz enforcer is not initialized")
-	}
-
-	for _, spec := range builtInRoles {
-		if spec.Superuser {
-			continue
+		if err := model.BeginAuthorizationChange(tx); err != nil {
+			return err
 		}
-		for _, permission := range PermissionsForRole(spec.Key) {
-			if _, err := e.AddPolicy(RoleSubject(spec.Key), permission.Resource, permission.Action, EffectAllow); err != nil {
+		var state model.AuthzState
+		if err := tx.First(&state, 1).Error; err != nil {
+			return err
+		}
+		if state.MigrationVersion == 1 {
+			return nil
+		}
+		if state.MigrationVersion != 0 {
+			return ErrUnavailable
+		}
+		roles := []model.AuthzRole{
+			{Key: BuiltInRoleRoot, Name: "Root", Description: "Built-in root authorization role", BuiltIn: true, Enabled: true},
+			{Key: BuiltInRoleAdmin, Name: "Legacy administrator", Description: "Preserves existing administrator permissions", BuiltIn: true, Enabled: true, Sort: 10},
+			{Key: RoleFinance, Name: "Finance", Enabled: true, Sort: 20},
+			{Key: RoleOperations, Name: "Operations", Enabled: true, Sort: 30},
+		}
+		for _, role := range roles {
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&role).Error; err != nil {
 				return err
 			}
 		}
-	}
-	return nil
+		templates := map[string][]Permission{
+			BuiltInRoleAdmin: PermissionsForRole(BuiltInRoleAdmin),
+			RoleFinance:      {OrderRead, OrderExport, InvoiceRead, InvoiceReview, InvoiceExport, BusinessReportRead, BusinessReportExport},
+			RoleOperations:   {UserRead, OrderRead, StatisticsRead, UserEmail},
+		}
+		for key, permissions := range templates {
+			for _, permission := range permissions {
+				rule := newRule("p", []string{RoleSubject(key), permission.Resource, permission.Action, EffectAllow})
+				if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rule).Error; err != nil {
+					return err
+				}
+			}
+		}
+		m, err := casbinmodel.NewModelFromString(modelText)
+		if err != nil {
+			return err
+		}
+		legacy, err := casbin.NewSyncedEnforcer(m, newGormAdapter(tx))
+		if err != nil {
+			return err
+		}
+		var users []model.User
+		if err := tx.Select("id").Where("role = ?", common.RoleAdminUser).Find(&users).Error; err != nil {
+			return err
+		}
+		for _, user := range users {
+			key := BuiltInRoleAdmin
+			policies, err := legacy.GetFilteredPolicy(0, UserSubject(user.Id))
+			if err != nil {
+				return err
+			}
+			if len(policies) > 0 {
+				key = "legacy_admin_" + strconv.Itoa(user.Id)
+				role := model.AuthzRole{Key: key, Name: "Legacy permissions #" + strconv.Itoa(user.Id), Enabled: true, Sort: 40}
+				if err := tx.Create(&role).Error; err != nil {
+					return err
+				}
+				grants := permissionMatrix(func(permission Permission) bool {
+					if !IsAssignable(permission) {
+						return false
+					}
+					if effect, ok := explicitSubjectEffect(legacy, UserSubject(user.Id), permission); ok {
+						return effect == EffectAllow
+					}
+					return roleBaselineAllows(legacy, BuiltInRoleAdmin, permission)
+				})
+				if err := storeRoleGrants(tx, key, grants); err != nil {
+					return err
+				}
+			}
+			if err := tx.Create(&model.AuthzUserRole{UserID: user.Id, RoleKey: key}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&model.AuthzState{}).Where("id = ?", 1).Update("migration_version", 1).Error
+	})
 }

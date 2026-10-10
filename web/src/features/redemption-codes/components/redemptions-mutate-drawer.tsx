@@ -50,6 +50,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import { usePermission } from '@/hooks/use-permission'
 import {
   formatQuotaWithCurrency,
   getCurrencyDisplay,
@@ -91,6 +92,7 @@ export function RedemptionsMutateDrawer({
   currentRow,
 }: RedemptionsMutateDrawerProps) {
   const { t } = useTranslation()
+  const canGenerate = usePermission('redemption', 'generate')
   const isUpdate = !!currentRow
   const redemptionId = currentRow?.id
   const { triggerRefresh } = useRedemptions()
@@ -176,9 +178,10 @@ export function RedemptionsMutateDrawer({
       const basePayload = transformFormDataToPayload(data)
 
       if (isUpdate && currentRow && loadedRedemption) {
-        const quota = form.getFieldState('quota_dollars').isDirty
-          ? basePayload.quota
-          : loadedRedemption.quota
+        const quota =
+          canGenerate && form.getFieldState('quota_dollars').isDirty
+            ? basePayload.quota
+            : loadedRedemption.quota
         const result = await updateRedemption({
           ...basePayload,
           quota,
@@ -325,6 +328,7 @@ export function RedemptionsMutateDrawer({
                           <Input
                             {...field}
                             type='number'
+                            readOnly={isUpdate && !canGenerate}
                             step={quotaStep}
                             placeholder={quotaPlaceholder}
                             onChange={(e) =>

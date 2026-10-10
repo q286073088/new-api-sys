@@ -33,6 +33,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { usePermission } from '@/hooks/use-permission'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { updateRedemptionStatus } from '../api'
@@ -49,6 +50,8 @@ export function DataTableRowActions<TData>({
   row,
 }: DataTableRowActionsProps<TData>) {
   const { t } = useTranslation()
+  const canWrite = usePermission('redemption', 'write')
+  const canDelete = usePermission('redemption', 'delete')
   const redemption = redemptionSchema.parse(row.original)
   const { setOpen, setCurrentRow, triggerRefresh } = useRedemptions()
   const isEnabled = redemption.status === REDEMPTION_STATUS.ENABLED
@@ -79,8 +82,8 @@ export function DataTableRowActions<TData>({
     }
   }
 
-  const canEdit = isEnabled && !isExpired
-  const canToggle = !isUsed && !isExpired
+  const canEdit = isEnabled && !isExpired && canWrite
+  const canToggle = !isUsed && !isExpired && canWrite
 
   return (
     <div className='-ml-1.5 flex items-center gap-1'>
@@ -130,6 +133,7 @@ export function DataTableRowActions<TData>({
             setCurrentRow(redemption)
             setOpen('delete')
           }}
+          disabled={!canDelete}
           className='text-destructive focus:text-destructive'
         >
           {t('Delete')}

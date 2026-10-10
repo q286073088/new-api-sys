@@ -25,6 +25,7 @@ import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DataTableBulkActions as BulkActionsToolbar } from '@/components/data-table'
 import { Button } from '@/components/ui/button'
+import { usePermission } from '@/hooks/use-permission'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { manageUsers } from '../api'
@@ -37,6 +38,8 @@ interface DataTableBulkActionsProps {
 
 export function DataTableBulkActions({ table }: DataTableBulkActionsProps) {
   const { t } = useTranslation()
+  const canStatus = usePermission('user', 'status')
+  const canEmail = usePermission('user', 'email')
   const queryClient = useQueryClient()
   const [action, setAction] = useState<'enable' | 'disable' | null>(null)
   const [emailOpen, setEmailOpen] = useState(false)
@@ -77,7 +80,7 @@ export function DataTableBulkActions({ table }: DataTableBulkActionsProps) {
         <Button
           size='sm'
           variant='outline'
-          disabled={manage.isPending}
+          disabled={manage.isPending || !canStatus}
           onClick={() => setAction('enable')}
         >
           {t('Enable selected')}
@@ -85,7 +88,7 @@ export function DataTableBulkActions({ table }: DataTableBulkActionsProps) {
         <Button
           size='sm'
           variant='destructive'
-          disabled={manage.isPending}
+          disabled={manage.isPending || !canStatus}
           onClick={() => setAction('disable')}
         >
           {t('Disable selected')}
@@ -93,7 +96,7 @@ export function DataTableBulkActions({ table }: DataTableBulkActionsProps) {
         <Button
           size='sm'
           variant='outline'
-          disabled={manage.isPending}
+          disabled={manage.isPending || !canEmail}
           onClick={() => setEmailOpen(true)}
         >
           {t('Send email')}

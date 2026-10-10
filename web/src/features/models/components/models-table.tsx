@@ -25,6 +25,7 @@ import { DataTablePage, useDataTable } from '@/components/data-table'
 import { ErrorState } from '@/components/error-state'
 import { useModelPricing } from '@/features/model-pricing/api'
 import { useMediaQuery } from '@/hooks'
+import { usePermission } from '@/hooks/use-permission'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -40,6 +41,7 @@ const route = getRouteApi('/_authenticated/models/$section')
 
 export function ModelsTable() {
   const { t } = useTranslation()
+  const canVendorRead = usePermission('vendor')
   const { selectedVendor } = useModels()
   const isMobile = useMediaQuery('(max-width: 640px)')
 
@@ -84,6 +86,7 @@ export function ModelsTable() {
 
   // Fetch vendors for filter
   const { data: vendorsData } = useQuery({
+    enabled: canVendorRead,
     queryKey: vendorsQueryKeys.list(),
     queryFn: async () =>
       requireServerSuccess(await getVendors({ page_size: 1000 })),

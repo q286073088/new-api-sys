@@ -152,6 +152,18 @@ it('keeps user trends disabled in legacy settings and persists an explicit toggl
   ).toBe(true)
 })
 
+it('staff without statistics permission follow the personal trend visibility setting', () => {
+  useAuthStore.getState().auth.setUser({
+    id: 3,
+    username: 'finance',
+    role: 10,
+    permissions: { admin_permissions: { order: { read: true } } },
+  })
+  renderSection()
+  expect(screen.queryByText('Token usage trends')).not.toBeInTheDocument()
+  expect(api.get).not.toHaveBeenCalled()
+})
+
 it('hides the chart for users by default; enabling it fetches only their own data and disabling cancels requests', async () => {
   renderSection()
   expect(screen.queryByText('Token usage trends')).not.toBeInTheDocument()
@@ -186,7 +198,12 @@ it('hides the chart for users by default; enabling it fetches only their own dat
 it.each([10, 100])(
   'keeps administrators visible with the user switch off (role %s)',
   async (role) => {
-    useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role })
+    useAuthStore.getState().auth.setUser({
+      id: 1,
+      username: 'admin',
+      role,
+      permissions: { admin_permissions: { statistics: { read: true } } },
+    })
     renderSection()
     await screen.findByTestId('trend')
     expect(api.get).toHaveBeenCalledWith(

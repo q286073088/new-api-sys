@@ -34,6 +34,7 @@ const (
 	VerificationScopePasswordSet         = "account.password.set"
 	VerificationScopePasswordChange      = "account.password.change"
 	VerificationScopeAccountDelete       = "account.delete"
+	VerificationScopeAuthorizationChange = "authorization.change"
 )
 
 var (
@@ -54,6 +55,14 @@ type VerificationOperation struct {
 
 type ChannelKeyReadContext struct {
 	ChannelID int `json:"channel_id"`
+}
+
+// AuthorizationChangeContext binds a proof to the exact management request.
+// The body contains role configuration only, never passwords or credentials.
+type AuthorizationChangeContext struct {
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Body   string `json:"body"`
 }
 
 type AccountBindingContext struct {
@@ -82,6 +91,17 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 	}
 	var normalized any
 	switch operation.Scope {
+	case VerificationScopeAuthorizationChange:
+		var context AuthorizationChangeContext
+		if len(fields) != 3 || common.Unmarshal(operation.Context, &context) != nil ||
+			!strings.HasPrefix(context.Path, "/api/authz/") || strings.ContainsAny(context.Path, "?#") ||
+			len(context.Body) > 65536 || (context.Method != "POST" && context.Method != "PUT" && context.Method != "DELETE") {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		if context.Body != "" && common.GetJsonType([]byte(context.Body)) != "object" {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		normalized = context
 	case VerificationScopeChannelKeyRead:
 		var context ChannelKeyReadContext
 		if len(fields) != 1 || common.Unmarshal(fields["channel_id"], &context.ChannelID) != nil || context.ChannelID <= 0 {
@@ -170,6 +190,9 @@ type VerificationRequirements struct {
 // securityVerificationPolicy is the only operation-to-method policy. Device
 // support and disabled providers never turn an enrolled factor into an absent one.
 func securityVerificationPolicy(scope string, state model.UserVerificationState) ([]VerificationMethodOption, error) {
+	if scope == VerificationScopeAuthorizationChange && state.Role != common.RoleRootUser {
+		return nil, ErrVerificationForbidden
+	}
 	var methods []string
 	if state.HasTwoFA {
 		methods = append(methods, VerificationMethodTwoFA)
@@ -186,7 +209,8 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 	case VerificationScopePasskeyRegister, VerificationScopeTwoFASetup,
 		VerificationScopeAccessTokenGenerate, VerificationScopeAccessTokenRevoke,
 		VerificationScopeAccountBind, VerificationScopeAccountUnbind,
-		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete:
+		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
+		VerificationScopeAuthorizationChange:
 		if scope == VerificationScopeAccountDelete && state.Role == common.RoleRootUser {
 			return nil, ErrVerificationForbidden
 		}

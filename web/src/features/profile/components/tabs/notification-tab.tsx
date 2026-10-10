@@ -34,8 +34,8 @@ import {
   USD_PRICING_CURRENCY,
 } from '@/features/model-pricing/currency'
 import { PricingAmountInput } from '@/features/model-pricing/pricing-amount-input'
+import { usePermission } from '@/hooks/use-permission'
 import { handleServerError } from '@/lib/handle-server-error'
-import { ROLE } from '@/lib/roles'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -64,7 +64,7 @@ interface NotificationTabProps {
 
 export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
   const { t } = useTranslation()
-  const isAdmin = (profile?.role ?? 0) >= ROLE.ADMIN
+  const canReadChannels = usePermission('channel')
   const [loading, setLoading] = useState(false)
   const [settings, setSettings] = useState(() => normalizeUserSettings())
   const currencyConfig = useSystemConfigStore((state) => state.config.currency)
@@ -351,8 +351,8 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
           </p>
         </div>
 
-        {/* Receive Upstream Model Update Notifications (admin only) */}
-        {isAdmin && (
+        {/* Receive updates only for channels the account can view. */}
+        {canReadChannels && (
           <div className='flex items-start justify-between gap-3 rounded-lg border p-3 sm:items-center sm:p-4'>
             <div className='space-y-0.5'>
               <Label htmlFor='upstreamModelUpdateNotify'>

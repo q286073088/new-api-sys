@@ -136,7 +136,7 @@ func TestSubscriptionGroupCacheRefreshFailureDoesNotChangeCommittedResult(t *tes
 		common.RedisEnabled, common.RDB = oldRedisEnabled, oldRDB
 	})
 
-	message, err := AdminBindSubscription(user.Id, plan.Id, "test")
+	message, err := AdminBindSubscription(user.Id, plan.Id, "test", common.RoleRootUser)
 	require.NoError(t, err)
 	assert.Contains(t, message, "pro")
 

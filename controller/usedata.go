@@ -7,7 +7,9 @@ import (
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 
 	"github.com/gin-gonic/gin"
 )
@@ -15,7 +17,7 @@ import (
 func GetTokenUsageTrend(c *gin.Context) {
 	userID := 0
 	username := c.Query("username")
-	if c.GetInt("role") < common.RoleAdminUser {
+	if !middleware.Can(c, authz.StatisticsRead) {
 		common.OptionMapRWMutex.RLock()
 		enabled := common.UserTokenUsageEnabled(common.OptionMap["SidebarModulesAdmin"])
 		common.OptionMapRWMutex.RUnlock()

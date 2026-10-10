@@ -5,10 +5,12 @@ import "slices"
 // ActionDefinition describes a single action exposed by a resource. DefaultRoles
 // lists the role keys that receive this action as part of their baseline grants.
 type ActionDefinition struct {
-	Action         string   `json:"action"`
-	LabelKey       string   `json:"label_key"`
-	DescriptionKey string   `json:"description_key"`
-	DefaultRoles   []string `json:"-"`
+	Action         string       `json:"action"`
+	LabelKey       string       `json:"label_key"`
+	DescriptionKey string       `json:"description_key"`
+	DefaultRoles   []string     `json:"-"`
+	RootOnly       bool         `json:"root_only,omitempty"`
+	Requires       []Permission `json:"requires,omitempty"`
 }
 
 // ResourceDefinition describes a resource and the actions it exposes.
@@ -99,6 +101,15 @@ func isKnownPermission(permission Permission) bool {
 			if action.Action == permission.Action {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+func IsAssignable(permission Permission) bool {
+	for _, action := range catalogActions(permission.Resource) {
+		if action.Action == permission.Action {
+			return !action.RootOnly
 		}
 	}
 	return false

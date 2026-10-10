@@ -73,7 +73,7 @@ it('searches once typing pauses instead of on every keystroke', async () => {
   renderOrders()
   await user.type(
     await screen.findByPlaceholderText(
-      'Search user, display name or trade no.'
+      'Search user, order no. or payment transaction ID'
     ),
     'abc'
   )

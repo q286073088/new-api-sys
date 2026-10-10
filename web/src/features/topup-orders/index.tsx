@@ -21,6 +21,7 @@ import { Search } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { CopyButton } from '@/components/copy-button'
 import {
   StaticDataTable,
   type StaticDataTableColumn,
@@ -40,6 +41,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
 import { useDebounce } from '@/hooks/use-debounce'
+import { usePermission } from '@/hooks/use-permission'
 import { formatLocalCurrencyAmount } from '@/lib/currency'
 import { formatQuota, formatTimestampToDate } from '@/lib/format'
 
@@ -49,6 +51,7 @@ import {
   useTopupOrderSummary,
   type TopupOrder,
 } from './api'
+import { TopupOrdersExportButton } from './export-button'
 
 const orderStatuses: Record<
   TopupOrder['status'],
@@ -62,6 +65,22 @@ const orderStatuses: Record<
 
 function paymentChannel(order: TopupOrder) {
   return order.payment_provider || order.payment_method || '-'
+}
+
+function PaymentTransactionId(props: { value: string }) {
+  const { t } = useTranslation()
+  if (!props.value) return <span className='text-muted-foreground'>-</span>
+
+  return (
+    <div className='flex max-w-64 items-center gap-1'>
+      <code className='min-w-0 font-mono text-xs break-all'>{props.value}</code>
+      <CopyButton
+        value={props.value}
+        className='size-7'
+        aria-label={t('Copy payment transaction ID')}
+      />
+    </div>
+  )
 }
 
 function DetailField({
@@ -114,6 +133,9 @@ function OrderDetailDialog({
               </DetailField>
               <DetailField label={t('User ID')}>{order.user_id}</DetailField>
               <DetailField label={t('Trade No.')}>{order.trade_no}</DetailField>
+              <DetailField label={t('Payment transaction ID')}>
+                <PaymentTransactionId value={order.platform_trade_no} />
+              </DetailField>
               <DetailField label={t('Created at')}>
                 {formatTimestampToDate(order.create_time)}
               </DetailField>
@@ -191,6 +213,7 @@ function OrderDetailDialog({
 }
 
 export function TopupOrders() {
+  const canExport = usePermission('order', 'export')
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [keyword, setKeyword] = useState('')
@@ -239,6 +262,11 @@ export function TopupOrders() {
           {order.trade_no}
         </code>
       ),
+    },
+    {
+      id: 'platform_trade_no',
+      header: t('Payment transaction ID'),
+      cell: (order) => <PaymentTransactionId value={order.platform_trade_no} />,
     },
     {
       id: 'create_time',
@@ -298,7 +326,9 @@ export function TopupOrders() {
                 <Search className='text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2' />
                 <Input
                   className='pl-9'
-                  placeholder={t('Search user, display name or trade no.')}
+                  placeholder={t(
+                    'Search user, order no. or payment transaction ID'
+                  )}
                   value={keyword}
                   onChange={(event) => {
                     setKeyword(event.target.value)
@@ -363,6 +393,17 @@ export function TopupOrders() {
               >
                 {t('Reset')}
               </Button>
+              {canExport && (
+                <TopupOrdersExportButton
+                  filters={filters}
+                  disabled={
+                    query.isFetching ||
+                    query.isError ||
+                    !query.data?.total ||
+                    keyword.trim() !== debouncedKeyword
+                  }
+                />
+              )}
             </div>
             {query.isError ? (
               <ErrorState onRetry={() => void query.refetch()} />

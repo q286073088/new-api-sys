@@ -380,7 +380,7 @@ func TestIndependentRedisSessionRevokeConvergesAfterCacheTTL(t *testing.T) {
 	assert.ErrorIs(t, err, ErrLoginSessionRevoked)
 }
 
-func TestIndependentRedisAuthVersionAdvanceConvergesAfterCacheTTL(t *testing.T) {
+func TestIndependentRedisAuthVersionAdvanceRejectsOldSessionImmediately(t *testing.T) {
 	useTestSessionSecret(t)
 	user := setupAuthSessionTestDB(t)
 	_, clientA, serverB, clientB := useIndependentAuthSessionRedis(t)
@@ -405,6 +405,11 @@ func TestIndependentRedisAuthVersionAdvanceConvergesAfterCacheTTL(t *testing.T) 
 	require.NoError(t, err)
 	assert.Greater(t, newIdentity.SessionVersion, oldIdentity.SessionVersion)
 	assert.Greater(t, newIdentity.UserAuthVersion, oldIdentity.UserAuthVersion)
+
+	common.RDB = clientB
+	_, _, err = ValidateLoginSession(oldIdentity)
+	assert.ErrorIs(t, err, ErrLoginSessionRevoked, "an unchanged node B cache must not extend the old session")
+	assert.Equal(t, version, serverB.HGet(cacheKey, "Version"))
 
 	serverB.FastForward(3 * time.Second)
 	common.RDB = clientB

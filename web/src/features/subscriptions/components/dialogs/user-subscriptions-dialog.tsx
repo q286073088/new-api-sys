@@ -48,6 +48,7 @@ import {
   SheetDescription,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
+import { usePermission } from '@/hooks/use-permission'
 import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
@@ -106,6 +107,9 @@ function SubscriptionStatusBadge(props: {
 
 export function UserSubscriptionsDialog(props: Props) {
   const { t } = useTranslation()
+  const canGrant = usePermission('subscription', 'grant')
+  const canReset = usePermission('subscription', 'reset')
+  const canRevoke = usePermission('subscription', 'revoke')
   const [loading, setLoading] = useState(false)
   const [creating, setCreating] = useState(false)
   const [plans, setPlans] = useState<PlanRecord[]>([])
@@ -268,7 +272,7 @@ export function UserSubscriptionsDialog(props: Props) {
               />
               <Button
                 onClick={handleCreate}
-                disabled={creating || !selectedPlanId}
+                disabled={creating || !selectedPlanId || !canGrant}
               >
                 <Plus className='mr-1 h-4 w-4' />
                 {t('Add subscription')}
@@ -358,7 +362,7 @@ export function UserSubscriptionsDialog(props: Props) {
                     return (
                       <DataTableRowActionMenu ariaLabel={t('Actions')}>
                         <DropdownMenuItem
-                          disabled={!isActive}
+                          disabled={!isActive || !canReset}
                           onClick={() => {
                             setAdvanceResetTime(true)
                             setResetAction({
@@ -375,7 +379,7 @@ export function UserSubscriptionsDialog(props: Props) {
                           </DropdownMenuShortcut>
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          disabled={!isActive}
+                          disabled={!isActive || !canRevoke}
                           onClick={() =>
                             setConfirmAction({
                               type: 'invalidate',

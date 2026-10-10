@@ -28,6 +28,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { useDataTable } from '@/components/data-table'
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getRedemptions } from '../../api'
 import type { Redemption } from '../../types'
@@ -79,6 +80,14 @@ function RedemptionList() {
 }
 
 async function setup() {
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'code-manager',
+    role: 10,
+    permissions: {
+      admin_permissions: { redemption: { read: true, delete: true } },
+    },
+  })
   let remaining = [...codes]
   vi.spyOn(api, 'get').mockImplementation(async () => ({
     data: {
@@ -111,6 +120,7 @@ async function setup() {
 }
 
 afterEach(() => {
+  useAuthStore.getState().auth.reset()
   toast.dismiss()
   for (const client of clients) client.clear()
   clients.length = 0

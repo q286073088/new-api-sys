@@ -20,8 +20,8 @@ import i18next from 'i18next'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 
-import { useIsAdmin } from '@/hooks/use-admin'
 import { useDebounce } from '@/hooks/use-debounce'
+import { usePermission } from '@/hooks/use-permission'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
@@ -45,7 +45,8 @@ interface UseBillingHistoryOptions {
 
 export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
   const { initialPage = 1, initialPageSize = 10 } = options
-  const isAdmin = useIsAdmin()
+  const isAdmin = usePermission('order')
+  const canCompleteOrder = usePermission('order', 'complete')
 
   const [records, setRecords] = useState<TopupRecord[]>([])
   const [total, setTotal] = useState(0)
@@ -95,7 +96,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
    */
   const handleCompleteOrder = useCallback(
     async (tradeNo: string) => {
-      if (!isAdmin) {
+      if (!canCompleteOrder) {
         toast.error(i18next.t('Admin access required'))
         return false
       }
@@ -119,7 +120,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
         setCompleting(false)
       }
     },
-    [isAdmin, fetchBillingHistory]
+    [canCompleteOrder, fetchBillingHistory]
   )
 
   /**
@@ -162,6 +163,7 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     loading,
     completing,
     isAdmin,
+    canCompleteOrder,
     handlePageChange,
     handlePageSizeChange,
     handleSearch,

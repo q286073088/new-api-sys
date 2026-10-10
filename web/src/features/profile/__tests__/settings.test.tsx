@@ -16,11 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -61,6 +62,7 @@ const settings = {
 }
 
 const initialConfig = useSystemConfigStore.getState().config
+const initialUser = useAuthStore.getState().auth.user
 beforeEach(() =>
   useSystemConfigStore.setState({
     config: { ...initialConfig, currency: { ...DEFAULT_CURRENCY_CONFIG } },
@@ -69,9 +71,27 @@ beforeEach(() =>
 afterEach(() => {
   vi.restoreAllMocks()
   useSystemConfigStore.setState({ config: initialConfig })
+  useAuthStore.getState().auth.setUser(initialUser)
 })
 
 describe('user settings saves across profile and security', () => {
+  it('channel notifications follow effective permissions when staff roles change', () => {
+    const employee = { ...profile, role: 10 }
+    useAuthStore.getState().auth.setUser(employee)
+    render(<NotificationTab profile={employee} onUpdate={vi.fn()} />)
+    const name = 'Receive Upstream Model Update Notifications'
+    expect(screen.queryByRole('switch', { name })).not.toBeInTheDocument()
+    act(() =>
+      useAuthStore.getState().auth.setUser({
+        ...employee,
+        permissions: { admin_permissions: { channel: { read: true } } },
+      })
+    )
+    expect(screen.getByRole('switch', { name })).toBeVisible()
+    act(() => useAuthStore.getState().auth.setUser(employee))
+    expect(screen.queryByRole('switch', { name })).not.toBeInTheDocument()
+  })
+
   it('disabling IP recording sends the latest complete notification settings', async () => {
     const get = vi.spyOn(api, 'get').mockResolvedValue({
       data: {

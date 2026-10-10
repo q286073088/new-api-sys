@@ -29,6 +29,7 @@ import {
   useCanEditModelPricing,
   invalidateModelPricing,
 } from '@/features/model-pricing/api'
+import { usePermission } from '@/hooks/use-permission'
 import { createServerError } from '@/lib/server-error-message'
 
 import { deleteModel, deleteModels } from '../../api'
@@ -49,6 +50,7 @@ export function ModelDeleteDialog(props: ModelDeleteDialogProps) {
   const supportsChannelRemoval = props.models.every(
     (model) => model.name_rule === 0
   )
+  const canChannelWrite = usePermission('channel', 'write')
   const [removePricing, setRemovePricing] = useState(false)
   const [removeFromChannels, setRemoveFromChannels] = useState(false)
   const client = useQueryClient()
@@ -115,7 +117,9 @@ export function ModelDeleteDialog(props: ModelDeleteDialogProps) {
             id={checkboxId}
             className='mt-0.5'
             checked={removeFromChannels && supportsChannelRemoval}
-            disabled={mutation.isPending || !supportsChannelRemoval}
+            disabled={
+              mutation.isPending || !supportsChannelRemoval || !canChannelWrite
+            }
             onCheckedChange={(checked) =>
               setRemoveFromChannels(checked === true)
             }

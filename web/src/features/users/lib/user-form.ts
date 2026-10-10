@@ -18,13 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
-import {
-  type PermissionCatalog,
-  type AdminPermissionMatrix,
-  normalizeAdminPermissions,
-} from '@/lib/admin-permissions'
+import type { PermissionCatalog } from '@/lib/admin-permissions'
 import { quotaUnitsToDollars } from '@/lib/format'
-import { ROLE } from '@/lib/roles'
 
 import { DEFAULT_GROUP } from '../constants'
 import type { UserFormData, User } from '../types'
@@ -91,7 +86,7 @@ export const USER_FORM_DEFAULT_VALUES: UserFormValues = {
 export function transformFormDataToPayload(
   data: UserFormValues,
   userId?: number,
-  catalog?: PermissionCatalog
+  _catalog?: PermissionCatalog
 ): UserFormData & { id?: number } {
   const payload: UserFormData & { id?: number } = {
     username: data.username,
@@ -99,21 +94,9 @@ export function transformFormDataToPayload(
     password: data.password || undefined,
   }
 
-  const role = userId === undefined ? data.role || 1 : (data.role ?? 0)
-
-  // Only send the permission matrix when the target is an admin and the catalog
-  // is available; without the catalog we cannot build a full matrix, so we omit
-  // the field (the backend then leaves existing permissions untouched).
-  if (role >= ROLE.ADMIN && catalog) {
-    payload.admin_permissions = normalizeAdminPermissions(
-      data.admin_permissions as AdminPermissionMatrix | undefined,
-      catalog
-    )
-  }
-
   // For create: only send required fields
   if (userId === undefined) {
-    payload.role = role
+    payload.role = 1
   } else {
     // For update: quota is adjusted atomically via /api/user/manage, not sent here
     payload.group = data.group

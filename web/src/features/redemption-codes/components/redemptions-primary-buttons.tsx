@@ -23,6 +23,7 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Button } from '@/components/ui/button'
+import { usePermission } from '@/hooks/use-permission'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { deleteInvalidRedemptions } from '../api'
@@ -31,6 +32,8 @@ import { useRedemptions } from './redemptions-provider'
 
 export function RedemptionsPrimaryButtons() {
   const { t } = useTranslation()
+  const canGenerate = usePermission('redemption', 'generate')
+  const canDelete = usePermission('redemption', 'delete')
   const { setOpen, triggerRefresh } = useRedemptions()
   const [showDeleteInvalidConfirm, setShowDeleteInvalidConfirm] =
     useState(false)
@@ -63,12 +66,17 @@ export function RedemptionsPrimaryButtons() {
         <Button
           size='sm'
           variant='outline'
+          disabled={!canDelete}
           onClick={() => setShowDeleteInvalidConfirm(true)}
         >
           <Trash2 className='text-destructive h-4 w-4' />
           {t('Delete Invalid')}
         </Button>
-        <Button size='sm' onClick={() => setOpen('create')}>
+        <Button
+          size='sm'
+          disabled={!canGenerate}
+          onClick={() => setOpen('create')}
+        >
           <Plus className='h-4 w-4' />
           {t('Create Code')}
         </Button>

@@ -32,6 +32,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { usePermission } from '@/hooks/use-permission'
 import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 
@@ -45,6 +46,7 @@ type DataTableBulkActionsProps = {
 
 export function DataTableBulkActions(props: DataTableBulkActionsProps) {
   const { t } = useTranslation()
+  const canDelete = usePermission('redemption', 'delete')
   const { triggerRefresh } = useRedemptions()
   const [deleteTargets, setDeleteTargets] = useState<Redemption[] | null>(null)
   const selectedRows = props.table.getFilteredSelectedRowModel().rows
@@ -107,7 +109,7 @@ export function DataTableBulkActions(props: DataTableBulkActionsProps) {
                 size='icon'
                 className='size-8'
                 aria-label={t('Delete selected redemption codes')}
-                disabled={deletion.isPending}
+                disabled={deletion.isPending || !canDelete}
                 onClick={() =>
                   setDeleteTargets(selectedRows.map((row) => row.original))
                 }

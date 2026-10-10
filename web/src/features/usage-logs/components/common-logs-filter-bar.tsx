@@ -42,6 +42,7 @@ import {
 import { useGroupLabel } from '@/context/group-names'
 import { getGroups } from '@/features/users/api'
 import { useMediaQuery } from '@/hooks'
+import { usePermission } from '@/hooks/use-permission'
 import { getUserGroups } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -125,13 +126,14 @@ export function CommonLogsFilterBar<TData>(
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
+  const canGroup = usePermission('group')
   const { isAdminView: isAdmin } = useLogsViewScope()
   const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
   const { data: adminGroups } = useQuery({
     queryKey: ['groups'],
     queryFn: async () => requireServerSuccess(await getGroups()),
-    enabled: isAdmin,
+    enabled: isAdmin && canGroup,
   })
   const { data: userGroups } = useQuery({
     queryKey: ['user-groups'],

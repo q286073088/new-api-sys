@@ -9,7 +9,9 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
@@ -161,6 +163,14 @@ func UpdateRedemption(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	canGenerate := middleware.Can(c, authz.RedemptionGenerate)
+	changesValue := statusOnly == "" && redemption.Quota != cleanRedemption.Quota
+	changesUsedCode := statusOnly != "" && (cleanRedemption.Status == common.RedemptionCodeStatusUsed || cleanRedemption.RedeemedTime != 0 || cleanRedemption.UsedUserId != 0)
+	if !canGenerate && (changesValue || changesUsedCode) {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege)})
+		return
+	}
+	fields := []string{"name", "expired_time"}
 	if statusOnly == "" {
 		if redemption.Quota <= 0 {
 			common.ApiError(c, errors.New("redemption quota must be positive"))
@@ -174,18 +184,43 @@ func UpdateRedemption(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": msg})
 			return
 		}
-		// If you add more fields, please also update redemption.Update()
 		cleanRedemption.Name = redemption.Name
 		cleanRedemption.Quota = redemption.Quota
 		cleanRedemption.ExpiredTime = redemption.ExpiredTime
+		if canGenerate {
+			fields = append(fields, "quota")
+		}
 	}
 	if statusOnly != "" {
+		if redemption.Status != common.RedemptionCodeStatusEnabled && redemption.Status != common.RedemptionCodeStatusDisabled {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
 		cleanRedemption.Status = redemption.Status
+		fields = []string{"status"}
 	}
-	err = cleanRedemption.Update()
-	if err != nil {
-		common.ApiError(c, err)
+	query := model.DB.Model(cleanRedemption)
+	if statusOnly != "" && !canGenerate {
+		// A concurrent redemption must not be reverted by a stale status edit.
+		query = query.Where("status <> ? AND redeemed_time = ? AND used_user_id = ?", common.RedemptionCodeStatusUsed, 0, 0)
+	}
+	result := query.Select(fields).Updates(cleanRedemption)
+	if result.Error != nil {
+		common.ApiError(c, result.Error)
 		return
+	}
+	if result.RowsAffected == 0 {
+		// MySQL reports zero changed rows when the submitted values already match.
+		// Reuse the conditional scope so a concurrently redeemed code still fails.
+		var matching int64
+		if err := query.Count(&matching).Error; err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if matching == 0 {
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"success": false, "message": "The redemption code changed. Reload and try again."})
+			return
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,

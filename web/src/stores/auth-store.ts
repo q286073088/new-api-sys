@@ -28,6 +28,8 @@ export type UserPermissions = {
 }
 
 export interface AuthUser {
+  roles?: { key: string; name: string; enabled: boolean }[]
+  permissions_version?: number
   has_password?: boolean
   id: number
   username: string

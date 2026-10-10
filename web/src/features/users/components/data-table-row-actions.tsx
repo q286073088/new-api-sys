@@ -22,12 +22,11 @@ import {
   Trash2,
   Power,
   PowerOff,
-  ArrowUp,
-  ArrowDown,
   KeyRound,
   ShieldAlert,
   Link2,
   CreditCard,
+  Wallet,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -47,7 +46,9 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
+import { usePermission } from '@/hooks/use-permission'
 import { handleServerError } from '@/lib/handle-server-error'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { manageUser, resetUserPasskey, resetUserTwoFA } from '../api'
 import {
@@ -59,6 +60,7 @@ import {
 import { getUserActionMessage } from '../lib'
 import type { User, ManageUserAction } from '../types'
 import { UserBindingDialog } from './dialogs/user-binding-dialog'
+import { UserQuotaDialog } from './user-quota-dialog'
 import { useUsers } from './users-provider'
 
 interface DataTableRowActionsProps {
@@ -68,11 +70,21 @@ interface DataTableRowActionsProps {
 export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const { t } = useTranslation()
   const user = row.original
+  const canWrite = usePermission('user', 'write')
+  const canAdjustQuota = usePermission('user', 'quota')
+  const canStatus = usePermission('user', 'status')
+  const canSecurity = usePermission('user', 'security')
+  const canDelete = usePermission('user', 'delete')
+  const canSubscriptions = usePermission('subscription', 'read')
+  const viewerIsRoot = useAuthStore(
+    (state) => state.auth.user?.role === USER_ROLE.ROOT
+  )
   const { setOpen, setCurrentRow, triggerRefresh } = useUsers()
   const [resetPasskeyOpen, setResetPasskeyOpen] = useState(false)
   const [resetTwoFAOpen, setResetTwoFAOpen] = useState(false)
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false)
   const [subscriptionsDialogOpen, setSubscriptionsDialogOpen] = useState(false)
+  const [quotaDialogOpen, setQuotaDialogOpen] = useState(false)
 
   const handleEdit = () => {
     setCurrentRow(user)
@@ -131,7 +143,6 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   }
 
   const isDisabled = user.status === USER_STATUS.DISABLED
-  const isAdmin = user.role >= USER_ROLE.ADMIN
   const isRoot = user.role === USER_ROLE.ROOT
 
   if (isUserDeleted(user)) {
@@ -147,6 +158,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
               variant='ghost'
               size='icon-sm'
               onClick={handleEdit}
+              disabled={!canWrite}
               aria-label={t('Edit')}
             />
           }
@@ -160,39 +172,37 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         ariaLabel={t('Open menu')}
         contentClassName='w-48'
       >
-        {isDisabled ? (
-          <DropdownMenuItem onClick={() => handleManage('enable')}>
-            {t('Enable')}
-            <DropdownMenuShortcut>
-              <Power size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        ) : (
-          <DropdownMenuItem
-            onClick={() => handleManage('disable')}
-            disabled={isRoot}
-          >
-            {t('Disable')}
-            <DropdownMenuShortcut>
-              <PowerOff size={16} />
-            </DropdownMenuShortcut>
+        {canStatus &&
+          (isDisabled ? (
+            <DropdownMenuItem onClick={() => handleManage('enable')}>
+              {t('Enable')}
+              <DropdownMenuShortcut>
+                <Power size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem
+              onClick={() => handleManage('disable')}
+              disabled={isRoot}
+            >
+              {t('Disable')}
+              <DropdownMenuShortcut>
+                <PowerOff size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+          ))}
+
+        {viewerIsRoot && !isRoot && (
+          <DropdownMenuItem onClick={handleEdit}>
+            {t('Assigned roles')}
           </DropdownMenuItem>
         )}
 
-        {isAdmin && !isRoot && (
-          <DropdownMenuItem onClick={() => handleManage('demote')}>
-            {t('Demote')}
+        {canAdjustQuota && (viewerIsRoot || user.role === USER_ROLE.USER) && (
+          <DropdownMenuItem onClick={() => setQuotaDialogOpen(true)}>
+            {t('Adjust Quota')}
             <DropdownMenuShortcut>
-              <ArrowDown size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        )}
-
-        {!isAdmin && (
-          <DropdownMenuItem onClick={() => handleManage('promote')}>
-            {t('Promote')}
-            <DropdownMenuShortcut>
-              <ArrowUp size={16} />
+              <Wallet size={16} />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
         )}
@@ -202,6 +212,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             event.preventDefault()
             setBindingDialogOpen(true)
           }}
+          disabled={!canSecurity || isRoot}
         >
           {t('Manage Bindings')}
           <DropdownMenuShortcut>
@@ -214,6 +225,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             event.preventDefault()
             setSubscriptionsDialogOpen(true)
           }}
+          disabled={!canSubscriptions}
         >
           {t('Manage Subscriptions')}
           <DropdownMenuShortcut>
@@ -228,7 +240,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             event.preventDefault()
             setResetPasskeyOpen(true)
           }}
-          disabled={isRoot}
+          disabled={isRoot || !canSecurity}
         >
           {t('Reset Passkey')}
           <DropdownMenuShortcut>
@@ -241,7 +253,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             event.preventDefault()
             setResetTwoFAOpen(true)
           }}
-          disabled={isRoot}
+          disabled={isRoot || !canSecurity}
         >
           {t('Reset 2FA')}
           <DropdownMenuShortcut>
@@ -254,7 +266,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         <DropdownMenuItem
           onClick={handleDelete}
           className='text-destructive focus:text-destructive'
-          disabled={isRoot}
+          disabled={isRoot || !canDelete}
         >
           {t('Delete')}
           <DropdownMenuShortcut>
@@ -300,6 +312,16 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         user={{ id: user.id, username: user.username }}
         onSuccess={triggerRefresh}
       />
+
+      {quotaDialogOpen && (
+        <UserQuotaDialog
+          open
+          onOpenChange={setQuotaDialogOpen}
+          userId={user.id}
+          currentQuota={user.quota}
+          onSuccess={triggerRefresh}
+        />
+      )}
     </div>
   )
 }

@@ -6,7 +6,9 @@ import (
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 
 	"github.com/gin-gonic/gin"
 )
@@ -114,6 +116,18 @@ func PreviewVendorOperation(c *gin.Context) {
 		vendorAPIError(c, err)
 		return
 	}
+	permission := authz.VendorWrite
+	if request.Action == "delete" || request.Action == "merge" {
+		permission = authz.VendorDelete
+	}
+	if !middleware.Can(c, permission) {
+		middleware.RequirePermission(permission)(c)
+		return
+	}
+	if request.Action == "merge" && !middleware.Can(c, authz.VendorWrite) {
+		middleware.RequirePermission(authz.VendorWrite)(c)
+		return
+	}
 	preview, err := model.PreviewVendorOperation(request)
 	if err != nil {
 		vendorAPIError(c, err)
@@ -126,6 +140,18 @@ func ApplyVendorOperation(c *gin.Context) {
 	var request model.VendorOperation
 	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
 		vendorAPIError(c, err)
+		return
+	}
+	permission := authz.VendorWrite
+	if request.Action == "delete" || request.Action == "merge" {
+		permission = authz.VendorDelete
+	}
+	if !middleware.Can(c, permission) {
+		middleware.RequirePermission(permission)(c)
+		return
+	}
+	if request.Action == "merge" && !middleware.Can(c, authz.VendorWrite) {
+		middleware.RequirePermission(authz.VendorWrite)(c)
 		return
 	}
 	result, err := model.ApplyVendorOperation(request)

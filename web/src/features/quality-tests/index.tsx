@@ -47,6 +47,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { usePermission } from '@/hooks/use-permission'
 import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
@@ -242,6 +243,7 @@ function ResultDetails(props: {
   onReviewed: (result: QualityResult) => void
 }) {
   const { t } = useTranslation()
+  const canReview = usePermission('quality_test', 'review')
   const result = props.result
   return (
     <div className='space-y-4'>
@@ -289,7 +291,7 @@ function ResultDetails(props: {
           {result.judge_request_id && ` / ${result.judge_request_id}`}
         </p>
       )}
-      {props.admin && (
+      {props.admin && canReview && (
         <ResultReview
           key={`${result.id}-${result.reviewed_at}`}
           result={result}
@@ -301,6 +303,8 @@ function ResultDetails(props: {
 }
 
 function QualityContent({ admin }: { admin: boolean }) {
+  const canWrite = usePermission('quality_test', 'write')
+  const canOperate = usePermission('quality_test', 'operate')
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const base = qualityBase(admin)
@@ -319,7 +323,7 @@ function QualityContent({ admin }: { admin: boolean }) {
     queryKey: ['quality-tests', 'options'],
     queryFn: () =>
       qualityGet<QualityTokenOption[]>('/api/quality-tests/options'),
-    enabled: admin,
+    enabled: admin && canWrite,
   })
   const summary = useQuery({
     queryKey: ['quality-tests', admin, 'summary', filters],
@@ -405,7 +409,7 @@ function QualityContent({ admin }: { admin: boolean }) {
           {admin && (
             <Button
               onClick={() => setEditor('new')}
-              disabled={options.isPending}
+              disabled={options.isPending || !canWrite}
             >
               <Plus className='size-4' />
               {t('Add quality test')}
@@ -413,7 +417,9 @@ function QualityContent({ admin }: { admin: boolean }) {
           )}
         </div>
       </div>
-      {admin && options.data && <QualityJudgePanel options={options.data} />}
+      {admin && canWrite && options.data && (
+        <QualityJudgePanel options={options.data} />
+      )}
       <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
         <Card>
           <CardHeader>
@@ -611,6 +617,7 @@ function QualityContent({ admin }: { admin: boolean }) {
                         size='sm'
                         variant='outline'
                         disabled={
+                          !canOperate ||
                           action.isPending ||
                           task.requested_at > 0 ||
                           latest === 'running'
@@ -624,6 +631,7 @@ function QualityContent({ admin }: { admin: boolean }) {
                       <Button
                         size='sm'
                         variant='ghost'
+                        disabled={!canWrite}
                         onClick={() => setEditor(task)}
                       >
                         {t('Edit')}
@@ -631,6 +639,7 @@ function QualityContent({ admin }: { admin: boolean }) {
                       <Button
                         size='sm'
                         variant='ghost'
+                        disabled={!canWrite}
                         onClick={() => setDeleting(task)}
                       >
                         {t('Delete')}
@@ -646,7 +655,7 @@ function QualityContent({ admin }: { admin: boolean }) {
                   <Label className='flex items-center gap-2'>
                     <Switch
                       checked={task.enabled}
-                      disabled={flags.isPending}
+                      disabled={flags.isPending || !canWrite}
                       onCheckedChange={(enabled) =>
                         flags.mutate({ id: task.id, patch: { enabled } })
                       }
@@ -656,7 +665,7 @@ function QualityContent({ admin }: { admin: boolean }) {
                   <Label className='flex items-center gap-2'>
                     <Switch
                       checked={task.public}
-                      disabled={flags.isPending}
+                      disabled={flags.isPending || !canWrite}
                       onCheckedChange={(isPublic) =>
                         flags.mutate({
                           id: task.id,
@@ -842,6 +851,7 @@ export function QualityTestSettings() {
   return <QualityContent admin />
 }
 export function QualityTestsPage() {
+  const canRead = usePermission('quality_test')
   const { t } = useTranslation()
   return (
     <SectionPageLayout>
@@ -850,7 +860,7 @@ export function QualityTestsPage() {
       </SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <div className='p-3 sm:p-4'>
-          <QualityContent admin={false} />
+          <QualityContent admin={canRead} />
         </div>
       </SectionPageLayout.Content>
     </SectionPageLayout>

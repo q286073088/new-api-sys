@@ -1,15 +1,18 @@
 package model
 
 import (
+	"context"
+
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
 
 type TopUpDetail struct {
 	TopUp
-	Username      string `json:"username"`
-	DisplayName   string `json:"display_name"`
-	CreditedQuota int64  `json:"credited_quota"`
+	Username        string `json:"username"`
+	DisplayName     string `json:"display_name"`
+	CreditedQuota   int64  `json:"credited_quota"`
+	PlatformTradeNo string `json:"platform_trade_no"`
 }
 
 type TopUpUserSummary struct {
@@ -41,8 +44,9 @@ func billableTopUpDetailScope(query *gorm.DB) *gorm.DB {
 
 func topUpDetailQuery(filter TopUpDetailFilter) (*gorm.DB, error) {
 	query := billableTopUpDetailScope(DB.Model(&TopUp{})).
-		Select("top_ups.*, users.username AS username, users.display_name AS display_name").
-		Joins("LEFT JOIN users ON users.id = top_ups.user_id")
+		Select("top_ups.*, users.username AS username, users.display_name AS display_name, COALESCE(official_payment.platform_trade_no, '') AS platform_trade_no").
+		Joins("LEFT JOIN users ON users.id = top_ups.user_id").
+		Joins("LEFT JOIN official_payment_orders AS official_payment ON official_payment.trade_no = top_ups.trade_no AND official_payment.provider = top_ups.payment_provider AND official_payment.user_id = top_ups.user_id")
 	if filter.Keyword != "" {
 		pattern, err := sanitizeLikePattern(filter.Keyword)
 		if err != nil {
@@ -50,8 +54,8 @@ func topUpDetailQuery(filter TopUpDetailFilter) (*gorm.DB, error) {
 		}
 		likePattern := "%" + pattern + "%"
 		query = query.Where(
-			"(top_ups.trade_no LIKE ? ESCAPE '!' OR users.username LIKE ? ESCAPE '!' OR users.display_name LIKE ? ESCAPE '!')",
-			likePattern, likePattern, likePattern,
+			"(top_ups.trade_no LIKE ? ESCAPE '!' OR official_payment.platform_trade_no LIKE ? ESCAPE '!' OR users.username LIKE ? ESCAPE '!' OR users.display_name LIKE ? ESCAPE '!')",
+			likePattern, likePattern, likePattern, likePattern,
 		)
 	}
 	if filter.Status != "" {
@@ -88,11 +92,30 @@ func GetTopUpDetails(filter TopUpDetailFilter, page *common.PageInfo) ([]TopUpDe
 	return items, total, nil
 }
 
+// GetTopUpDetailsForExport fixes membership and values with a single SELECT.
+// Separate count queries or live pagination can duplicate or omit financial rows.
+func GetTopUpDetailsForExport(ctx context.Context, filter TopUpDetailFilter) ([]TopUpDetail, error) {
+	query, err := topUpDetailQuery(filter)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]TopUpDetail, 0)
+	if err := query.WithContext(ctx).Order("top_ups.id DESC").Find(&items).Error; err != nil {
+		return nil, err
+	}
+	for i := range items {
+		items[i].CreditedQuota = creditedQuotaOrZero(&items[i].TopUp)
+	}
+	return items, nil
+}
+
 func GetTopUpDetail(id int) (*TopUpDetail, error) {
+	query, err := topUpDetailQuery(TopUpDetailFilter{})
+	if err != nil {
+		return nil, err
+	}
 	var item TopUpDetail
-	err := billableTopUpDetailScope(DB.Model(&TopUp{})).
-		Select("top_ups.*, users.username AS username, users.display_name AS display_name").
-		Joins("LEFT JOIN users ON users.id = top_ups.user_id").
+	err = query.
 		Where("top_ups.id = ?", id).
 		Scan(&item).Error
 	if err != nil {

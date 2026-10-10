@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -337,7 +338,15 @@ func Register(c *gin.Context) {
 func GetAllUsers(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	sortOptions := model.NewUserSortOptions(c.Query("sort_by"), c.Query("sort_order"))
-	users, total, err := model.GetAllUsers(pageInfo, sortOptions)
+	var users []*model.User
+	var total int64
+	var err error
+	if c.GetInt("role") == common.RoleRootUser {
+		users, total, err = model.GetAllUsers(pageInfo, sortOptions)
+	} else {
+		role := common.RoleCommonUser
+		users, total, err = model.SearchUsers("", "", &role, nil, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -367,6 +376,15 @@ func SearchUsers(c *gin.Context) {
 	}
 	pageInfo := common.GetPageQuery(c)
 	sortOptions := model.NewUserSortOptions(c.Query("sort_by"), c.Query("sort_order"))
+	if c.GetInt("role") != common.RoleRootUser {
+		if role != nil && *role != common.RoleCommonUser {
+			pageInfo.SetItems([]*model.User{})
+			common.ApiSuccess(c, pageInfo)
+			return
+		}
+		commonRole := common.RoleCommonUser
+		role = &commonRole
+	}
 	users, total, err := model.SearchUsers(keyword, group, role, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
 	if err != nil {
 		common.ApiError(c, err)
@@ -469,13 +487,18 @@ func GetSelf(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	responseData := buildSelfUserData(user)
-	// The authenticated role is loaded from GetUserCache. It should equal the
-	// row role, but use it for capabilities so GetSelf and login/refresh remain
-	// consistent with the authorization decision made for this request.
-	permissions := calculateUserPermissions(userRole)
-	permissions["admin_permissions"] = authz.Capabilities(id, userRole)
-	responseData["permissions"] = permissions
+	var subject *authz.Subject
+	if value, ok := c.Get("authorization_subject"); ok {
+		subject, _ = value.(*authz.Subject)
+	}
+	if subject == nil {
+		subject, err = authz.Resolve(id, userRole)
+		if err != nil {
+			authorizationError(c, err)
+			return
+		}
+	}
+	responseData := buildSelfUserData(user, subject)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -488,38 +511,50 @@ func GetSelf(c *gin.Context) {
 // buildSelfUserData is the single safe dashboard-user DTO used by GetSelf,
 // login and refresh. It intentionally excludes password, management PAT and
 // administrator-only remarks.
-func buildSelfUserData(user *model.User) map[string]any {
+func buildSelfUserData(user *model.User, resolved ...*authz.Subject) map[string]any {
 	userSetting := user.GetSetting()
 	permissions := calculateUserPermissions(user.Role)
-	permissions["admin_permissions"] = authz.Capabilities(user.Id, user.Role)
+	var subject *authz.Subject
+	if len(resolved) > 0 {
+		subject = resolved[0]
+	}
+	if subject == nil {
+		subject, _ = authz.Resolve(user.Id, user.Role)
+	}
+	if subject == nil {
+		subject = &authz.Subject{Roles: []authz.RoleSummary{}, Permissions: authz.Capabilities(user.Id, common.RoleCommonUser)}
+	}
+	permissions["admin_permissions"] = subject.Permissions
 	return map[string]any{
-		"id":                user.Id,
-		"username":          user.Username,
-		"display_name":      user.DisplayName,
-		"has_password":      user.HasPassword,
-		"role":              user.Role,
-		"status":            user.Status,
-		"email":             user.Email,
-		"github_id":         user.GitHubId,
-		"discord_id":        user.DiscordId,
-		"oidc_id":           user.OidcId,
-		"wechat_id":         user.WeChatId,
-		"telegram_id":       user.TelegramId,
-		"group":             user.Group,
-		"quota":             user.Quota,
-		"used_quota":        user.UsedQuota,
-		"request_count":     user.RequestCount,
-		"aff_code":          user.AffCode,
-		"aff_count":         user.AffCount,
-		"aff_quota":         user.AffQuota,
-		"aff_history_quota": user.AffHistoryQuota,
-		"inviter_id":        user.InviterId,
-		"linux_do_id":       user.LinuxDOId,
-		"setting":           user.Setting,
-		"stripe_customer":   user.StripeCustomer,
-		"sidebar_modules":   userSetting.SidebarModules, // 正确提取sidebar_modules字段
-		"invoice_allowed":   setting.GetInvoiceSetting().Allows(user.Id),
-		"permissions":       permissions,
+		"roles":               subject.Roles,
+		"permissions_version": subject.Version,
+		"id":                  user.Id,
+		"username":            user.Username,
+		"display_name":        user.DisplayName,
+		"has_password":        user.HasPassword,
+		"role":                user.Role,
+		"status":              user.Status,
+		"email":               user.Email,
+		"github_id":           user.GitHubId,
+		"discord_id":          user.DiscordId,
+		"oidc_id":             user.OidcId,
+		"wechat_id":           user.WeChatId,
+		"telegram_id":         user.TelegramId,
+		"group":               user.Group,
+		"quota":               user.Quota,
+		"used_quota":          user.UsedQuota,
+		"request_count":       user.RequestCount,
+		"aff_code":            user.AffCode,
+		"aff_count":           user.AffCount,
+		"aff_quota":           user.AffQuota,
+		"aff_history_quota":   user.AffHistoryQuota,
+		"inviter_id":          user.InviterId,
+		"linux_do_id":         user.LinuxDOId,
+		"setting":             user.Setting,
+		"stripe_customer":     user.StripeCustomer,
+		"sidebar_modules":     userSetting.SidebarModules, // 正确提取sidebar_modules字段
+		"invoice_allowed":     setting.GetInvoiceSetting().Allows(user.Id),
+		"permissions":         permissions,
 	}
 }
 
@@ -650,11 +685,16 @@ func GetUserModels(c *gin.Context) {
 func UpdateUser(c *gin.Context) {
 	var updatedUser struct {
 		model.User
-		NewInviterID *int `json:"inviter_id"`
+		NewInviterID      *int            `json:"inviter_id"`
+		LegacyPermissions json.RawMessage `json:"admin_permissions"`
 	}
 	err := common.DecodeJson(c.Request.Body, &updatedUser)
 	if err != nil || updatedUser.Id == 0 {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	if len(updatedUser.LegacyPermissions) > 0 {
+		authorizationError(c, authz.ErrPersonalPermissions)
 		return
 	}
 	updatedUser.Username = strings.TrimSpace(updatedUser.Username)
@@ -662,7 +702,7 @@ func UpdateUser(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
-	if err := common.Validate.StructExcept(&updatedUser, "Password"); err != nil {
+	if err := common.Validate.StructExcept(&updatedUser.User, "Password"); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
 		return
 	}
@@ -682,7 +722,14 @@ func UpdateUser(c *gin.Context) {
 		return
 	}
 	updatePassword := updatedUser.Password != ""
-	authzTouched := false
+	if updatePassword && !middleware.Can(c, authz.UserSecurity) {
+		middleware.RequirePermission(authz.UserSecurity)(c)
+		return
+	}
+	if updatedUser.NewInviterID != nil && *updatedUser.NewInviterID != originUser.InviterId && !middleware.Can(c, authz.UserQuota) {
+		middleware.RequirePermission(authz.UserQuota)(c)
+		return
+	}
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
 		if updatedUser.NewInviterID != nil {
 			if err := model.SetUserInviter(tx, updatedUser.Id, *updatedUser.NewInviterID); err != nil {
@@ -692,19 +739,12 @@ func UpdateUser(c *gin.Context) {
 		if err := updatedUser.EditWithTx(tx, updatePassword); err != nil {
 			return err
 		}
-		touched, err := updateAdminPermissionsForUserInTx(c, tx, updatedUser.Id, originUser.Role, updatedUser.AdminPermissions)
-		authzTouched = touched
-		return err
+		return nil
 	}); err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	if authzTouched {
-		if err := authz.ReloadPolicy(); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	}
+
 	if updatedUser.AuthVersion > originUser.AuthVersion {
 		if _, err := model.RevokeAllUserSessions(updatedUser.Id, "admin_user_update"); err != nil {
 			common.ApiError(c, err)
@@ -978,14 +1018,25 @@ func DeleteSelf(c *gin.Context) {
 }
 
 func CreateUser(c *gin.Context) {
-	var user model.User
+	var user struct {
+		model.User
+		LegacyPermissions json.RawMessage `json:"admin_permissions"`
+	}
 	err := common.DecodeJson(c.Request.Body, &user)
+	if len(user.LegacyPermissions) > 0 {
+		authorizationError(c, authz.ErrPersonalPermissions)
+		return
+	}
+	if user.Role >= common.RoleAdminUser {
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"success": false, "code": "AUTHZ_ROLES_REQUIRED", "message": "Create the account first, then explicitly assign staff roles."})
+		return
+	}
 	user.Username = strings.TrimSpace(user.Username)
 	if err != nil || user.Username == "" || user.Password == "" {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
-	if err := common.Validate.Struct(&user); err != nil {
+	if err := common.Validate.Struct(&user.User); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
 		return
 	}
@@ -1002,26 +1053,18 @@ func CreateUser(c *gin.Context) {
 		Username:    user.Username,
 		Password:    user.Password,
 		DisplayName: user.DisplayName,
-		Role:        user.Role, // 保持管理员设置的角色
+		Role:        common.RoleCommonUser,
 	}
-	authzTouched := false
 	if err := model.DB.Transaction(func(tx *gorm.DB) error {
 		if err := cleanUser.InsertWithTx(tx, 0); err != nil {
 			return err
 		}
-		touched, err := updateAdminPermissionsForUserInTx(c, tx, cleanUser.Id, cleanUser.Role, user.AdminPermissions)
-		authzTouched = touched
-		return err
+		return nil
 	}); err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	if authzTouched {
-		if err := authz.ReloadPolicy(); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	}
+
 	cleanUser.FinishInsert(0)
 
 	recordManageAuditFor(c, cleanUser.Id, "user.create", map[string]any{
@@ -1033,22 +1076,6 @@ func CreateUser(c *gin.Context) {
 		"message": "",
 	})
 	return
-}
-
-func updateAdminPermissionsForUserInTx(c *gin.Context, tx *gorm.DB, userID int, userRole int, permissions map[string]map[string]bool) (bool, error) {
-	if permissions == nil {
-		if userRole < common.RoleAdminUser && c.GetInt("role") == common.RoleRootUser {
-			return true, authz.ClearUserAuthorizationInTx(tx, userID)
-		}
-		return false, nil
-	}
-	if c.GetInt("role") != common.RoleRootUser {
-		return false, fmt.Errorf("only root can update admin permissions")
-	}
-	if userRole < common.RoleAdminUser {
-		return true, authz.ClearUserAuthorizationInTx(tx, userID)
-	}
-	return true, authz.SetUserPermissionsInTx(tx, userID, permissions)
 }
 
 type ManageRequest struct {
@@ -1070,8 +1097,27 @@ func ManageUser(c *gin.Context) {
 		return
 	}
 	if req.Action == "add_quota" {
+		if !middleware.Can(c, authz.UserQuota) {
+			middleware.RequirePermission(authz.UserQuota)(c)
+			return
+		}
 		manageUserQuota(c, req)
 		return
+	}
+	switch req.Action {
+	case "promote", "demote":
+		c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"success": false, "code": "AUTHZ_ROLES_REQUIRED", "message": "Assign or remove staff roles through role management."})
+		return
+	case "enable", "disable":
+		if !middleware.Can(c, authz.UserStatus) {
+			middleware.RequirePermission(authz.UserStatus)(c)
+			return
+		}
+	case "delete":
+		if !middleware.Can(c, authz.UserDelete) {
+			middleware.RequirePermission(authz.UserDelete)(c)
+			return
+		}
 	}
 	user := model.User{
 		Id: req.Id,
@@ -1123,59 +1169,16 @@ func ManageUser(c *gin.Context) {
 			"message": "",
 		})
 		return
-	case "promote":
-		if myRole != common.RoleRootUser {
-			common.ApiErrorI18n(c, i18n.MsgUserAdminCannotPromote)
-			return
-		}
-		if user.Role >= common.RoleAdminUser {
-			common.ApiErrorI18n(c, i18n.MsgUserAlreadyAdmin)
-			return
-		}
-		user.Role = common.RoleAdminUser
-	case "demote":
-		if user.Role == common.RoleRootUser {
-			common.ApiErrorI18n(c, i18n.MsgUserCannotDemoteRootUser)
-			return
-		}
-		if user.Role == common.RoleCommonUser {
-			common.ApiErrorI18n(c, i18n.MsgUserAlreadyCommon)
-			return
-		}
-		user.Role = common.RoleCommonUser
 	default:
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
 
-	if req.Action == "demote" {
-		if err := model.DB.Transaction(func(tx *gorm.DB) error {
-			if err := user.UpdateWithTx(tx, false); err != nil {
-				return err
-			}
-			return authz.ClearUserAuthorizationInTx(tx, user.Id)
-		}); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if err := authz.ReloadPolicy(); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if err := model.PublishUserAuthCache(user.Id); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if _, err := model.RevokeAllUserSessions(user.Id, "admin_demote"); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	} else {
-		if err := user.Update(false); err != nil {
-			common.ApiError(c, err)
-			return
-		}
+	if err := user.Update(false); err != nil {
+		common.ApiError(c, err)
+		return
 	}
+
 	// Update/UpdateWithTx has already published the new user hash and revoked
 	// browser sessions exactly once. Only PAT/relay token caches still need an
 	// explicit invalidation; deleting the user hash here would discard the
@@ -1381,9 +1384,12 @@ func UpdateUserSetting(c *gin.Context) {
 		return
 	}
 	existingSettings := user.GetSetting()
-	upstreamModelUpdateNotifyEnabled := existingSettings.UpstreamModelUpdateNotifyEnabled
-	if user.Role >= common.RoleAdminUser && req.UpstreamModelUpdateNotifyEnabled != nil {
-		upstreamModelUpdateNotifyEnabled = *req.UpstreamModelUpdateNotifyEnabled
+	upstreamModelUpdateNotifyEnabled := false
+	if middleware.Can(c, authz.ChannelRead) {
+		upstreamModelUpdateNotifyEnabled = existingSettings.UpstreamModelUpdateNotifyEnabled
+		if req.UpstreamModelUpdateNotifyEnabled != nil {
+			upstreamModelUpdateNotifyEnabled = *req.UpstreamModelUpdateNotifyEnabled
+		}
 	}
 
 	// 构建设置

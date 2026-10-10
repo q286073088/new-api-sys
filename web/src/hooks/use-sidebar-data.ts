@@ -44,6 +44,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
 import { useQualityTests } from '@/features/quality-tests/api'
+import { hasPermission } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -80,7 +81,8 @@ export function useSidebarData(): SidebarData {
         id: 'general',
         title: t('General'),
         items: [
-          ...(quality.data?.length
+          ...(quality.data?.length ||
+          hasPermission(user, 'quality_test', 'read')
             ? [
                 {
                   title: t('Model quality tests'),
@@ -159,13 +161,24 @@ export function useSidebarData(): SidebarData {
         title: t('Admin'),
         items: [
           {
+            title: t('Role management'),
+            url: '/roles',
+            icon: ShieldCheck,
+            requiredRole: ROLE.SUPER_ADMIN,
+          },
+          {
+            title: t('Business Report'),
+            url: '/dashboard/business',
+            icon: ReceiptText,
+          },
+          {
             title: t('Channels'),
             url: '/channels',
             icon: Radio,
           },
           {
             title: t('Models'),
-            url: '/models/metadata',
+            url: '/models',
             icon: Box,
           },
           {

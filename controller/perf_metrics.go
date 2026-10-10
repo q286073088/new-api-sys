@@ -4,9 +4,10 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -40,7 +41,7 @@ func GetPerfMetricsSummary(c *gin.Context) {
 // perfMetricsVisibleGroups mirrors pricing visibility for per-group results:
 // visitors and users only see groups they can use, administrators see all.
 func perfMetricsVisibleGroups(c *gin.Context) []string {
-	if c.GetInt("role") >= common.RoleAdminUser {
+	if middleware.Can(c, authz.StatisticsRead) {
 		return append(lo.Keys(ratio_setting.GetGroupRatioCopy()), "auto")
 	}
 	return append(lo.Keys(service.GetUserUsableGroups(c.GetString("group"))), "auto")

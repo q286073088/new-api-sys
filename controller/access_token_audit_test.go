@@ -37,7 +37,7 @@ func setupAccessTokenAudit(t *testing.T) (*model.User, string) {
 	previousRedis := common.RedisEnabled
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.Log{}, &model.AuditLog{}, &model.CasbinRule{}, &model.AuthzRole{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.Log{}, &model.AuditLog{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthzUserRole{}, &model.AuthzState{}))
 	model.DB, model.LOG_DB = db, db
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	common.RedisEnabled = false
@@ -210,7 +210,7 @@ func TestAuditIsolationVisibilityAndFailureContracts(t *testing.T) {
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload), "audit metadata must be a JSON object, not an encoded string")
 	require.Len(t, payload.Data.Items, 1)
 	assert.Contains(t, payload.Data.Items[0].Other, "op")
-	require.NoError(t, authz.SetUserPermissions(user.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: true}}))
+	grantControllerRole(t, user.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: true}})
 	response = auditRequest(router, "GET", "/api/audit?category=security", pat)
 	assert.Contains(t, response.Body.String(), "admin_info")
 	assert.NotContains(t, response.Body.String(), "root-only")
@@ -260,9 +260,11 @@ func TestAuditRoleVisibilityAndPermissions(t *testing.T) {
 	for _, credential := range []string{pat, jwt} {
 		assert.Equal(t, http.StatusForbidden, auditRequest(router, "GET", "/api/audit", credential).Code)
 	}
-	require.NoError(t, model.DB.Transaction(func(tx *gorm.DB) error {
-		return authz.SetUserPermissionsInTx(tx, admin.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: true}})
-	}))
+	grantControllerRole(t, admin.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: true}})
+	assert.Equal(t, http.StatusUnauthorized, auditRequest(router, "GET", "/api/audit", jwt).Code)
+	bundle, err := service.CreateLoginSession(admin.Id, "password", "127.0.0.1", "audit-test")
+	require.NoError(t, err)
+	jwt = bundle.AccessToken
 	require.NoError(t, authz.ReloadPolicy())
 	for _, credential := range []string{pat, jwt} {
 		for _, endpoint := range []string{"/api/audit", "/api/audit/self"} {
@@ -295,11 +297,10 @@ func TestAuditRoleVisibilityAndPermissions(t *testing.T) {
 	rootAll := auditRequest(router, "GET", "/api/audit?category=security", rootToken)
 	assert.Contains(t, rootAll.Body.String(), `"total":7`)
 	assert.Contains(t, rootAll.Body.String(), "root-only")
-	require.NoError(t, authz.SetUserPermissions(admin.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: false}}))
-	for _, credential := range []string{pat, jwt} {
-		assert.Equal(t, http.StatusForbidden, auditRequest(router, "GET", "/api/audit", credential).Code)
-		assert.Equal(t, http.StatusOK, auditRequest(router, "GET", "/api/audit/self", credential).Code)
-	}
+	grantControllerRole(t, admin.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: false}})
+	assert.Equal(t, http.StatusForbidden, auditRequest(router, "GET", "/api/audit", pat).Code)
+	assert.Equal(t, http.StatusOK, auditRequest(router, "GET", "/api/audit/self", pat).Code)
+	assert.Equal(t, http.StatusUnauthorized, auditRequest(router, "GET", "/api/audit/self", jwt).Code)
 }
 
 func TestAuditRoleSnapshotSurvivesActorChanges(t *testing.T) {
@@ -440,6 +441,12 @@ func newAuditTestDatabase(t *testing.T, kind, dsn string) (*gorm.DB, string) {
 		path := t.TempDir() + "/audit.db"
 		db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
 		require.NoError(t, err)
+		t.Cleanup(func() {
+			connection, err := db.DB()
+			if err == nil {
+				_ = connection.Close()
+			}
+		})
 		return db, path
 	}
 	require.NotEmpty(t, dsn)
@@ -683,6 +690,13 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 					for range 2 {
 						require.NoError(t, model.InitDB())
 						require.NoError(t, model.InitLogDB())
+						opened := model.DB
+						t.Cleanup(func() {
+							connection, err := opened.DB()
+							if err == nil {
+								_ = connection.Close()
+							}
+						})
 					}
 					if !upgrade {
 						require.NoError(t, db.Create(&model.User{Username: "fresh-owner", Password: "placeholder", AffCode: "fresh-aff"}).Error)
@@ -738,17 +752,13 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 					verifyAuditJSONStorage(t)
 					require.NoError(t, authz.Init(model.DB))
 					assert.False(t, authz.Can(1, common.RoleAdminUser, authz.AuditRead))
-					require.NoError(t, model.DB.Transaction(func(tx *gorm.DB) error {
-						return authz.SetUserPermissionsInTx(tx, 1, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: true}})
-					}))
+					grantControllerRole(t, 1, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: true}})
 					require.NoError(t, authz.ReloadPolicy())
 					assert.True(t, authz.Can(1, common.RoleAdminUser, authz.AuditRead))
 					require.NoError(t, authz.Init(model.DB))
 					require.NoError(t, authz.Init(model.DB))
 					assert.True(t, authz.Can(1, common.RoleAdminUser, authz.AuditRead))
-					require.NoError(t, model.DB.Transaction(func(tx *gorm.DB) error {
-						return authz.SetUserPermissionsInTx(tx, 1, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: false}})
-					}))
+					grantControllerRole(t, 1, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: false}})
 					require.NoError(t, authz.ReloadPolicy())
 					assert.False(t, authz.Can(1, common.RoleAdminUser, authz.AuditRead))
 					assert.True(t, authz.Can(1, common.RoleRootUser, authz.AuditRead))

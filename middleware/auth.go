@@ -67,6 +67,19 @@ func authHelper(c *gin.Context, minRole int) {
 		return
 	}
 	setDashboardAuthContext(c, user, identity, useAccessToken)
+	if user.Role >= common.RoleAdminUser {
+		subject, err := authz.Resolve(user.Id, user.Role)
+		if err != nil {
+			c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"success": false, "code": "AUTHZ_UNAVAILABLE", "message": authz.ErrUnavailable.Error()})
+			return
+		}
+		if !useAccessToken && identity.UserAuthVersion < subject.AuthVersion {
+			writeDashboardAuthError(c, service.ErrLoginSessionRevoked)
+			return
+		}
+		c.Set("authorization_subject", subject)
+		c.Header("X-Permissions-Version", strconv.FormatInt(subject.Version, 10))
+	}
 
 	// 管理/root 写操作审计兜底：内聚在鉴权链路里，保证任何经过 AdminAuth/RootAuth
 	// 的写接口都会自动留痕（无需在路由上单独挂审计中间件，避免漏挂）。
@@ -180,9 +193,11 @@ func classifyDashboardCredential(c *gin.Context) (*model.UserBase, service.AuthI
 		return nil, service.AuthIdentity{}, dashboardCredentialUnmatched, nil
 	}
 	beginAccessTokenAudit(c, patUser, raw)
-	user, err := model.GetUserCache(patUser.Id)
-	if err != nil {
-		return nil, service.AuthIdentity{}, dashboardCredentialPAT, err
+	// ValidateAccessToken already read the primary database. Reusing that row
+	// prevents a stale user cache from restoring an old role or enabled status.
+	user := patUser.ToBaseUser()
+	if user.Status != common.UserStatusEnabled {
+		return nil, service.AuthIdentity{}, dashboardCredentialPAT, service.ErrLoginSessionRevoked
 	}
 	return user, service.AuthIdentity{UserID: user.Id, UserAuthVersion: user.AuthVersion}, dashboardCredentialPAT, nil
 }
@@ -235,9 +250,7 @@ func writeDashboardAuthError(c *gin.Context, err error) {
 
 func RequirePermission(permission authz.Permission) func(c *gin.Context) {
 	return func(c *gin.Context) {
-		role := c.GetInt("role")
-		userID := c.GetInt("id")
-		if authz.Can(userID, role, permission) {
+		if Can(c, permission) {
 			c.Next()
 			return
 		}
@@ -246,6 +259,36 @@ func RequirePermission(permission authz.Permission) func(c *gin.Context) {
 			"message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege),
 		})
 		c.Abort()
+	}
+}
+
+func Can(c *gin.Context, permission authz.Permission) bool {
+	if value, ok := c.Get("authorization_subject"); ok {
+		if subject, ok := value.(*authz.Subject); ok {
+			return subject.Can(permission)
+		}
+	}
+	// Shared owner/administrator routes may use TryUserAuth rather than AdminAuth.
+	subject, err := authz.Resolve(c.GetInt("id"), c.GetInt("role"))
+	if err != nil {
+		return false
+	}
+	if identity, ok := GetSessionAuthIdentity(c); ok && identity.UserAuthVersion < subject.AuthVersion {
+		return false
+	}
+	c.Set("authorization_subject", subject)
+	return subject.Can(permission)
+}
+
+func RequireAnyPermission(permissions ...authz.Permission) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		for _, permission := range permissions {
+			if Can(c, permission) {
+				c.Next()
+				return
+			}
+		}
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "code": "AUTH_INSUFFICIENT_PRIVILEGE", "message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege)})
 	}
 }
 
@@ -575,7 +618,9 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 		}
 	}
 	if len(parts) > 1 {
-		if model.IsAdmin(token.UserId) {
+		var operator model.User
+		err := model.DB.Select("id", "role", "status").First(&operator, token.UserId).Error
+		if err == nil && operator.Status == common.UserStatusEnabled && authz.Can(operator.Id, operator.Role, authz.ChannelOperate) {
 			id, err := strconv.Atoi(parts[1])
 			if err != nil {
 				abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidChannelId))
@@ -589,8 +634,8 @@ func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) e
 			})
 		} else {
 			c.Header("specific_channel_version", "701e3ae1dc3f7975556d354e0675168d004891c8")
-			abortWithOpenAiMessage(c, http.StatusForbidden, "普通用户不支持指定渠道")
-			return fmt.Errorf("普通用户不支持指定渠道")
+			abortWithOpenAiMessage(c, http.StatusForbidden, common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege))
+			return fmt.Errorf("specific channel selection requires channel.operate")
 		}
 	}
 	return nil

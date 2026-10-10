@@ -7,7 +7,9 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service/authz"
 
 	"github.com/gin-gonic/gin"
 )
@@ -210,6 +212,10 @@ func DeleteModelMeta(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Model pricing is managed by a super administrator."})
 		return
 	}
+	if removeFromChannels && !middleware.Can(c, authz.ChannelWrite) {
+		middleware.RequirePermission(authz.ChannelWrite)(c)
+		return
+	}
 	result, err := model.DeleteModelMetadata([]int{id}, removeFromChannels, removePricing)
 	if err != nil {
 		common.ApiError(c, err)
@@ -231,6 +237,10 @@ func BatchDeleteModelMeta(c *gin.Context) {
 	}
 	if request.RemovePricing && c.GetInt("role") != common.RoleRootUser {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Model pricing is managed by a super administrator."})
+		return
+	}
+	if request.RemoveFromChannels && !middleware.Can(c, authz.ChannelWrite) {
+		middleware.RequirePermission(authz.ChannelWrite)(c)
 		return
 	}
 	result, err := model.DeleteModelMetadata(request.ModelIDs, request.RemoveFromChannels, request.RemovePricing)

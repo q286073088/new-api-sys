@@ -67,7 +67,7 @@ func setupManageUserTestDB(t *testing.T) *gorm.DB {
 			}
 		}
 	})
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.TopUp{}, &model.ReferralReward{}, &model.EmailNotification{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthzUserRole{}, &model.AuthzState{}, &model.TopUp{}, &model.ReferralReward{}, &model.EmailNotification{}))
 	require.NoError(t, logDB.AutoMigrate(&model.Log{}, &model.AuditLog{}))
 	versionQuery := "SELECT version()"
 	if dialect == "sqlite" {
@@ -113,6 +113,9 @@ func TestUserEmailRecipientsAndAuthorization(t *testing.T) {
 			pat := "email-test-token"
 			operator := model.User{Id: 9999, Username: "mail-operator", Role: tc.role, Status: common.UserStatusEnabled, AuthVersion: 1, AccessToken: &pat}
 			require.NoError(t, db.Create(&operator).Error)
+			if operator.Role == common.RoleAdminUser {
+				grantControllerRole(t, operator.Id, authz.PermissionsMap{"user": {"email": true}})
+			}
 			for _, user := range []model.User{
 				{Id: 2, Username: "recipient", Role: common.RoleCommonUser, Email: "recipient@example.test"},
 				{Id: 3, Username: "no-email", Role: common.RoleCommonUser},
@@ -292,50 +295,17 @@ func TestManageUserDisableAdvancesAuthVersionOnceAndRevokesSession(t *testing.T)
 	assert.Equal(t, model.UserSessionStatusRevoked, session.Status)
 }
 
-func TestManageUserDemoteAdvancesAuthVersionAndRevokesSessionsOnce(t *testing.T) {
+func TestManageUserRejectsLegacyRolePromotion(t *testing.T) {
 	db := setupManageUserTestDB(t)
-	previousMaster := common.IsMasterNode
-	common.IsMasterNode = false
-	t.Cleanup(func() { common.IsMasterNode = previousMaster })
-	require.NoError(t, authz.Init(db))
-
-	now := time.Now().Unix()
-	user := model.User{
-		Username: "managed-demote-user", Password: "password", Role: common.RoleAdminUser,
-		Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1,
-	}
+	user := model.User{Username: "managed-staff", Role: common.RoleAdminUser, AuthVersion: 1}
 	require.NoError(t, db.Create(&user).Error)
-	for _, sid := range []string{"managed-demote-session-one", "managed-demote-session-two"} {
-		require.NoError(t, db.Create(&model.UserSession{
-			SID: sid, UserID: user.Id, Version: 1, UserAuthVersion: 1,
-			Status: model.UserSessionStatusActive, RefreshHash: "refresh-" + sid, LoginMethod: "password",
-			LastActiveAt: now, ExpiresAt: now + 3600,
-		}).Error)
+	for _, action := range []string{"promote", "demote"} {
+		response := performManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":%q}`, user.Id, action))
+		assert.Equal(t, http.StatusBadRequest, response.Code)
 	}
-
-	sessionUpdateCount := 0
-	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:count_demote_session_updates", func(tx *gorm.DB) {
-		if tx.Statement != nil && tx.Statement.Table == "user_sessions" {
-			sessionUpdateCount++
-		}
-	}))
-
-	recorder := performManageUserRequest(t, fmt.Sprintf(`{"id":%d,"action":"demote"}`, user.Id))
-	assert.Equal(t, http.StatusOK, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), `"success":true`)
-
-	var updated model.User
-	require.NoError(t, db.First(&updated, user.Id).Error)
-	assert.Equal(t, common.RoleCommonUser, updated.Role)
-	assert.EqualValues(t, 2, updated.AuthVersion)
-	var sessions []model.UserSession
-	require.NoError(t, db.Where("user_id = ?", user.Id).Order("sid asc").Find(&sessions).Error)
-	require.Len(t, sessions, 2)
-	for _, session := range sessions {
-		assert.Equal(t, model.UserSessionStatusRevoked, session.Status)
-		assert.Equal(t, "admin_demote", session.RevokedReason)
-	}
-	assert.Equal(t, 1, sessionUpdateCount)
+	require.NoError(t, db.First(&user, user.Id).Error)
+	assert.Equal(t, common.RoleAdminUser, user.Role)
+	assert.EqualValues(t, 1, user.AuthVersion)
 }
 
 func TestManageUserDeleteReturnsImmediatelyAndUnknownActionFails(t *testing.T) {
@@ -371,6 +341,9 @@ func createQuotaTestOperator(t *testing.T, db *gorm.DB, role int) model.User {
 	}
 	operator := model.User{Id: 9999, Username: "root-operator", Role: role, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "root-operator-aff"}
 	require.NoError(t, db.Create(&operator).Error)
+	if role == common.RoleAdminUser {
+		grantControllerRole(t, operator.Id, authz.PermissionsMap{"user": {"quota": true}})
+	}
 	return operator
 }
 
@@ -425,6 +398,7 @@ func TestManageUserQuotaRecordsTopupAndAudit(t *testing.T) {
 			expectedParams := model.AuditFields{"target_user_id": user.Id, "target_username": user.Username, "mode": tc.mode, "requested_quota": tc.value, "from": 1000, "to": tc.wantQuota}
 			if tc.mode != "override" {
 				expectedParams["quota"] = tc.value
+				expectedParams["gift"] = false
 			}
 			expected, err := common.Marshal(expectedParams)
 			require.NoError(t, err)

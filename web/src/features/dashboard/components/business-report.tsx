@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Download, RefreshCw } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -19,7 +19,9 @@ import {
   formatReportMoney as money,
   type WeeklyTrendPoint,
 } from '@/features/dashboard/lib/business-report'
+import { usePermission } from '@/hooks/use-permission'
 import { api } from '@/lib/api'
+import { downloadBlob } from '@/lib/download'
 import { formatNumber } from '@/lib/format'
 
 type TrendPoint = {
@@ -101,6 +103,7 @@ function getRange(
 
 export function BusinessReport() {
   const { t } = useTranslation()
+  const canExport = usePermission('business_report', 'export')
   const today = useMemo(() => getShanghaiDate(), [])
   const [rangePreset, setRangePreset] = useState<RangePreset>('last-30-days')
   const [customStart, setCustomStart] = useState(() => shiftDate(today, -29))
@@ -115,6 +118,18 @@ export function BusinessReport() {
     start: range.start,
     end: range.end,
   }).toString()
+  const exportReport = useMutation({
+    mutationFn: async () => {
+      const response = await api.get(
+        `/api/dashboard/business-report/export?${queryString}`,
+        { responseType: 'blob' }
+      )
+      downloadBlob(
+        response.data,
+        `business-report-${range.start}-${range.end}.csv`
+      )
+    },
+  })
   const query = useQuery({
     queryKey: ['business-report', range.start, range.end],
     queryFn: async () =>
@@ -167,7 +182,6 @@ export function BusinessReport() {
       true,
     ],
   ]
-  const exportUrl = `/api/dashboard/business-report/export?${queryString}`
 
   return (
     <div className='space-y-4'>
@@ -181,7 +195,8 @@ export function BusinessReport() {
         <Button
           variant='outline'
           size='sm'
-          onClick={() => window.open(exportUrl, '_blank')}
+          disabled={!canExport || exportReport.isPending}
+          onClick={() => exportReport.mutate()}
         >
           <Download className='size-4' />
           {t('Export CSV')}

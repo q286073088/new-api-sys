@@ -92,9 +92,16 @@ beforeEach(() => {
   })
   pages = [users]
   vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined)
-  useAuthStore
-    .getState()
-    .auth.setUser({ id: 50, username: 'operator', role: 10 })
+  useAuthStore.getState().auth.setUser({
+    id: 50,
+    username: 'operator',
+    role: 10,
+    permissions: {
+      admin_permissions: {
+        user: { read: true, email: true, status: true, delete: true },
+      },
+    },
+  })
   vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
     if (url === '/api/group/') {
       return { data: { success: true, data: ['default'] } }
