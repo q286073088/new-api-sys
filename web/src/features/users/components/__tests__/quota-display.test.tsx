@@ -254,7 +254,10 @@ function UsersPage() {
   )
 }
 
-async function renderUsersList(emptyInvitation = false) {
+async function renderUsersList(
+  emptyInvitation = false,
+  overrides: Partial<User> = {}
+) {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'admin', role: 100 })
   const get = vi.spyOn(api, 'get').mockResolvedValue({
     data: {
@@ -276,6 +279,7 @@ async function renderUsersList(emptyInvitation = false) {
             aff_count: emptyInvitation ? 0 : 2,
             aff_history_quota: emptyInvitation ? 0 : 500000,
             inviter_id: emptyInvitation ? 0 : 42,
+            ...overrides,
           },
         ],
         total: 1,
@@ -435,3 +439,96 @@ it('labels raw quota mode as tokens without introducing a currency symbol', () =
     within(screen.getAllByRole('cell')[0]).getByText('200')
   ).toBeInTheDocument()
 })
+
+it.each([
+  {
+    name: 'finance',
+    role: 10,
+    roles: [{ key: 'finance', name: 'Finance', enabled: true }],
+    labels: ['Finance'],
+  },
+  {
+    name: 'operations',
+    role: 10,
+    roles: [{ key: 'operations', name: 'Operations', enabled: true }],
+    labels: ['Operations'],
+  },
+  {
+    name: 'multiple roles',
+    role: 10,
+    roles: [
+      { key: 'finance', name: 'Finance', enabled: true },
+      { key: 'operations', name: 'Operations', enabled: true },
+    ],
+    labels: ['Finance', 'Operations'],
+  },
+  {
+    name: 'custom role',
+    role: 10,
+    roles: [{ key: 'custom_123', name: 'Accounting team', enabled: true }],
+    labels: ['Accounting team'],
+  },
+  {
+    name: 'renamed template',
+    role: 10,
+    roles: [{ key: 'finance', name: 'Accounts payable', enabled: true }],
+    labels: ['Accounts payable'],
+  },
+  {
+    name: 'disabled role',
+    role: 10,
+    roles: [{ key: 'finance', name: 'Finance', enabled: false }],
+    labels: ['Finance (Disabled)'],
+  },
+  { name: 'unassigned employee', role: 10, roles: [], labels: ['-'] },
+  { name: 'personal user', role: 1, roles: [], labels: ['User'] },
+  {
+    name: 'root',
+    role: 100,
+    roles: [{ key: 'root', name: 'Root', enabled: true }],
+    labels: ['Root'],
+  },
+])(
+  'displays actual roles for $name in the user list',
+  async ({ role, roles, labels }) => {
+    await renderUsersList(false, { role, roles })
+    const row = screen.getByRole('row', {
+      name: /long-user-name-for-table-layout/,
+    })
+    for (const label of labels) {
+      expect(within(row).getByText(label, { exact: true })).toBeInTheDocument()
+    }
+    expect(
+      within(row).queryByText('Admin', { exact: true })
+    ).not.toBeInTheDocument()
+  }
+)
+
+it.each([false, true])(
+  'shows assigned role names in Chinese (mobile=%s)',
+  async (mobile) => {
+    const originalMatchMedia = window.matchMedia
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      ...originalMatchMedia(query),
+      matches: mobile && query.includes('max-width'),
+    }))
+    i18n.addResourceBundle('zh', 'translation', zh.translation)
+    await i18n.changeLanguage('zh')
+    try {
+      await renderUsersList(false, {
+        role: 10,
+        roles: [
+          { key: 'finance', name: 'Finance', enabled: true },
+          { key: 'operations', name: 'Operations', enabled: true },
+        ],
+      })
+      expect(screen.getByText('财务')).toBeInTheDocument()
+      expect(screen.getByText('运营')).toBeInTheDocument()
+      expect(
+        screen.queryByText('管理员', { exact: true })
+      ).not.toBeInTheDocument()
+    } finally {
+      await i18n.changeLanguage('en')
+    }
+  }
+)

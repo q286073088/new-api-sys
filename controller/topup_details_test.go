@@ -279,3 +279,93 @@ func TestTopUpDetailsPlatformTradeNo(t *testing.T) {
 func itoa(value int) string {
 	return strconv.Itoa(value)
 }
+
+func TestTopUpDetailsMixedCollations(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.OfficialPaymentOrder{}))
+	type collationPair struct {
+		name, topup, payment string
+	}
+	collations := []collationPair{{name: "default"}}
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		collations = []collationPair{
+			{"unicode_general", "utf8mb4_unicode_ci", "utf8mb4_general_ci"},
+			{"general_unicode", "utf8mb4_general_ci", "utf8mb4_unicode_ci"},
+		}
+		var supports0900 int64
+		require.NoError(t, db.Raw("SELECT COUNT(*) FROM information_schema.COLLATIONS WHERE COLLATION_NAME = ?", "utf8mb4_0900_ai_ci").Scan(&supports0900).Error)
+		if supports0900 > 0 {
+			collations = append(collations, collationPair{"unicode_0900", "utf8mb4_unicode_ci", "utf8mb4_0900_ai_ci"},
+				collationPair{"0900_unicode", "utf8mb4_0900_ai_ci", "utf8mb4_unicode_ci"})
+		}
+	}
+	owner := model.User{Username: "collation-owner", AffCode: "collation-owner"}
+	require.NoError(t, db.Create(&owner).Error)
+	var unmatched []model.TopUp
+	for _, name := range []string{"legacy", "other_provider", "other_owner"} {
+		order := model.TopUp{UserId: owner.Id, TradeNo: name, PaymentProvider: model.PaymentProviderAlipayOfficial,
+			PaymentMethod: model.PaymentProviderAlipayOfficial, Status: common.TopUpStatusSuccess, Money: 10}
+		require.NoError(t, db.Create(&order).Error)
+		if name != "legacy" {
+			platformTradeNo := "unrelated-" + name
+			payment := model.OfficialPaymentOrder{TradeNo: order.TradeNo, UserID: owner.Id, Provider: order.PaymentProvider, PlatformTradeNo: &platformTradeNo}
+			if name == "other_provider" {
+				payment.Provider = model.PaymentProviderWechatOfficial
+			} else {
+				payment.UserID++
+			}
+			require.NoError(t, db.Create(&payment).Error)
+		}
+		unmatched = append(unmatched, order)
+	}
+	// Quotes, backslashes and Unicode must survive collation normalization.
+	unicodeTradeNo := "COLLATION\"订单\\value"
+	unicodePlatformTradeNo := "2026092322001474791408312147"
+	unicodeOrder := model.TopUp{UserId: owner.Id, TradeNo: unicodeTradeNo, PaymentProvider: model.PaymentProviderAlipayOfficial,
+		PaymentMethod: model.PaymentProviderAlipayOfficial, Status: common.TopUpStatusSuccess, Money: 10}
+	require.NoError(t, db.Create(&unicodeOrder).Error)
+	require.NoError(t, db.Create(&model.OfficialPaymentOrder{TradeNo: unicodeOrder.TradeNo, UserID: owner.Id, Provider: unicodeOrder.PaymentProvider,
+		PlatformTradeNo: &unicodePlatformTradeNo}).Error)
+	platformTradeNo := "2026092322001474791408312146"
+	order := model.TopUp{UserId: owner.Id, TradeNo: "COLLATION_ORDER", PaymentProvider: model.PaymentProviderAlipayOfficial,
+		PaymentMethod: model.PaymentProviderAlipayOfficial, Status: common.TopUpStatusSuccess, Money: 10, Amount: 10}
+	require.NoError(t, db.Create(&order).Error)
+	require.NoError(t, db.Create(&model.OfficialPaymentOrder{TradeNo: order.TradeNo, UserID: owner.Id, Provider: order.PaymentProvider,
+		PlatformTradeNo: &platformTradeNo, AppID: "private-collation-app"}).Error)
+	for _, collation := range collations {
+		t.Run(collation.name, func(t *testing.T) {
+			if collation.topup != "" {
+				require.NoError(t, db.Exec("ALTER TABLE top_ups CONVERT TO CHARACTER SET utf8mb4 COLLATE "+collation.topup).Error)
+				require.NoError(t, db.Exec("ALTER TABLE official_payment_orders CONVERT TO CHARACTER SET utf8mb4 COLLATE "+collation.payment).Error)
+			}
+			for _, test := range []struct {
+				name, path, field string
+			}{
+				{"list", "/api/user/topup/details", "data.items.0.platform_trade_no"},
+				{"search platform transaction", "/api/user/topup/details?keyword=" + platformTradeNo, "data.items.0.platform_trade_no"},
+				{"export", "/api/user/topup/details/export?keyword=" + platformTradeNo, "data.items.0.platform_trade_no"},
+				{"detail", "/api/user/topup/details/" + strconv.Itoa(order.Id), "data.platform_trade_no"},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					response := performTopupDetailsRequest(t, http.MethodGet, test.path)
+					require.Equal(t, http.StatusOK, response.Code)
+					body := response.Body.String()
+					require.True(t, gjson.Get(body, "success").Bool(), body)
+					assert.Equal(t, platformTradeNo, gjson.Get(body, test.field).String())
+					assert.NotContains(t, body, "private-collation-app")
+				})
+			}
+			for _, item := range unmatched {
+				response := performTopupDetailsRequest(t, http.MethodGet, "/api/user/topup/details/"+strconv.Itoa(item.Id))
+				body := response.Body.String()
+				require.True(t, gjson.Get(body, "success").Bool(), body)
+				assert.Empty(t, gjson.Get(body, "data.platform_trade_no").String(), item.TradeNo)
+			}
+			response := performTopupDetailsRequest(t, http.MethodGet, "/api/user/topup/details/"+strconv.Itoa(unicodeOrder.Id))
+			body := response.Body.String()
+			require.True(t, gjson.Get(body, "success").Bool(), body)
+			assert.Equal(t, unicodeTradeNo, gjson.Get(body, "data.trade_no").String())
+			assert.Equal(t, unicodePlatformTradeNo, gjson.Get(body, "data.platform_trade_no").String())
+		})
+	}
+}

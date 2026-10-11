@@ -43,10 +43,18 @@ func billableTopUpDetailScope(query *gorm.DB) *gorm.DB {
 }
 
 func topUpDetailQuery(filter TopUpDetailFilter) (*gorm.DB, error) {
+	tradeNo, provider := "top_ups.trade_no", "top_ups.payment_provider"
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		// The lossless JSON round trip makes these expressions coercible strings.
+		// The indexed payment columns then determine comparison collations, even
+		// when historical top-up columns use different MySQL collations.
+		tradeNo = "JSON_UNQUOTE(JSON_QUOTE(top_ups.trade_no))"
+		provider = "JSON_UNQUOTE(JSON_QUOTE(top_ups.payment_provider))"
+	}
 	query := billableTopUpDetailScope(DB.Model(&TopUp{})).
 		Select("top_ups.*, users.username AS username, users.display_name AS display_name, COALESCE(official_payment.platform_trade_no, '') AS platform_trade_no").
 		Joins("LEFT JOIN users ON users.id = top_ups.user_id").
-		Joins("LEFT JOIN official_payment_orders AS official_payment ON official_payment.trade_no = top_ups.trade_no AND official_payment.provider = top_ups.payment_provider AND official_payment.user_id = top_ups.user_id")
+		Joins("LEFT JOIN official_payment_orders AS official_payment ON official_payment.trade_no = " + tradeNo + " AND official_payment.provider = " + provider + " AND official_payment.user_id = top_ups.user_id")
 	if filter.Keyword != "" {
 		pattern, err := sanitizeLikePattern(filter.Keyword)
 		if err != nil {

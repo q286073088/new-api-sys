@@ -25,9 +25,11 @@ import { api } from '@/lib/api'
 
 import { TopupOrders } from '../index'
 
-type Params = { keyword?: string; to?: number }
+type Params = { keyword?: string; from?: number; to?: number }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 9, 12, 10, 34, 45))
   vi.spyOn(api, 'get').mockResolvedValue({
     data: {
       success: true,
@@ -37,6 +39,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
@@ -56,6 +59,55 @@ function requestedParams() {
     .mocked(api.get)
     .mock.calls.map(([, config]) => (config?.params ?? {}) as Params)
 }
+
+it('initially queries the last seven calendar days in local time', async () => {
+  renderOrders()
+  expect(await screen.findByLabelText('Start time')).toHaveValue(
+    '2026-10-06T00:00'
+  )
+  expect(screen.getByLabelText('End time')).toHaveValue('2026-10-12T10:34')
+  await waitFor(() =>
+    expect(requestedParams()[0]).toMatchObject({
+      from: new Date(2026, 9, 6).getTime() / 1000,
+      to: new Date(2026, 9, 12, 10, 35).getTime() / 1000,
+    })
+  )
+})
+
+it('allows clearing the time range to query all historical orders', async () => {
+  renderOrders()
+  fireEvent.change(await screen.findByLabelText('Start time'), {
+    target: { value: '' },
+  })
+  fireEvent.change(screen.getByLabelText('End time'), {
+    target: { value: '' },
+  })
+  await waitFor(() =>
+    expect(requestedParams().at(-1)).toMatchObject({
+      from: undefined,
+      to: undefined,
+    })
+  )
+})
+
+it('restores the recent seven days when resetting custom filters', async () => {
+  renderOrders()
+  fireEvent.change(await screen.findByLabelText('Start time'), {
+    target: { value: '2026-09-01T00:00' },
+  })
+  fireEvent.change(screen.getByLabelText('End time'), {
+    target: { value: '2026-09-30T23:59' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+  expect(screen.getByLabelText('Start time')).toHaveValue('2026-10-06T00:00')
+  expect(screen.getByLabelText('End time')).toHaveValue('2026-10-12T10:34')
+  await waitFor(() =>
+    expect(requestedParams().at(-1)).toMatchObject({
+      from: new Date(2026, 9, 6).getTime() / 1000,
+      to: new Date(2026, 9, 12, 10, 35).getTime() / 1000,
+    })
+  )
+})
 
 it('includes every second of the selected end minute in the time filter', async () => {
   renderOrders()

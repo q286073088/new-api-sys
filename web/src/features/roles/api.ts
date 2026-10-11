@@ -131,7 +131,10 @@ export function useAuthorizationMutation(onSaved?: () => void) {
     onSuccess: async (saved) => {
       if (!saved) return
       toast.success(t('Saved successfully'))
-      await queryClient.invalidateQueries({ queryKey: ['authorization'] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['authorization'] }),
+        queryClient.invalidateQueries({ queryKey: ['users'] }),
+      ])
       onSaved?.()
     },
   })

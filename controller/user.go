@@ -335,6 +335,23 @@ func Register(c *gin.Context) {
 	return
 }
 
+type userWithRoles struct {
+	*model.User
+	Roles []authz.RoleSummary `json:"roles"`
+}
+
+func usersWithRoles(users []*model.User) ([]userWithRoles, error) {
+	roles, err := authz.RoleSummariesForUsers(users)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]userWithRoles, 0, len(users))
+	for _, user := range users {
+		items = append(items, userWithRoles{User: user, Roles: roles[user.Id]})
+	}
+	return items, nil
+}
+
 func GetAllUsers(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	sortOptions := model.NewUserSortOptions(c.Query("sort_by"), c.Query("sort_order"))
@@ -352,8 +369,13 @@ func GetAllUsers(c *gin.Context) {
 		return
 	}
 
+	items, err := usersWithRoles(users)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(users)
+	pageInfo.SetItems(items)
 
 	common.ApiSuccess(c, pageInfo)
 	return
@@ -391,8 +413,13 @@ func SearchUsers(c *gin.Context) {
 		return
 	}
 
+	items, err := usersWithRoles(users)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(users)
+	pageInfo.SetItems(items)
 	common.ApiSuccess(c, pageInfo)
 	return
 }

@@ -767,3 +767,112 @@ func TestAuthorizationUserEditingCannotChangeFundsIdentityOrCredentials(t *testi
 	assert.EqualValues(t, 1, customer.AuthVersion)
 	assert.Zero(t, customer.InviterId)
 }
+
+func TestAuthorizationUserListsIncludeAssignedRoles(t *testing.T) {
+	root, identity := setupSecurityEnrollmentTest(t)
+	previousMaster := common.IsMasterNode
+	common.IsMasterNode = true
+	t.Cleanup(func() { common.IsMasterNode = previousMaster })
+	db := model.DB
+	require.NoError(t, db.Model(root).Update("role", common.RoleRootUser).Error)
+	require.NoError(t, model.PublishUserAuthCache(root.Id))
+	require.NoError(t, db.AutoMigrate(&model.CasbinRule{}, &model.AuthzRole{}, &model.AuthzUserRole{}, &model.AuthzState{}))
+	require.NoError(t, authz.Init(db))
+	rootToken, _, err := service.IssueAccessToken(identity)
+	require.NoError(t, err)
+	pat := "role-list-employee-pat"
+	employee := model.User{Username: "role-list-employee", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "employee", AccessToken: &pat}
+	customer := model.User{Username: "role-list-customer", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AuthVersion: 1, AffCode: "customer"}
+	require.NoError(t, db.Create(&employee).Error)
+	require.NoError(t, db.Create(&customer).Error)
+	router := gin.New()
+	router.GET("/api/user/", middleware.AdminAuth(), middleware.RequirePermission(authz.UserRead), GetAllUsers)
+	router.GET("/api/user/search", middleware.AdminAuth(), middleware.RequirePermission(authz.UserRead), SearchUsers)
+	type listedUser struct {
+		ID    int                 `json:"id"`
+		Role  int                 `json:"role"`
+		Roles []authz.RoleSummary `json:"roles"`
+	}
+	read := func(path, token string, total int) []listedUser {
+		t.Helper()
+		response := authorizationTestRequest(router, "GET", path, "", token, "")
+		require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+		var body struct {
+			Success bool
+			Data    struct {
+				Items []listedUser
+				Total int
+			}
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &body))
+		require.True(t, body.Success, response.Body.String())
+		assert.Equal(t, total, body.Data.Total)
+		return body.Data.Items
+	}
+	for _, user := range read("/api/user/?page_size=20", rootToken, 3) {
+		if user.ID == root.Id {
+			assert.Equal(t, common.RoleRootUser, user.Role)
+			assert.Equal(t, []authz.RoleSummary{{Key: authz.BuiltInRoleRoot, Name: "Root", Enabled: true}}, user.Roles)
+		} else {
+			assert.Equal(t, []authz.RoleSummary{}, user.Roles)
+		}
+	}
+	search := "/api/user/search?keyword=role-list-employee&role=10"
+	for _, test := range []struct {
+		name  string
+		keys  []string
+		roles []authz.RoleSummary
+	}{
+		{"finance", []string{authz.RoleFinance}, []authz.RoleSummary{{Key: authz.RoleFinance, Name: "Finance", Enabled: true}}},
+		{"operations", []string{authz.RoleOperations}, []authz.RoleSummary{{Key: authz.RoleOperations, Name: "Operations", Enabled: true}}},
+		{"multiple roles", []string{authz.RoleFinance, authz.RoleOperations}, []authz.RoleSummary{{Key: authz.RoleFinance, Name: "Finance", Enabled: true}, {Key: authz.RoleOperations, Name: "Operations", Enabled: true}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := authz.AssignUserRoles(employee.Id, test.keys)
+			require.NoError(t, err)
+			for _, path := range []string{"/api/user/?page_size=20", search} {
+				total := 3
+				if path == search {
+					total = 1
+				}
+				users := read(path, rootToken, total)
+				found := false
+				for _, user := range users {
+					if user.ID != employee.Id {
+						continue
+					}
+					found = true
+					assert.Equal(t, common.RoleAdminUser, user.Role)
+					assert.Equal(t, test.roles, user.Roles)
+				}
+				assert.True(t, found, "assigned employee must remain visible")
+			}
+			if test.name == "finance" {
+				assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "GET", "/api/user/", "", pat, "").Code)
+			} else {
+				users := read("/api/user/", pat, 1)
+				require.Len(t, users, 1)
+				assert.Equal(t, customer.Id, users[0].ID)
+				assert.Equal(t, []authz.RoleSummary{}, users[0].Roles)
+			}
+		})
+	}
+	key, _, err := authz.SaveRole("", authz.RoleInput{Name: "Custom accounting", Enabled: true, Grants: authz.PermissionsMap{"order": {"read": true}}})
+	require.NoError(t, err)
+	_, err = authz.AssignUserRoles(employee.Id, []string{key})
+	require.NoError(t, err)
+	users := read(search, rootToken, 1)
+	require.Len(t, users, 1)
+	assert.Equal(t, []authz.RoleSummary{{Key: key, Name: "Custom accounting", Enabled: true}}, users[0].Roles)
+	_, _, err = authz.SaveRole(key, authz.RoleInput{Name: "Renamed accounting", Enabled: false, Grants: authz.PermissionsMap{"order": {"read": true}}})
+	require.NoError(t, err)
+	users = read(search, rootToken, 1)
+	require.Len(t, users, 1)
+	assert.Equal(t, []authz.RoleSummary{{Key: key, Name: "Renamed accounting", Enabled: false}}, users[0].Roles)
+	_, err = authz.AssignUserRoles(employee.Id, []string{})
+	require.NoError(t, err)
+	users = read("/api/user/search?keyword=role-list-employee", rootToken, 1)
+	require.Len(t, users, 1)
+	assert.Equal(t, common.RoleCommonUser, users[0].Role)
+	assert.Equal(t, []authz.RoleSummary{}, users[0].Roles)
+}

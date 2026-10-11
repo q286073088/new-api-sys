@@ -43,6 +43,7 @@ import { NativeSelect } from '@/components/ui/native-select'
 import { useDebounce } from '@/hooks/use-debounce'
 import { usePermission } from '@/hooks/use-permission'
 import { formatLocalCurrencyAmount } from '@/lib/currency'
+import dayjs from '@/lib/dayjs'
 import { formatQuota, formatTimestampToDate } from '@/lib/format'
 
 import {
@@ -212,14 +213,22 @@ function OrderDetailDialog({
   )
 }
 
+function defaultOrderDateRange() {
+  const now = dayjs()
+  return {
+    from: now.subtract(6, 'day').startOf('day').format('YYYY-MM-DDTHH:mm'),
+    to: now.format('YYYY-MM-DDTHH:mm'),
+  }
+}
+
 export function TopupOrders() {
   const canExport = usePermission('order', 'export')
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [keyword, setKeyword] = useState('')
   const [status, setStatus] = useState('')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
+  const [dateRange, setDateRange] = useState(defaultOrderDateRange)
+  const { from, to } = dateRange
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 20 })
   const [orderId, setOrderId] = useState<number | null>(null)
   const debouncedKeyword = useDebounce(keyword.trim(), 300)
@@ -361,7 +370,10 @@ export function TopupOrders() {
                   type='datetime-local'
                   value={from}
                   onChange={(event) => {
-                    setFrom(event.target.value)
+                    setDateRange((current) => ({
+                      ...current,
+                      from: event.target.value,
+                    }))
                     setPagination((current) => ({ ...current, pageIndex: 0 }))
                   }}
                 />
@@ -373,7 +385,10 @@ export function TopupOrders() {
                   type='datetime-local'
                   value={to}
                   onChange={(event) => {
-                    setTo(event.target.value)
+                    setDateRange((current) => ({
+                      ...current,
+                      to: event.target.value,
+                    }))
                     setPagination((current) => ({ ...current, pageIndex: 0 }))
                   }}
                 />
@@ -383,8 +398,7 @@ export function TopupOrders() {
                 onClick={() => {
                   setKeyword('')
                   setStatus('')
-                  setFrom('')
-                  setTo('')
+                  setDateRange(defaultOrderDateRange())
                   setPagination({ pageIndex: 0, pageSize: pagination.pageSize })
                   void queryClient.invalidateQueries({
                     queryKey: ['topup-orders'],

@@ -21,7 +21,7 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ActivityTimeCell } from '@/components/activity-time-cell'
-import { BadgeCell } from '@/components/data-table'
+import { BadgeCell, BadgeListCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { LongText } from '@/components/long-text'
 import { StatusBadge } from '@/components/status-badge'
@@ -32,6 +32,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { getRoleDisplayName } from '@/features/roles/api'
 import { getCurrencyDisplay } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -40,6 +41,7 @@ import {
   USER_STATUS,
   USER_STATUSES,
   USER_ROLES,
+  USER_ROLE,
   isUserDeleted,
 } from '../constants'
 import type { User } from '../types'
@@ -232,7 +234,24 @@ export function useUsersColumns(): ColumnDef<User>[] {
         accessorKey: 'role',
         header: t('Role'),
         cell: ({ row }) => {
-          const roleValue = row.getValue('role') as number
+          const roleValue = row.original.role
+          if (roleValue === USER_ROLE.ADMIN) {
+            return (
+              <BadgeListCell
+                items={(row.original.roles ?? []).map((role) => (
+                  <StatusBadge
+                    key={role.key}
+                    autoColor={role.enabled ? role.key : undefined}
+                    variant={role.enabled ? undefined : 'neutral'}
+                    copyable={false}
+                  >
+                    {getRoleDisplayName(role, t)}
+                    {!role.enabled && ` (${t('Disabled')})`}
+                  </StatusBadge>
+                ))}
+              />
+            )
+          }
           const roleConfig = USER_ROLES[roleValue as keyof typeof USER_ROLES]
 
           if (!roleConfig) {
@@ -245,7 +264,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
           return value.includes(String(row.getValue(id)))
         },
         enableSorting: false,
-        size: 120,
+        size: 180,
         meta: { mobileOrder: 20 },
       },
       {

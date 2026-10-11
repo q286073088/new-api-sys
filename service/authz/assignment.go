@@ -1,6 +1,9 @@
 package authz
 
-import "github.com/QuantumNous/new-api/common"
+import (
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+)
 
 type RoleSummary struct {
 	Key     string `json:"key"`
@@ -82,4 +85,33 @@ func (snapshot *authorizationSnapshot) subject(userID int) *Subject {
 		subject.Permissions[permission.Resource][permission.Action] = subject.Can(permission)
 	}
 	return subject
+}
+
+// RoleSummariesForUsers reads one authoritative snapshot for a page of users.
+// Disabled assignments remain visible, but never contribute permissions.
+func RoleSummariesForUsers(users []*model.User) (map[int][]RoleSummary, error) {
+	result := make(map[int][]RoleSummary, len(users))
+	var snapshot *authorizationSnapshot
+	for _, user := range users {
+		roles := []RoleSummary{}
+		switch user.Role {
+		case common.RoleRootUser:
+			roles = append(roles, RoleSummary{BuiltInRoleRoot, "Root", true})
+		case common.RoleAdminUser:
+			if snapshot == nil {
+				var err error
+				snapshot, err = currentSnapshot()
+				if err != nil {
+					return nil, err
+				}
+			}
+			for _, key := range snapshot.assignments[user.Id] {
+				if role, ok := snapshot.roles[key]; ok {
+					roles = append(roles, RoleSummary{role.Key, role.Name, role.Enabled})
+				}
+			}
+		}
+		result[user.Id] = roles
+	}
+	return result, nil
 }
