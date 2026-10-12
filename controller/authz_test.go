@@ -54,9 +54,40 @@ func authorizationTestRequest(router http.Handler, method, path, body, token, pr
 	return response
 }
 
+func TestPermissionCatalogAlwaysEnablesRoleManagement(t *testing.T) {
+	for _, config := range []struct{ name, value string }{
+		{"unset", ""},
+		{"empty", ""},
+		{"legacy false", "false"},
+		{"legacy true", "true"},
+	} {
+		t.Run(config.name, func(t *testing.T) {
+			t.Setenv("AUTHZ_ROLE_MANAGEMENT_ENABLED", config.value)
+			if config.name == "unset" {
+				require.NoError(t, os.Unsetenv("AUTHZ_ROLE_MANAGEMENT_ENABLED"))
+			}
+			router := gin.New()
+			router.GET("/api/authz/catalog", GetPermissionCatalog)
+			response := authorizationTestRequest(router, "GET", "/api/authz/catalog", "", "", "")
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var catalog struct {
+				Success bool `json:"success"`
+				Data    struct {
+					RoleManagementEnabled bool  `json:"role_management_enabled"`
+					Resources             []any `json:"resources"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &catalog))
+			assert.True(t, catalog.Success)
+			assert.True(t, catalog.Data.RoleManagementEnabled)
+			assert.NotEmpty(t, catalog.Data.Resources)
+		})
+	}
+}
+
 func TestAuthorizationProofBindsTargetPayloadSessionAndSingleUse(t *testing.T) {
 	user, identity := setupSecurityEnrollmentTest(t)
-	t.Setenv("AUTHZ_ROLE_MANAGEMENT_ENABLED", "true")
+	t.Setenv("AUTHZ_ROLE_MANAGEMENT_ENABLED", "false")
 	require.NoError(t, model.DB.Model(user).Update("role", common.RoleRootUser).Error)
 	require.NoError(t, model.PublishUserAuthCache(user.Id))
 	token, _, err := service.IssueAccessToken(identity)
@@ -92,14 +123,14 @@ func TestAuthorizationProofBindsTargetPayloadSessionAndSingleUse(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "PUT", path, body, token, expired).Code)
 	require.NoError(t, model.UpdateUserAccessToken(user.Id, "root-pat"))
 	assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "PUT", path, body, "root-pat", proof).Code)
-	t.Setenv("AUTHZ_ROLE_MANAGEMENT_ENABLED", "false")
-	assert.Equal(t, http.StatusServiceUnavailable, authorizationTestRequest(router, "PUT", path, body, token, "").Code)
+	assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "PUT", path, body, token, "").Code)
 	assert.Equal(t, 1, writes)
 }
 
 func TestAuthorizationRolesAPIAndEffectiveAccess(t *testing.T) {
 	root, identity := setupSecurityEnrollmentTest(t)
-	t.Setenv("AUTHZ_ROLE_MANAGEMENT_ENABLED", "true")
+	t.Setenv("AUTHZ_ROLE_MANAGEMENT_ENABLED", "")
+	require.NoError(t, os.Unsetenv("AUTHZ_ROLE_MANAGEMENT_ENABLED"))
 	previousMaster := common.IsMasterNode
 	common.IsMasterNode = true
 	t.Cleanup(func() { common.IsMasterNode = previousMaster })
@@ -148,6 +179,16 @@ func TestAuthorizationRolesAPIAndEffectiveAccess(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	assert.Equal(t, http.StatusUnauthorized, authorizationTestRequest(router, "GET", "/api/user/self", "", oldSession.AccessToken, "").Code)
 	assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "GET", "/api/authz/roles", "", pat, "").Code)
+	for _, endpoint := range []struct{ method, path, body string }{
+		{"POST", "/api/authz/roles", `{"name":"Unauthorized role"}`},
+		{"PUT", "/api/authz/roles/finance", `{"name":"Unauthorized edit"}`},
+		{"POST", "/api/authz/roles/finance/clone", `{"name":"Unauthorized copy"}`},
+		{"DELETE", "/api/authz/roles/finance", ""},
+		{"PUT", assignPath, `{"role_keys":["operations"]}`},
+	} {
+		response := authorizationTestRequest(router, endpoint.method, endpoint.path, endpoint.body, pat, "")
+		assert.Equal(t, http.StatusForbidden, response.Code, response.Body.String())
+	}
 	for _, endpoint := range []string{"/api/user/topup/details/export", "/api/user/invoice/admin/export"} {
 		response := authorizationTestRequest(router, "GET", endpoint, "", pat, "")
 		assert.Equal(t, http.StatusOK, response.Code, response.Body.String())

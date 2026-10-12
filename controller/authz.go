@@ -19,7 +19,8 @@ import (
 func GetPermissionCatalog(c *gin.Context) {
 	// Catalog metadata is safe for staff; role membership and role administration
 	// are available only through the root-protected management routes.
-	common.ApiSuccess(c, gin.H{"resources": authz.Catalog(), "roles": []authz.RoleDescriptor{}, "role_management_enabled": common.GetEnvOrDefaultBool("AUTHZ_ROLE_MANAGEMENT_ENABLED", false)})
+	// Keep the always-enabled capability field for compatibility with existing clients.
+	common.ApiSuccess(c, gin.H{"resources": authz.Catalog(), "roles": []authz.RoleDescriptor{}, "role_management_enabled": true})
 }
 
 func ListAuthorizationRoles(c *gin.Context) {
@@ -149,10 +150,6 @@ func SetUserAuthorizationRoles(c *gin.Context) {
 // AuthorizationChangeProof uses the existing session-bound, single-use proof
 // service. The exact body is restored for the typed handler after verification.
 func AuthorizationChangeProof(c *gin.Context) {
-	if !common.GetEnvOrDefaultBool("AUTHZ_ROLE_MANAGEMENT_ENABLED", false) {
-		c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"success": false, "code": "AUTHZ_ROLLOUT_DISABLED", "message": "Role management is disabled until every server is upgraded."})
-		return
-	}
 	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 65537))
 	if err != nil || len(body) > 65536 {
 		authorizationError(c, authz.ErrInvalidRole)

@@ -262,8 +262,7 @@ def prepare_master(bundle, container_name, source_compose=None, source_env=None)
 
     upgrade = {"services": {service: {
         "image": image["Id"], "pull_policy": "never",
-        "environment": {"NODE_TYPE": "master", "VERSION": release["Version"],
-                        "AUTHZ_ROLE_MANAGEMENT_ENABLED": "true"}
+        "environment": {"NODE_TYPE": "master", "VERSION": release["Version"]}
     }}}
     rollback = {"services": {service: {"image": container["Image"], "pull_policy": "never"}}}
     upgrade_configuration = None

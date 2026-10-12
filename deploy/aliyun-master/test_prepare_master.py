@@ -143,7 +143,7 @@ class ImageIdentityTests(unittest.TestCase):
                     patch.object(sys, "argv", ["prepare-master.py", "fixture-master", "--action", "prepare"]):
                 deployment.main()
 
-    def test_release_enables_role_management_without_changing_other_runtime_settings(self):
+    def test_release_preserves_runtime_settings_without_a_role_management_override(self):
         for previous in (None, "false", "true"):
             with self.subTest(previous=previous), self.release_fixture(role_management=previous) as (bundle, release, image):
                 state = deployment.prepare_master(bundle, "fixture-master")
@@ -152,8 +152,7 @@ class ImageIdentityTests(unittest.TestCase):
                 expected = json.loads(json.dumps(before))
                 application = expected["services"]["new-api"]
                 application.update({"image": image["Id"], "pull_policy": "never"})
-                application["environment"].update({"NODE_TYPE": "master", "VERSION": release["Version"],
-                                                    "AUTHZ_ROLE_MANAGEMENT_ENABLED": "true"})
+                application["environment"].update({"NODE_TYPE": "master", "VERSION": release["Version"]})
                 self.assertEqual(after, expected)
                 self.assertEqual(before["services"]["new-api"]["environment"].get("AUTHZ_ROLE_MANAGEMENT_ENABLED"), previous)
                 rollback = json.loads(Path(state["rollback"]).read_text(encoding="utf-8"))

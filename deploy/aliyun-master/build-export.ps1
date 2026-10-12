@@ -86,10 +86,6 @@ try {
     Write-Host '[4/5] Verify the compiled version in an isolated, temporary container'
     $compiledVersion = & docker run --rm --network none $imageTag --version
     if ($LASTEXITCODE -ne 0 -or ($compiledVersion -join "`n").Trim() -ne $version) { throw 'The built image did not report the expected version.' }
-    $roleManagementEnabled = & docker run --rm --network none --entrypoint printenv $imageTag AUTHZ_ROLE_MANAGEMENT_ENABLED
-    if ($LASTEXITCODE -ne 0 -or ($roleManagementEnabled -join "`n").Trim() -ne 'true') {
-        throw 'The built image must enable role management before it can be exported.'
-    }
 
     Write-Host '[5/5] Export the image and server upgrade scripts'
     & (Join-Path $PSScriptRoot 'export.ps1') -ImageTag $imageTag -Version $version -OutputDirectory $bundle
