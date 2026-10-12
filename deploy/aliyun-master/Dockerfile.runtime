@@ -1,0 +1,7 @@
+# Keep the existing new-api runtime dependencies and all project attributions.
+FROM calciumion/new-api:latest
+ENV AUTHZ_ROLE_MANAGEMENT_ENABLED=true
+COPY new-api /new-api
+COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/
+WORKDIR /data
+ENTRYPOINT ["/new-api"]
