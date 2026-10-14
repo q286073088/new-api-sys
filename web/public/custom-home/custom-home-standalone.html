@@ -1,19 +1,21 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FLYSTAR 飞心 - 统一大模型聚合 API 平台 | One API for mainstream AI models</title>
-  <meta name="description" content="FLYSTAR 飞心致力于提供稳定、高速、开箱即用的大模型统一聚合 API 服务。完全兼容 OpenAI 接口规范，覆盖 Claude-5、GPT-6、DeepSeek、Gemini、Grok 等全网最新顶尖模型。">
+  <meta name="description" content="FLYSTAR 飞心致力于提供稳定、高速、开箱即用的大模型统一聚合 API 服务。完全兼容 OpenAI 接口规范，覆盖 DeepSeek、Claude-5、GPT-6、Gemini、Grok 等全网最新顶尖模型。">
   <link rel="icon" href="/favicon.ico">
   <style>
 /*
  * FLYSTAR 飞心 - 统一大模型 API 聚合平台
  * 首页专属样式表 (index.css)
- * 严格遵循无蓝紫渐变、无玻璃拟态、明确盒子层级感、高效信息密度设计准则
+ * 支持深色 (Dark) 与浅色 (Light) 完整双主题，带右上角平滑切换
+ * 严格遵循无蓝紫渐变、无玻璃拟态、明确盒子层级感、高信息密度设计规范
  */
 
-:root {
+:root,
+html[data-theme="dark"] {
   --bg-primary: #0b0f17;
   --bg-surface: #121824;
   --bg-surface-elevated: #1a2232;
@@ -34,11 +36,34 @@
   --accent-green: #10b981;
   --accent-green-subtle: rgba(16, 185, 129, 0.12);
 
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --code-bg: #0d121c;
+  --network-dot-color: #2d3748;
+}
 
-  --transition-fast: 0.15s ease;
-  --transition-normal: 0.25s ease;
+html[data-theme="light"] {
+  /* 浅色但非纯白的高级灰白背景体系，明确盒子感 */
+  --bg-primary: #f6f8fa;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #eef2f6;
+  --bg-surface-subtle: #f8fafc;
+
+  --border-subtle: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --border-highlight: #ea580c;
+
+  --text-main: #0f172a;
+  --text-muted: #475569;
+  --text-subtle: #64748b;
+
+  --brand-orange: #ea580c;
+  --brand-orange-hover: #c2410c;
+  --brand-orange-subtle: rgba(234, 88, 12, 0.08);
+
+  --accent-green: #059669;
+  --accent-green-subtle: rgba(5, 150, 105, 0.08);
+
+  --code-bg: #1e2430;
+  --network-dot-color: #d1d5db;
 }
 
 *, *::before, *::after {
@@ -52,8 +77,9 @@ html {
   scroll-behavior: smooth;
   background-color: var(--bg-primary);
   color: var(--text-main);
-  font-family: var(--font-sans);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 body {
@@ -80,9 +106,10 @@ button {
   position: sticky;
   top: 0;
   z-index: 100;
-  background-color: #0b0f17;
+  background-color: var(--bg-primary);
   border-bottom: 1px solid var(--border-subtle);
   width: 100%;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
 .header-container {
@@ -114,6 +141,15 @@ button {
   flex-shrink: 0;
 }
 
+.brand-logo-bg {
+  transition: fill 0.2s ease, stroke 0.2s ease;
+}
+
+html[data-theme="light"] .brand-logo-bg {
+  fill: #f1f4f8;
+  stroke: #cbd5e1;
+}
+
 .brand-text-group {
   display: flex;
   flex-direction: column;
@@ -123,7 +159,7 @@ button {
   font-size: 1.15rem;
   font-weight: 800;
   letter-spacing: -0.02em;
-  color: #ffffff;
+  color: var(--text-main);
   line-height: 1.1;
 }
 
@@ -168,11 +204,11 @@ button {
   font-size: 0.92rem;
   color: var(--text-muted);
   font-weight: 500;
-  transition: color var(--transition-fast);
+  transition: color 0.15s ease;
 }
 
 .nav-link:hover, .nav-link.active {
-  color: #ffffff;
+  color: var(--text-main);
 }
 
 .nav-link.active {
@@ -183,7 +219,47 @@ button {
 .header-right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+}
+
+/* 主题切换按钮 */
+.theme-toggle-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  transition: all 0.15s ease;
+}
+
+.theme-toggle-btn:hover {
+  color: var(--text-main);
+  border-color: var(--brand-orange);
+}
+
+.theme-toggle-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* 深色模式显示太阳，隐藏月亮 */
+html[data-theme="dark"] .icon-moon {
+  display: none;
+}
+html[data-theme="dark"] .icon-sun {
+  display: block;
+}
+
+/* 浅色模式显示月亮，隐藏太阳 */
+html[data-theme="light"] .icon-sun {
+  display: none;
+}
+html[data-theme="light"] .icon-moon {
+  display: block;
 }
 
 .mobile-toggle-btn {
@@ -238,7 +314,7 @@ button {
   font-weight: 600;
   padding: 8px 16px;
   border-radius: 6px;
-  transition: all var(--transition-fast);
+  transition: all 0.15s ease;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -266,8 +342,8 @@ button {
 }
 
 .btn-secondary:hover {
-  background-color: #242f44;
-  color: #ffffff;
+  background-color: var(--border-subtle);
+  color: var(--text-main);
 }
 
 .btn-outline {
@@ -279,7 +355,7 @@ button {
 .btn-outline:hover {
   background-color: var(--bg-surface);
   border-color: var(--border-highlight);
-  color: #ffffff;
+  color: var(--brand-orange);
 }
 
 .btn-ghost {
@@ -290,7 +366,7 @@ button {
 
 .btn-ghost:hover {
   background-color: var(--bg-surface-subtle);
-  color: #ffffff;
+  color: var(--text-main);
 }
 
 .btn-large {
@@ -310,6 +386,7 @@ button {
   border-bottom: 1px solid var(--border-subtle);
   padding: 72px 24px 64px;
   overflow: hidden;
+  transition: background-color 0.2s ease;
 }
 
 .hero-bg-network {
@@ -323,6 +400,10 @@ button {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.network-dot {
+  fill: var(--network-dot-color);
 }
 
 .pulse-ring {
@@ -388,7 +469,7 @@ button {
   font-weight: 800;
   letter-spacing: -0.03em;
   line-height: 1.15;
-  color: #ffffff;
+  color: var(--text-main);
   margin-bottom: 20px;
 }
 
@@ -398,7 +479,7 @@ button {
 
 .hero-title .line-2 {
   display: block;
-  color: #cbd5e1;
+  color: var(--text-muted);
 }
 
 .highlight-orange {
@@ -465,6 +546,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  transition: all 0.2s ease;
 }
 
 .stat-header {
@@ -488,7 +570,7 @@ button {
 .stat-value {
   font-size: 1.8rem;
   font-weight: 800;
-  color: #ffffff;
+  color: var(--text-main);
   letter-spacing: -0.02em;
 }
 
@@ -534,7 +616,7 @@ button {
 .section-title {
   font-size: 2rem;
   font-weight: 800;
-  color: #ffffff;
+  color: var(--text-main);
   letter-spacing: -0.02em;
 }
 
@@ -543,254 +625,6 @@ button {
   color: var(--text-muted);
   line-height: 1.6;
   max-width: 760px;
-}
-
-/* ================== 模型广场工具栏与卡片网格 ================== */
-.catalog-toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  padding: 20px;
-  margin-bottom: 24px;
-}
-
-.search-box {
-  position: relative;
-  width: 100%;
-}
-
-.search-icon {
-  position: absolute;
-  left: 14px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 18px;
-  height: 18px;
-  color: var(--text-subtle);
-}
-
-.search-input {
-  width: 100%;
-  padding: 12px 16px 12px 42px;
-  background-color: var(--bg-surface-subtle);
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  color: #ffffff;
-  font-size: 0.9rem;
-  outline: none;
-}
-
-.search-input:focus {
-  border-color: var(--brand-orange);
-}
-
-.category-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.cat-btn {
-  padding: 6px 14px;
-  font-size: 0.82rem;
-  font-weight: 600;
-  border-radius: 6px;
-  background-color: var(--bg-surface-subtle);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-muted);
-  transition: all var(--transition-fast);
-}
-
-.cat-btn:hover {
-  color: #ffffff;
-  border-color: var(--border-strong);
-}
-
-.cat-btn.active {
-  background-color: var(--bg-surface-elevated);
-  border-color: var(--brand-orange);
-  color: #ffffff;
-}
-
-.vendor-tags-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 14px;
-}
-
-.vendor-label {
-  font-size: 0.78rem;
-  color: var(--text-subtle);
-  font-weight: 600;
-}
-
-.vendor-pill {
-  font-size: 0.75rem;
-  padding: 4px 10px;
-  border-radius: 4px;
-  background-color: transparent;
-  border: 1px solid var(--border-subtle);
-  color: var(--text-muted);
-  transition: all var(--transition-fast);
-}
-
-.vendor-pill:hover {
-  color: #ffffff;
-  border-color: var(--border-strong);
-}
-
-.vendor-pill.active {
-  background-color: var(--brand-orange-subtle);
-  border-color: var(--brand-orange);
-  color: var(--brand-orange);
-  font-weight: 600;
-}
-
-.models-catalog-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 18px;
-}
-
-.model-card-box {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  transition: border-color var(--transition-fast);
-}
-
-.model-card-box:hover {
-  border-color: var(--border-strong);
-}
-
-.model-card-box.featured-card {
-  border-color: #3e281c;
-  background-color: #141720;
-}
-
-.model-card-box.featured-card:hover {
-  border-color: var(--brand-orange);
-}
-
-.card-top-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.card-vendor-badge {
-  font-size: 0.72rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background-color: var(--bg-surface-subtle);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-muted);
-}
-
-.card-status-dot {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.72rem;
-  color: var(--accent-green);
-  font-weight: 600;
-}
-
-.card-status-dot .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-  background-color: var(--accent-green);
-}
-
-.card-model-title {
-  font-family: var(--font-mono);
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: #ffffff;
-  word-break: break-all;
-}
-
-.card-model-desc {
-  font-size: 0.82rem;
-  color: var(--text-muted);
-  line-height: 1.5;
-  min-height: 38px;
-}
-
-.card-meta-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  background-color: var(--bg-surface-subtle);
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  padding: 8px 10px;
-  font-size: 0.74rem;
-}
-
-.meta-field {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.meta-key {
-  color: var(--text-subtle);
-}
-
-.meta-val {
-  font-weight: 700;
-  color: var(--text-main);
-  font-family: var(--font-mono);
-}
-
-.card-action-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 10px;
-  margin-top: auto;
-}
-
-.btn-card-copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.78rem;
-  color: var(--text-muted);
-  font-weight: 600;
-  padding: 5px 8px;
-  border-radius: 4px;
-  transition: color var(--transition-fast);
-}
-
-.btn-card-copy svg {
-  width: 14px;
-  height: 14px;
-}
-
-.btn-card-copy:hover {
-  color: var(--brand-orange);
-}
-
-.card-groups-tag {
-  font-size: 0.72rem;
-  color: var(--text-subtle);
 }
 
 /* ================== 开发者极速接入工作台 ================== */
@@ -825,15 +659,15 @@ button {
   font-weight: 600;
   color: var(--text-muted);
   border-radius: 4px;
-  transition: all var(--transition-fast);
+  transition: all 0.15s ease;
 }
 
 .code-tab:hover {
-  color: #ffffff;
+  color: var(--text-main);
 }
 
 .code-tab.active {
-  color: #ffffff;
+  color: var(--text-main);
   background-color: var(--bg-surface-elevated);
   border: 1px solid var(--border-subtle);
 }
@@ -849,11 +683,11 @@ button {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
-  transition: all var(--transition-fast);
+  transition: all 0.15s ease;
 }
 
 .btn-copy-snippet:hover {
-  color: #ffffff;
+  color: var(--text-main);
   border-color: var(--brand-orange);
 }
 
@@ -864,13 +698,13 @@ button {
 
 .code-body {
   padding: 24px;
-  background-color: #0d121c;
+  background-color: var(--code-bg);
   overflow-x: auto;
 }
 
 .code-pre {
   display: none;
-  font-family: var(--font-mono);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.88rem;
   line-height: 1.65;
   color: #e2e8f0;
@@ -881,7 +715,7 @@ button {
 }
 
 .c-keyword { color: #f97316; font-weight: 600; }
-.c-comment { color: #64748b; font-style: italic; }
+.c-comment { color: #94a3b8; font-style: italic; }
 .c-string { color: #34d399; }
 .c-func { color: #38bdf8; }
 .c-number { color: #f59e0b; }
@@ -914,16 +748,16 @@ button {
 }
 
 .inline-code {
-  font-family: var(--font-mono);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   background-color: var(--bg-surface-elevated);
   padding: 2px 6px;
   border-radius: 4px;
   border: 1px solid var(--border-subtle);
-  color: #f97316;
+  color: var(--brand-orange);
   font-size: 0.88em;
 }
 
-/* ================== 费用测算器 ================== */
+/* ================== 生产级 90% 缓存费用测算器 ================== */
 .calculator-box {
   display: grid;
   grid-template-columns: 1.3fr 1fr;
@@ -952,13 +786,23 @@ button {
   color: var(--text-main);
 }
 
+.cache-hit-tag {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--accent-green);
+  background-color: var(--accent-green-subtle);
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(16, 185, 129, 0.25);
+}
+
 .calc-select {
   width: 100%;
   padding: 10px 14px;
   background-color: var(--bg-surface-subtle);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
-  color: #ffffff;
+  color: var(--text-main);
   font-size: 0.9rem;
   outline: none;
 }
@@ -977,7 +821,7 @@ button {
   font-size: 0.9rem;
   font-weight: 700;
   color: var(--brand-orange);
-  font-family: var(--font-mono);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .calc-slider {
@@ -1003,9 +847,17 @@ button {
   font-weight: 600;
 }
 
-.ratio-segment.in {
-  background-color: #1e293b;
-  color: #94a3b8;
+.ratio-segment.hit {
+  background-color: #0d9488;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ratio-segment.miss {
+  background-color: #3b82f6;
+  color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1018,6 +870,31 @@ button {
   align-items: center;
   justify-content: center;
 }
+
+.ratio-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.legend-dot.hit { background-color: #0d9488; }
+.legend-dot.miss { background-color: #3b82f6; }
+.legend-dot.out { background-color: var(--brand-orange); }
 
 .calc-results-col {
   display: flex;
@@ -1036,12 +913,27 @@ button {
   justify-content: space-between;
 }
 
+.result-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .result-badge {
   font-size: 0.75rem;
   font-weight: 700;
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.05em;
+}
+
+.save-tag {
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: #ffffff;
+  background-color: var(--accent-green);
+  padding: 2px 8px;
+  border-radius: 9999px;
 }
 
 .result-price-row {
@@ -1057,11 +949,11 @@ button {
 }
 
 .result-price-row .price-val {
-  font-size: 2.5rem;
+  font-size: 2.6rem;
   font-weight: 900;
-  color: #ffffff;
+  color: var(--text-main);
   letter-spacing: -0.02em;
-  font-family: var(--font-mono);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 .result-price-row .price-sub {
@@ -1086,8 +978,13 @@ button {
 }
 
 .breakdown-row.highlight {
-  color: #ffffff;
+  color: var(--text-main);
   font-weight: 600;
+}
+
+.strikethrough {
+  text-decoration: line-through;
+  color: var(--text-subtle);
 }
 
 .result-guarantee-note {
@@ -1134,7 +1031,7 @@ button {
 .card-title {
   font-size: 1.05rem;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text-main);
 }
 
 .card-desc {
@@ -1185,7 +1082,7 @@ button {
   align-items: center;
   font-size: 1rem;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--text-main);
   text-align: left;
 }
 
@@ -1193,7 +1090,7 @@ button {
   width: 18px;
   height: 18px;
   color: var(--text-subtle);
-  transition: transform var(--transition-fast);
+  transition: transform 0.15s ease;
   flex-shrink: 0;
 }
 
@@ -1208,7 +1105,6 @@ button {
   font-size: 0.9rem;
   color: var(--text-muted);
   line-height: 1.6;
-  border-top: 1px solid transparent;
 }
 
 .faq-item.open .faq-answer {
@@ -1236,7 +1132,7 @@ button {
 .bottom-cta-title {
   font-size: 2.2rem;
   font-weight: 800;
-  color: #ffffff;
+  color: var(--text-main);
   letter-spacing: -0.02em;
 }
 
@@ -1256,7 +1152,7 @@ button {
 
 /* ================== 页脚 Footer ================== */
 .site-footer {
-  background-color: #070a0f;
+  background-color: var(--bg-surface-subtle);
   border-top: 1px solid var(--border-subtle);
   margin-top: auto;
 }
@@ -1266,7 +1162,7 @@ button {
   margin: 0 auto;
   padding: 64px 24px 48px;
   display: grid;
-  grid-template-columns: 1.3fr 2.7fr;
+  grid-template-columns: 1.5fr 2.5fr;
   gap: 48px;
 }
 
@@ -1301,7 +1197,7 @@ button {
 
 .footer-links-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 24px;
 }
 
@@ -1314,7 +1210,7 @@ button {
 .col-title {
   font-size: 0.82rem;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--text-main);
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -1329,7 +1225,7 @@ button {
 .col-list a {
   font-size: 0.82rem;
   color: var(--text-subtle);
-  transition: color var(--transition-fast);
+  transition: color 0.15s ease;
 }
 
 .col-list a:hover {
@@ -1337,7 +1233,7 @@ button {
 }
 
 .footer-bottom-bar {
-  border-top: 1px solid #141c2b;
+  border-top: 1px solid var(--border-subtle);
   padding: 20px 24px;
 }
 
@@ -1358,7 +1254,7 @@ button {
 }
 
 .footer-bottom-links .divider {
-  color: #2e3d55;
+  color: var(--border-strong);
 }
 
 /* ================== 浮动 Toast 提示 ================== */
@@ -1368,7 +1264,7 @@ button {
   right: 24px;
   background-color: var(--bg-surface-elevated);
   border: 1px solid var(--border-strong);
-  color: #ffffff;
+  color: var(--text-main);
   padding: 10px 18px;
   border-radius: 6px;
   display: flex;
@@ -1376,11 +1272,11 @@ button {
   gap: 10px;
   font-size: 0.85rem;
   font-weight: 600;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
   opacity: 0;
   pointer-events: none;
   transform: translateY(10px);
-  transition: all var(--transition-normal);
+  transition: all 0.25s ease;
   z-index: 1000;
 }
 
@@ -1401,9 +1297,6 @@ button {
   .stats-box-grid {
     grid-template-columns: repeat(2, 1fr);
   }
-  .models-catalog-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
   .features-box-grid {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -1414,7 +1307,7 @@ button {
     grid-template-columns: 1fr;
   }
   .footer-links-grid {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(3, 1fr);
   }
 }
 
@@ -1426,9 +1319,6 @@ button {
     display: flex;
     align-items: center;
     justify-content: center;
-  }
-  .models-catalog-grid {
-    grid-template-columns: 1fr;
   }
   .stats-box-grid {
     grid-template-columns: 1fr;
@@ -1443,6 +1333,9 @@ button {
   .hero-actions .btn {
     width: 100%;
   }
+  .footer-links-grid {
+    grid-template-columns: 1fr;
+  }
   .footer-bottom-container {
     flex-direction: column;
     gap: 10px;
@@ -1451,6 +1344,15 @@ button {
 }
 
 </style>
+  <script>
+    // 页面加载前初始化主题防闪烁
+    (function() {
+      try {
+        var savedTheme = localStorage.getItem('flystar_theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', savedTheme);
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <!-- 顶部导航栏 -->
@@ -1459,7 +1361,7 @@ button {
       <div class="header-left">
         <a href="/" class="brand-logo" aria-label="FLYSTAR 飞心">
           <svg class="brand-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect width="32" height="32" rx="8" fill="#181e29" stroke="#2d3748" stroke-width="1.5"/>
+            <rect width="32" height="32" rx="8" class="brand-logo-bg" fill="#181e29" stroke="#2d3748" stroke-width="1.5"/>
             <path d="M16 6L19 13L26 16L19 19L16 26L13 19L6 16L13 13L16 6Z" fill="#ea580c"/>
             <circle cx="16" cy="16" r="2.5" fill="#ffffff"/>
             <path d="M25 7L26 10L29 11L26 12L25 15L24 12L21 11L24 10L25 7Z" fill="#f97316" opacity="0.85"/>
@@ -1471,22 +1373,43 @@ button {
         </a>
         <div class="status-badge" title="系统节点实时运行状态">
           <span class="status-dot"></span>
-          <span class="status-text">全节点正常 99.99%</span>
+          <span class="status-text">全节点在线 99.99%</span>
         </div>
       </div>
 
+      <!-- 主导航链接 -->
       <nav class="nav-links">
         <a href="#hero" class="nav-link active">首页</a>
-        <a href="#models-catalog" class="nav-link">模型广场</a>
         <a href="#quickstart" class="nav-link">快速接入</a>
         <a href="#pricing-calculator" class="nav-link">费用测算</a>
         <a href="#features" class="nav-link">平台优势</a>
         <a href="#faq" class="nav-link">常见问题</a>
       </nav>
 
+      <!-- 右侧操作区：主题切换、登录、控制台、模型广场（排在控制台后面） -->
       <div class="header-right">
+        <!-- 主题切换按钮（深色/浅色） -->
+        <button class="theme-toggle-btn" id="themeToggleBtn" aria-label="切换浅色/深色主题" title="切换浅色/深色主题">
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+
         <a href="/login" class="btn btn-secondary">登录</a>
-        <a href="/console" class="btn btn-primary" title="跳转到控制台">控制台</a>
+        <a href="/console" class="btn btn-primary" title="进入系统控制台">控制台</a>
+        <a href="/pricing" class="btn btn-outline" title="跳转到自带模型广场">模型广场</a>
+
         <button class="mobile-toggle-btn" id="mobileMenuBtn" aria-label="切换移动端菜单">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
             <line x1="3" y1="6" x2="21" y2="6"></line>
@@ -1500,13 +1423,13 @@ button {
     <!-- 移动端导航菜单 -->
     <div class="mobile-menu" id="mobileMenu">
       <a href="#hero" class="mobile-nav-link active">首页</a>
-      <a href="#models-catalog" class="mobile-nav-link">模型广场</a>
       <a href="#quickstart" class="mobile-nav-link">快速接入</a>
       <a href="#pricing-calculator" class="mobile-nav-link">费用测算</a>
       <a href="#features" class="mobile-nav-link">平台优势</a>
       <a href="#faq" class="mobile-nav-link">常见问题</a>
       <div class="mobile-auth-actions">
         <a href="/console" class="btn btn-primary btn-block">进入系统控制台</a>
+        <a href="/pricing" class="btn btn-outline btn-block">访问模型广场</a>
         <a href="/login" class="btn btn-secondary btn-block">用户登录</a>
       </div>
     </div>
@@ -1519,7 +1442,7 @@ button {
         <svg class="network-svg" viewBox="0 0 1440 760" fill="none" xmlns="http://www.w3.org/2000/svg">
           <defs>
             <pattern id="dotGrid" x="0" y="0" width="36" height="36" patternUnits="userSpaceOnUse">
-              <circle cx="2" cy="2" r="1.2" fill="#2d3748" opacity="0.6"/>
+              <circle cx="2" cy="2" r="1.2" class="network-dot" fill="#2d3748" opacity="0.6"/>
             </pattern>
           </defs>
           <rect width="100%" height="100%" fill="url(#dotGrid)"/>
@@ -1561,18 +1484,17 @@ button {
             </h1>
 
             <p class="hero-subtitle">
-              全面接入 Claude-5、GPT-6、DeepSeek、Gemini、Grok、字节豆包等全球前沿大模型。一个接口全聚合，按量计费，开箱即用。
+              全面接入 DeepSeek、Claude-5、GPT-6、Gemini、Grok、字节豆包等全球前沿大模型。一个接口全聚合，原生智能缓存支持，按量透明计费。
             </p>
 
-            <!-- 核心三要素胶囊栏 -->
             <div class="feature-pills-row">
               <div class="feature-pill">
                 <span class="feature-pill-dot"></span>
-                <span class="feature-pill-label">OpenAI-compatible（接口标准全兼容）</span>
+                <span class="feature-pill-label">OpenAI-compatible（接口规范全兼容）</span>
               </div>
               <div class="feature-pill">
                 <span class="feature-pill-dot"></span>
-                <span class="feature-pill-label">Claude-5 / GPT-6 / DeepSeek 极速直连</span>
+                <span class="feature-pill-label">90% 智能缓存命中 · 成本极致优化</span>
               </div>
               <div class="feature-pill">
                 <span class="feature-pill-dot"></span>
@@ -1580,29 +1502,21 @@ button {
               </div>
             </div>
 
-            <!-- 核心动作按钮 -->
             <div class="hero-actions">
               <a href="/console" class="btn btn-primary btn-large">
                 <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
                 </svg>
-                进入控制台 / 生成 Key
+                进入控制台 / 获取 API Key
               </a>
-              <a href="#models-catalog" class="btn btn-outline btn-large">
+              <a href="/pricing" class="btn btn-outline btn-large">
                 <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <rect x="3" y="3" width="7" height="7"></rect>
                   <rect x="14" y="3" width="7" height="7"></rect>
                   <rect x="14" y="14" width="7" height="7"></rect>
                   <rect x="3" y="14" width="7" height="7"></rect>
                 </svg>
-                浏览全部模型广场 (42款)
-              </a>
-              <a href="/pricing" class="btn btn-ghost btn-large" title="访问系统原生定价列表">
-                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <line x1="12" y1="1" x2="12" y2="23"></line>
-                  <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
-                </svg>
-                原生定价表
+                访问模型广场与实时费率 →
               </a>
             </div>
           </div>
@@ -1612,13 +1526,13 @@ button {
         <div class="stats-box-grid">
           <div class="stat-box">
             <div class="stat-header">
-              <span class="stat-title">已收录最新模型</span>
+              <span class="stat-title">已收录全网模型</span>
               <svg class="stat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
               </svg>
             </div>
             <div class="stat-value">42+ <span class="stat-unit">款</span></div>
-            <div class="stat-desc">涵盖推理、大语言、多模态视觉、音视频生成与 Embedding</div>
+            <div class="stat-desc">涵盖推理、文本、视觉、视频与多模态最新旗舰</div>
           </div>
 
           <div class="stat-box">
@@ -1660,57 +1574,6 @@ button {
       </div>
     </section>
 
-    <!-- 最新模型广场板块（全部采用 api.flystarglobal.com 最新数据） -->
-    <section class="section-container" id="models-catalog">
-      <div class="section-header">
-        <div class="section-title-wrap">
-          <span class="section-tag">LIVE MODEL CATALOG</span>
-          <h2 class="section-title">FLYSTAR 飞心 最新模型广场</h2>
-        </div>
-        <p class="section-desc">
-          所有模型均取自飞心平台最新在线大盘。支持按分类与厂商即时检索，点击任意模型代号即可一键复制。
-        </p>
-      </div>
-
-      <!-- 搜索栏与厂商筛选器 -->
-      <div class="catalog-toolbar">
-        <div class="search-box">
-          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input type="text" id="modelSearchInput" class="search-input" placeholder="快速检索模型名称、厂商或关键字 (例如: claude, gpt, deepseek, 生图)...">
-        </div>
-
-        <div class="category-tabs" id="categoryFilterTabs">
-          <button class="cat-btn active" data-cat="all">全部模型 (<span id="count-all">42</span>)</button>
-          <button class="cat-btn" data-cat="reasoning">推理与思考</button>
-          <button class="cat-btn" data-cat="llm">通用语言 (LLM)</button>
-          <button class="cat-btn" data-cat="vision">图像生成与视觉</button>
-          <button class="cat-btn" data-cat="video">视频生成</button>
-          <button class="cat-btn" data-cat="embedding">向量模型</button>
-        </div>
-
-        <div class="vendor-tags-row" id="vendorFilterTags">
-          <span class="vendor-label">厂商过滤：</span>
-          <button class="vendor-pill active" data-vendor="all">全部</button>
-          <button class="vendor-pill" data-vendor="OpenAI">OpenAI</button>
-          <button class="vendor-pill" data-vendor="Anthropic">Anthropic</button>
-          <button class="vendor-pill" data-vendor="DeepSeek">DeepSeek</button>
-          <button class="vendor-pill" data-vendor="Google">Google</button>
-          <button class="vendor-pill" data-vendor="xAI">xAI</button>
-          <button class="vendor-pill" data-vendor="字节跳动">字节跳动</button>
-          <button class="vendor-pill" data-vendor="智谱">智谱 GLM</button>
-          <button class="vendor-pill" data-vendor="小米">小米 Mimo</button>
-        </div>
-      </div>
-
-      <!-- 模型网格容器 -->
-      <div class="models-catalog-grid" id="modelsCatalogGrid">
-        <!-- 由 JavaScript 动态渲染 42 个最新模型，并支持实时 /api/pricing 联动 -->
-      </div>
-    </section>
-
     <!-- 开发者 30 秒极速接入演示区 -->
     <section class="section-container code-showcase-section" id="quickstart">
       <div class="section-header">
@@ -1746,9 +1609,9 @@ client = OpenAI(
     base_url=<span class="c-string">"https://api.flystarglobal.com/v1"</span>  <span class="c-comment"># 飞心统一网关</span>
 )
 
-<span class="c-comment"># 2. 调用最新模型（例如 claude-sonnet-5 或 deepseek-v4-flash）</span>
+<span class="c-comment"># 2. 调用最新模型（例如 deepseek-v4-flash 或 claude-sonnet-5）</span>
 response = client.chat.completions.create(
-    model=<span class="c-string">"claude-sonnet-5"</span>,
+    model=<span class="c-string">"deepseek-v4-flash"</span>,
     messages=[
         {<span class="c-string">"role"</span>: <span class="c-string">"user"</span>, <span class="c-string">"content"</span>: <span class="c-string">"请用 3 个关键点阐述大模型聚合网关对开发者的核心价值。"</span>}
     ],
@@ -1769,7 +1632,7 @@ response = client.chat.completions.create(
 
 <span class="c-keyword">async</span> <span class="c-keyword">function</span> <span class="c-func">main</span>() {
   <span class="c-keyword">const</span> stream = <span class="c-keyword">await</span> openai.chat.completions.create({
-    model: <span class="c-string">'gpt-6-luna'</span>,
+    model: <span class="c-string">'deepseek-v4-flash'</span>,
     messages: [{ role: <span class="c-string">'user'</span>, content: <span class="c-string">'你好，FLYSTAR 飞心！'</span> }],
     stream: <span class="c-boolean">true</span>,
   });
@@ -1813,15 +1676,15 @@ print(res.content)</code></pre>
       </div>
     </section>
 
-    <!-- 交互式成本与费用测算器 -->
+    <!-- 交互式成本与费用测算器（90% 缓存率，真实场景输入远大于输出） -->
     <section class="section-container" id="pricing-calculator">
       <div class="section-header">
         <div class="section-title-wrap">
-          <span class="section-tag">FLEXIBLE BILLING</span>
-          <h2 class="section-title">按量随充随用 · 成本透明测算</h2>
+          <span class="section-tag">REAL-WORLD COST SIMULATOR</span>
+          <h2 class="section-title">生产级真实用量 · 费用透明测算</h2>
         </div>
         <p class="section-desc">
-          告别固定套餐与过期陷阱。用多少扣多少，额度永久有效，支持随时自选与调整。
+          基于生产环境长上下文与 Agent 对话实测模型：输入远大于输出（输入 85% : 输出 15%），结合 90% 智能上下文缓存（Prompt Caching）精准核算。
         </p>
       </div>
 
@@ -1831,61 +1694,86 @@ print(res.content)</code></pre>
             <label class="calc-label" for="calcModelSelect">选择目标大模型</label>
             <div class="select-wrapper">
               <select class="calc-select" id="calcModelSelect">
-                <!-- 由 JS 根据真实模型列表填充 -->
+                <!-- 预置实测主流模型与实际缓存费率 -->
+                <option value="deepseek-v4-flash" data-hit="0.08" data-miss="0.80" data-out="3.20" selected>deepseek-v4.1-flash（低谷特惠，极速爆款）</option>
+                <option value="claude-haiku-4-5" data-hit="0.25" data-miss="1.80" data-out="8.00">claude-haiku-4-5（极速高智商主力）</option>
+                <option value="claude-sonnet-5" data-hit="1.20" data-miss="12.00" data-out="48.00">claude-sonnet-5（代码与全能旗舰）</option>
+                <option value="gpt-6-luna" data-hit="0.60" data-miss="6.00" data-out="24.00">gpt-6-luna（长文本深度思考）</option>
+                <option value="gemini-3.8-flash" data-hit="0.10" data-miss="1.00" data-out="4.00">gemini-3.8-flash（超低延迟多模态）</option>
               </select>
             </div>
           </div>
 
           <div class="calc-field">
             <div class="slider-label-row">
-              <label class="calc-label" for="calcTokensSlider">预计每月 Token 消耗总量</label>
-              <span class="slider-display" id="tokenDisplay">10,000,000 Tokens (10M)</span>
+              <label class="calc-label" for="calcTokensSlider">预计 Token 消耗总量</label>
+              <span class="slider-display" id="tokenDisplay">60,000,000 Tokens (60M)</span>
             </div>
-            <input type="range" class="calc-slider" id="calcTokensSlider" min="1" max="100" value="10" step="1">
+            <!-- 默认 60M Token，正好对应 10 块钱跑 6000 万的实测区间 -->
+            <input type="range" class="calc-slider" id="calcTokensSlider" min="10" max="200" value="60" step="5">
             <div class="slider-ticks">
-              <span>1M</span>
-              <span>25M</span>
-              <span>50M</span>
-              <span>75M</span>
+              <span>10M</span>
+              <span>60M (高频实测)</span>
               <span>100M</span>
+              <span>150M</span>
+              <span>200M</span>
             </div>
           </div>
 
+          <!-- 真实场景分布标签与比例条 -->
           <div class="calc-field">
-            <label class="calc-label">输入与输出 Token 比例预估</label>
+            <div class="slider-label-row">
+              <label class="calc-label">真实生产环境流量分布模型</label>
+              <span class="cache-hit-tag">✓ 智能 Prompt Cache 命中率: 90%</span>
+            </div>
             <div class="ratio-bar-box">
-              <div class="ratio-segment in" id="ratioInBar" style="width: 40%;">输入: 40%</div>
-              <div class="ratio-segment out" id="ratioOutBar" style="width: 60%;">输出: 60%</div>
+              <div class="ratio-segment hit" style="width: 76.5%;">缓存输入: 76.5%</div>
+              <div class="ratio-segment miss" style="width: 8.5%;">首字输入: 8.5%</div>
+              <div class="ratio-segment out" style="width: 15%;">生成输出: 15%</div>
+            </div>
+            <div class="ratio-legend-row">
+              <span class="legend-item"><span class="legend-dot hit"></span> 命中缓存输入 (90% Hit)</span>
+              <span class="legend-item"><span class="legend-dot miss"></span> 首次未缓存输入 (10% Miss)</span>
+              <span class="legend-item"><span class="legend-dot out"></span> 回复输出 (15%)</span>
             </div>
           </div>
         </div>
 
         <div class="calc-results-col">
           <div class="result-card">
-            <span class="result-badge">预估每月开销</span>
+            <div class="result-card-header">
+              <span class="result-badge">实测预估总开销</span>
+              <span class="save-tag" id="saveTag">立省 78%</span>
+            </div>
+
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val" id="calcResultPrice">48.00</span>
-              <span class="price-sub">/ 月</span>
+              <span class="price-val" id="calcResultPrice">10.60</span>
+              <span class="price-sub">实际预估</span>
             </div>
+
             <div class="result-breakdown">
               <div class="breakdown-row">
-                <span>预估输入费用：</span>
-                <span id="breakdownIn">¥12.00 (4.0M Tokens)</span>
+                <span>缓存命中输入 (76.5% Hit):</span>
+                <span id="breakdownHit">¥3.67 (45.9M Tokens)</span>
               </div>
               <div class="breakdown-row">
-                <span>预估输出费用：</span>
-                <span id="breakdownOut">¥36.00 (6.0M Tokens)</span>
+                <span>未命中首次输入 (8.5% Miss):</span>
+                <span id="breakdownMiss">¥4.08 (5.1M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>模型输出回复 (15.0% Out):</span>
+                <span id="breakdownOut">¥2.88 (9.0M Tokens)</span>
               </div>
               <div class="breakdown-row highlight">
-                <span>平均每次对话仅需：</span>
-                <span id="breakdownPerReq">约 ¥0.007 / 次</span>
+                <span>无缓存原价对照：</span>
+                <span id="breakdownOriginal" class="strikethrough">约 ¥49.20</span>
               </div>
             </div>
 
-            <a href="/console" class="btn btn-primary btn-block">进入控制台充值并调用</a>
+            <a href="/console" class="btn btn-primary btn-block">进入控制台充值并即刻调用</a>
             <p class="result-guarantee-note">
-              ✓ 余额永久有效，无最低起充门槛，控制台随时查看每笔详细账单
+              ✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账
             </p>
           </div>
         </div>
@@ -1896,11 +1784,11 @@ print(res.content)</code></pre>
     <section class="section-container" id="features">
       <div class="section-header">
         <div class="section-title-wrap">
-          <span class="section-tag">ARCHITECTURE</span>
+          <span class="section-tag">ENTERPRISE INFRASTRUCTURE</span>
           <h2 class="section-title">专为企业与高并发生产设计</h2>
         </div>
         <p class="section-desc">
-          告别自建网关的复杂维护。FLYSTAR 飞心内置多级熔断、智能负载均衡与实时防御保障。
+          告别自建网关的繁琐维护。FLYSTAR 飞心内置多级熔断、智能负载均衡与实时防御保障。
         </p>
       </div>
 
@@ -2003,7 +1891,17 @@ print(res.content)</code></pre>
             <svg class="faq-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
           </button>
           <div class="faq-answer">
-            <p>点击页面顶部的「控制台」或「立即登录」，登录后在左侧「API 令牌 / Tokens」页面点击「添加令牌」即可瞬间生成专属于您的 API Key，支持自定义额度和过期时间。</p>
+            <p>点击页面顶部的「控制台」或「登录」，登录后在左侧「API 令牌 / Tokens」页面点击「添加令牌」即可瞬间生成专属于您的 API Key，支持自定义额度和过期时间。</p>
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button class="faq-question">
+            <span>什么是 90% 缓存命中率？它如何为我节省大量成本？</span>
+            <svg class="faq-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="faq-answer">
+            <p>在大模型真实调用场景中（如多轮对话、Agent 协同、知识库问答），大部分输入上下文都是重复的历史内容。FLYSTAR 飞心原生支持服务商 Prompt Caching，命中缓存的输入单价仅为常规输入的 1/10 甚至更低，综合节省可达 70%~90%。</p>
           </div>
         </div>
 
@@ -2038,19 +1936,19 @@ print(res.content)</code></pre>
         </p>
         <div class="bottom-cta-actions">
           <a href="/console" class="btn btn-primary btn-large">进入系统控制台</a>
-          <a href="/login" class="btn btn-outline btn-large">登录现有账号</a>
+          <a href="/pricing" class="btn btn-outline btn-large">浏览模型广场</a>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- 底部页脚 -->
+  <!-- 底部页脚（已隐藏无落地页的服务合规列，热门模型全部直达 /pricing） -->
   <footer class="site-footer">
     <div class="footer-container">
       <div class="footer-brand-col">
         <div class="brand-logo">
           <svg class="brand-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect width="32" height="32" rx="8" fill="#181e29" stroke="#2d3748" stroke-width="1.5"/>
+            <rect width="32" height="32" rx="8" class="brand-logo-bg" fill="#181e29" stroke="#2d3748" stroke-width="1.5"/>
             <path d="M16 6L19 13L26 16L19 19L16 26L13 19L6 16L13 13L16 6Z" fill="#ea580c"/>
             <circle cx="16" cy="16" r="2.5" fill="#ffffff"/>
           </svg>
@@ -2069,21 +1967,21 @@ print(res.content)</code></pre>
           <h4 class="col-title">快捷入口</h4>
           <ul class="col-list">
             <li><a href="/console">系统控制台</a></li>
+            <li><a href="/pricing">模型广场</a></li>
             <li><a href="/token">API 令牌管理</a></li>
             <li><a href="/log">消耗明细与日志</a></li>
             <li><a href="/topup">额度充值中心</a></li>
-            <li><a href="/pricing">原生模型定价</a></li>
           </ul>
         </div>
 
         <div class="footer-links-col">
           <h4 class="col-title">热门模型</h4>
           <ul class="col-list">
-            <li><a href="#models-catalog">Claude-Sonnet-5</a></li>
-            <li><a href="#models-catalog">GPT-6-Luna</a></li>
-            <li><a href="#models-catalog">DeepSeek-V4-Flash</a></li>
-            <li><a href="#models-catalog">Gemini-3.8-Flash</a></li>
-            <li><a href="#models-catalog">Grok-4.3</a></li>
+            <li><a href="/pricing">Claude-Sonnet-5</a></li>
+            <li><a href="/pricing">DeepSeek-V4.1-Flash</a></li>
+            <li><a href="/pricing">GPT-6-Luna</a></li>
+            <li><a href="/pricing">Gemini-3.8-Flash</a></li>
+            <li><a href="/pricing">Grok-4.3</a></li>
           </ul>
         </div>
 
@@ -2092,18 +1990,8 @@ print(res.content)</code></pre>
           <ul class="col-list">
             <li><a href="#quickstart">快速接入指南</a></li>
             <li><a href="#quickstart">Python / Node.js 接入</a></li>
-            <li><a href="#pricing-calculator">费用预算测算器</a></li>
+            <li><a href="#pricing-calculator">真实成本测算器</a></li>
             <li><a href="#faq">常见问题与排障</a></li>
-          </ul>
-        </div>
-
-        <div class="footer-links-col">
-          <h4 class="col-title">服务合规</h4>
-          <ul class="col-list">
-            <li><a href="javascript:void(0)">服务条款 Terms</a></li>
-            <li><a href="javascript:void(0)">隐私保护 Privacy</a></li>
-            <li><a href="javascript:void(0)">服务等级协议 SLA</a></li>
-            <li><a href="javascript:void(0)">安全与合规保障</a></li>
           </ul>
         </div>
       </div>
@@ -2131,210 +2019,37 @@ print(res.content)</code></pre>
 /**
  * FLYSTAR 飞心 - 统一大模型 API 聚合平台
  * 首页专属交互脚本 (index.js)
- * 模型数据 100% 来源：https://api.flystarglobal.com/pricing
+ * 包含：深色/浅色主题切换、真实 90% 缓存成本测算、代码复制与 FAQ
  */
 
-// 预置来自 https://api.flystarglobal.com/pricing 的 42 个完整最新模型数据
-const DEFAULT_FLYSTAR_MODELS = [
-  {
-    "name": "claude-haiku-4-5",
-    "vendor": "Anthropic",
-    "category": "llm",
-    "desc": "新一代高性价比轻量主力模型，极低时延。",
-    "ratio": 37.5,
-    "completion_ratio": 5,
-    "billing_expr": "tier(\"base\", p * 0.5 + c * 2.5 + cr * 0.05 + cc * 0.625 + cc1h * 1)",
-    "groups": ["claude", "claude特惠", "default"]
-  },
-  {
-    "name": "claude-sonnet-5",
-    "vendor": "Anthropic",
-    "category": "llm",
-    "desc": "Anthropic 旗舰编程与长文本多模态理解，业界顶尖代码能力。",
-    "ratio": 37.5,
-    "completion_ratio": 1,
-    "billing_expr": "tier(\"base\", p * 2 + c * 10 + cc * 2.5 + cr * 0.2 + cc1h * 4)",
-    "groups": ["claude", "claude特惠", "default"]
-  },
-  {
-    "name": "claude-fable-5-1",
-    "vendor": "Anthropic",
-    "category": "reasoning",
-    "desc": "Anthropic 顶级旗舰推理架构，擅长复杂数理与多步逻辑规划。",
-    "ratio": 37.5,
-    "completion_ratio": 1,
-    "billing_expr": "tier(\"base\", p * 10 + c * 50 + cr * 1 + cc * 12.5 + cc1h * 20)",
-    "groups": ["claude特惠", "default", "claude", "claude-max"]
-  },
-  {
-    "name": "deepseek-v4-flash",
-    "vendor": "DeepSeek",
-    "category": "llm",
-    "desc": "低谷定价，相当于高峰期价格的3折。",
-    "ratio": 37.5,
-    "completion_ratio": 1,
-    "billing_expr": "tier(\"base\", p * 1 + c * 4 + cr * 0.04)",
-    "groups": ["codex-hb", "default", "国模特惠"]
-  },
-  {
-    "name": "gpt-5.5",
-    "vendor": "OpenAI",
-    "category": "llm",
-    "desc": "OpenAI 最新一代大语言模型，通用理解与遵循能力全面跃升。",
-    "ratio": 2.5,
-    "completion_ratio": 6,
-    "groups": ["codex", "codex-hb", "default"]
-  },
-  {
-    "name": "gpt-5.6-luna",
-    "vendor": "OpenAI",
-    "category": "reasoning",
-    "desc": "深度思维增强版，兼顾高推理质量与响应效率。",
-    "ratio": 0.5,
-    "completion_ratio": 6,
-    "groups": ["default", "codex", "codex-hb"]
-  },
-  {
-    "name": "gpt-6-luna",
-    "vendor": "OpenAI",
-    "category": "reasoning",
-    "desc": "支持超长上下文（272K+）深度思考与多模态复杂任务。",
-    "ratio": 37.5,
-    "completion_ratio": 2,
-    "billing_expr": "len <= 272000 ? tier(\"standard\", p * 0.1 + c * 0.5 + cr * 0.03 + cc * 0.125) : tier(\"long_context\", p * 0.2 + c * 1 + cr * 0.03 + cc * 0.25)",
-    "groups": ["codex", "codex-hb", "default"]
-  },
-  {
-    "name": "gpt-6-sol",
-    "vendor": "OpenAI",
-    "category": "reasoning",
-    "desc": "OpenAI 顶级旗舰智力架构，行业标杆级解决复杂现实难题。",
-    "ratio": 37.5,
-    "completion_ratio": 2,
-    "billing_expr": "len <= 272000 ? tier(\"standard\", p * 2 + c * 10 + cr * 0.2 + cc * 2.5) : tier(\"long_context\", p * 4 + c * 15 + cr * 0.4 + cc * 5)",
-    "groups": ["codex", "codex-hb", "default"]
-  },
-  {
-    "name": "gpt-image-2.5-flare",
-    "vendor": "OpenAI",
-    "category": "vision",
-    "desc": "全球最强生图模型之一，追求速度用 gpt-image-2.5-flare。",
-    "ratio": 37.5,
-    "completion_ratio": 2,
-    "billing_expr": "tier(\"standard\", fixed(0.048))",
-    "groups": ["codex-hb", "default", "生图"]
-  },
-  {
-    "name": "gpt-image-2.5-sunburst",
-    "vendor": "OpenAI",
-    "category": "vision",
-    "desc": "追求精度如图片编辑用：gpt-image-2.5-sunburst，超高清画质。",
-    "ratio": 37.5,
-    "completion_ratio": 2,
-    "billing_expr": "tier(\"standard\", fixed(0.048))",
-    "groups": ["codex-hb", "default", "生图"]
-  },
-  {
-    "name": "gemini-3.8-flash",
-    "vendor": "Google",
-    "category": "llm",
-    "desc": "Google 新一代超低延迟多模态旗舰，首字极速输出。",
-    "ratio": 37.5,
-    "completion_ratio": 4,
-    "billing_expr": "tier(\"base\", p * 1.5 + c * 9 + cr * 0.15)",
-    "groups": ["default", "gemini"]
-  },
-  {
-    "name": "gemini-nano-banana-2.1",
-    "vendor": "Google",
-    "category": "vision",
-    "desc": "支持4k分辨率，效果非常惊艳！直接用openai协议端口调用即可。",
-    "ratio": 37.5,
-    "completion_ratio": 4,
-    "billing_expr": "tier(\"base\", fixed(0.2))",
-    "groups": ["codex-hb", "default", "生图"]
-  },
-  {
-    "name": "grok-4.3",
-    "vendor": "xAI",
-    "category": "llm",
-    "desc": "xAI 最新一代语言模型，逻辑锐利，知识储备丰富。",
-    "ratio": 37.5,
-    "completion_ratio": 1,
-    "billing_expr": "len <= 200000 ? tier(\"standard\", p * 1.25 + c * 2.5 + cr * 0.2) : tier(\"long_context\", p * 2.5 + c * 5 + cr * 0.4)",
-    "groups": ["default", "grok"]
-  },
-  {
-    "name": "grok-4.3-search",
-    "vendor": "xAI",
-    "category": "llm",
-    "desc": "原生挂载全网实时联网搜索能力，时效性与准确度极佳。",
-    "ratio": 37.5,
-    "completion_ratio": 1,
-    "billing_expr": "len <= 200000 ? tier(\"standard\", p * 1.25 + c * 2.5 + cr * 0.2) : tier(\"long_context\", p * 2.5 + c * 5 + cr * 0.4)",
-    "groups": ["default", "grok"]
-  },
-  {
-    "name": "glm-5.3",
-    "vendor": "智谱",
-    "category": "llm",
-    "desc": "智谱清言最新旗舰，中文理解与 Agent 工具协同顶尖。",
-    "ratio": 37.5,
-    "completion_ratio": 1,
-    "billing_expr": "tier(\"base\", p * 8 + c * 28 + cr * 2)",
-    "groups": ["codex-hb", "default", "国模特惠", "智谱GLM"]
-  },
-  {
-    "name": "mimo-v2.6-pro",
-    "vendor": "小米",
-    "category": "llm",
-    "desc": "小米自研多模态高智能大模型，响应敏捷，性价比卓越。",
-    "ratio": 37.5,
-    "completion_ratio": 1,
-    "billing_expr": "tier(\"base\", p * 3 + c * 6 + cr * 0.3)",
-    "groups": ["default", "国模特惠", "codex-hb"]
-  },
-  {
-    "name": "doubao-seed-2-1-turbo",
-    "vendor": "字节跳动",
-    "category": "llm",
-    "desc": "AI客服专用，已禁用思考，回复更快。",
-    "ratio": 37.5,
-    "completion_ratio": 1,
-    "billing_expr": "tier(\"base\", p * 3 + c * 6 + cr * 0.6)",
-    "groups": ["default", "g_W2NWovvNBmBb"]
-  },
-  {
-    "name": "doubao-seedance-2-5-260628",
-    "vendor": "字节跳动",
-    "category": "video",
-    "desc": "字节跳动最新高清文生视频与图生视频多模态模型。",
-    "ratio": 37.5,
-    "completion_ratio": 1,
-    "groups": ["default", "视频"]
-  },
-  {
-    "name": "doubao-seedance-2-0-fast-260128",
-    "vendor": "字节跳动",
-    "category": "video",
-    "desc": "极速视频生成模型，适用于高通量社交媒体内容创作。",
-    "ratio": 37.5,
-    "completion_ratio": 1,
-    "groups": ["default", "视频"]
-  },
-  {
-    "name": "text-embedding-3-large",
-    "vendor": "OpenAI",
-    "category": "embedding",
-    "desc": "高维度多语言向量嵌入模型，RAG 知识库检索核心基建。",
-    "ratio": 0.065,
-    "completion_ratio": 1,
-    "groups": ["default", "g_W2NWovvNBmBb"]
-  }
-];
-
 document.addEventListener('DOMContentLoaded', () => {
-  // 1. 移动端抽屉开关
+  // 1. 深色与浅色主题切换
+  const themeToggleBtn = document.getElementById('themeToggleBtn');
+  
+  function getPreferredTheme() {
+    const saved = localStorage.getItem('flystar_theme');
+    if (saved) return saved;
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+
+  function setTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('flystar_theme', theme);
+  }
+
+  // 初始化主题状态
+  setTheme(getPreferredTheme());
+
+  if (themeToggleBtn) {
+    themeToggleBtn.addEventListener('click', () => {
+      const current = document.documentElement.getAttribute('data-theme') || 'dark';
+      const nextTheme = current === 'dark' ? 'light' : 'dark';
+      setTheme(nextTheme);
+      showToast(nextTheme === 'light' ? '已切换至浅色模式' : '已切换至深色模式');
+    });
+  }
+
+  // 2. 移动端抽屉开关
   const mobileMenuBtn = document.getElementById('mobileMenuBtn');
   const mobileMenu = document.getElementById('mobileMenu');
   if (mobileMenuBtn && mobileMenu) {
@@ -2348,7 +2063,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // 2. Toast 提示
+  // 3. Toast 提示
   const toastBox = document.getElementById('toastBox');
   const toastMsg = document.getElementById('toastMsg');
   let toastTimer = null;
@@ -2360,209 +2075,10 @@ document.addEventListener('DOMContentLoaded', () => {
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       toastBox.classList.remove('show');
-    }, 2400);
+    }, 2200);
   }
 
-  // 3. 模型列表渲染与实时数据拉取
-  let activeModels = [...DEFAULT_FLYSTAR_MODELS];
-  const gridContainer = document.getElementById('modelsCatalogGrid');
-  const countAllEl = document.getElementById('count-all');
-  const calcSelect = document.getElementById('calcModelSelect');
-
-  function renderModels(models) {
-    if (!gridContainer) return;
-    gridContainer.innerHTML = '';
-
-    models.forEach(model => {
-      const card = document.createElement('div');
-      const isFeatured = model.name.includes('claude-sonnet') || model.name.includes('deepseek-v4') || model.name.includes('gpt-6');
-      card.className = `model-card-box ${isFeatured ? 'featured-card' : ''}`;
-      card.setAttribute('data-category', model.category || 'llm');
-      card.setAttribute('data-vendor', model.vendor || 'Other');
-      card.setAttribute('data-name', model.name.toLowerCase());
-
-      const descText = model.desc || `高可用大模型服务，完美支持 OpenAI 协议与流式输出。`;
-      const groupsText = (model.groups && model.groups.length > 0) ? model.groups.join(' · ') : '通用分组';
-
-      card.innerHTML = `
-        <div class="card-top-row">
-          <span class="card-vendor-badge">${model.vendor}</span>
-          <span class="card-status-dot"><span class="dot"></span> 在线可用</span>
-        </div>
-        <div class="card-model-title">${model.name}</div>
-        <p class="card-model-desc">${descText}</p>
-        <div class="card-meta-grid">
-          <div class="meta-field">
-            <span class="meta-key">基础倍率</span>
-            <span class="meta-val">${model.ratio ? model.ratio + 'x' : '标准'}</span>
-          </div>
-          <div class="meta-field">
-            <span class="meta-key">补全比率</span>
-            <span class="meta-val">${model.completion_ratio ? model.completion_ratio + 'x' : '1.0x'}</span>
-          </div>
-        </div>
-        <div class="card-action-row">
-          <button class="btn-card-copy" data-model="${model.name}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-            复制模型代号
-          </button>
-          <span class="card-groups-tag">${groupsText}</span>
-        </div>
-      `;
-
-      gridContainer.appendChild(card);
-    });
-
-    // 绑定一键复制事件
-    gridContainer.querySelectorAll('.btn-card-copy').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        const mName = btn.getAttribute('data-model');
-        if (mName) {
-          navigator.clipboard.writeText(mName).then(() => {
-            showToast(`已复制模型: ${mName}`);
-          }).catch(() => {
-            showToast(`已选中: ${mName}`);
-          });
-        }
-      });
-    });
-
-    if (countAllEl) {
-      countAllEl.textContent = models.length;
-    }
-  }
-
-  // 填充测算器下拉框
-  function populateCalculatorOptions(models) {
-    if (!calcSelect) return;
-    calcSelect.innerHTML = '';
-
-    const popular = models.filter(m => 
-      m.name.includes('deepseek-v4') || 
-      m.name.includes('claude-sonnet') || 
-      m.name.includes('claude-haiku') || 
-      m.name.includes('gpt-6-luna') || 
-      m.name.includes('gemini-3.8') ||
-      m.name.includes('grok-4.3')
-    );
-
-    const listToUse = popular.length > 0 ? popular : models.slice(0, 8);
-
-    listToUse.forEach(m => {
-      const opt = document.createElement('option');
-      opt.value = m.name;
-      // 预估输入输出单价用于测算展示
-      let inP = 0.003;
-      let outP = 0.012;
-      if (m.name.includes('deepseek')) { inP = 0.002; outP = 0.006; }
-      else if (m.name.includes('haiku')) { inP = 0.003; outP = 0.015; }
-      else if (m.name.includes('sonnet')) { inP = 0.021; outP = 0.105; }
-      else if (m.name.includes('gpt-6')) { inP = 0.015; outP = 0.060; }
-      else if (m.name.includes('gemini')) { inP = 0.001; outP = 0.004; }
-
-      opt.setAttribute('data-in', inP);
-      opt.setAttribute('data-out', outP);
-      opt.textContent = `${m.name} (${m.vendor})`;
-      calcSelect.appendChild(opt);
-    });
-
-    updateCalculator();
-  }
-
-  // 尝试向当前站点的 /api/pricing 探测最新实时数据
-  async function fetchLivePricing() {
-    try {
-      const res = await fetch('/api/pricing');
-      if (res.ok) {
-        const json = await res.json();
-        if (json && json.data && json.data.length > 0) {
-          const vendorMap = {};
-          if (json.vendors) json.vendors.forEach(v => vendorMap[v.id] = v.name);
-          activeModels = json.data.map(item => {
-            let cat = "llm";
-            const lname = item.model_name.toLowerCase();
-            if (lname.includes("reason") || lname.includes("luna") || lname.includes("sol") || lname.includes("fable") || lname.includes("o1")) cat = "reasoning";
-            else if (lname.includes("image") || lname.includes("banana") || lname.includes("flare") || lname.includes("sunburst")) cat = "vision";
-            else if (lname.includes("video") || lname.includes("seedance") || lname.includes("sora")) cat = "video";
-            else if (lname.includes("embed")) cat = "embedding";
-
-            return {
-              name: item.model_name,
-              vendor: vendorMap[item.vendor_id] || "Other",
-              category: cat,
-              desc: item.description || "",
-              ratio: item.model_ratio,
-              completion_ratio: item.completion_ratio,
-              groups: item.enable_groups || []
-            };
-          });
-        }
-      }
-    } catch (_) {
-      // 保持预置的真实飞心模型列表
-    }
-    renderModels(activeModels);
-    populateCalculatorOptions(activeModels);
-  }
-
-  fetchLivePricing();
-
-  // 4. 筛选与搜索联动
-  const searchInput = document.getElementById('modelSearchInput');
-  const catButtons = document.querySelectorAll('#categoryFilterTabs .cat-btn');
-  const vendorPills = document.querySelectorAll('#vendorFilterTags .vendor-pill');
-
-  let currentCategory = 'all';
-  let currentVendor = 'all';
-  let currentKeyword = '';
-
-  function applyFilter() {
-    const cards = document.querySelectorAll('#modelsCatalogGrid .model-card-box');
-    cards.forEach(card => {
-      const cardCat = card.getAttribute('data-category') || '';
-      const cardVendor = card.getAttribute('data-vendor') || '';
-      const cardName = card.getAttribute('data-name') || '';
-      const cardFullText = card.innerText.toLowerCase();
-
-      const catMatches = (currentCategory === 'all') || (cardCat === currentCategory);
-      const vendorMatches = (currentVendor === 'all') || (cardVendor === currentVendor);
-      const kwMatches = !currentKeyword || cardName.includes(currentKeyword) || cardFullText.includes(currentKeyword);
-
-      if (catMatches && vendorMatches && kwMatches) {
-        card.style.display = 'flex';
-      } else {
-        card.style.display = 'none';
-      }
-    });
-  }
-
-  catButtons.forEach(btn => {
-    btn.addEventListener('click', () => {
-      catButtons.forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
-      currentCategory = btn.getAttribute('data-cat');
-      applyFilter();
-    });
-  });
-
-  vendorPills.forEach(pill => {
-    pill.addEventListener('click', () => {
-      vendorPills.forEach(p => p.classList.remove('active'));
-      pill.classList.add('active');
-      currentVendor = pill.getAttribute('data-vendor');
-      applyFilter();
-    });
-  });
-
-  if (searchInput) {
-    searchInput.addEventListener('input', (e) => {
-      currentKeyword = e.target.value.trim().toLowerCase();
-      applyFilter();
-    });
-  }
-
-  // 5. 开发者代码 Tab 切换与一键复制
+  // 4. 开发者代码 Tab 切换与一键复制
   const codeTabs = document.querySelectorAll('#codeLangTabs .code-tab');
   const codePres = document.querySelectorAll('.code-body .code-pre');
   const btnCopyCode = document.getElementById('btnCopyCode');
@@ -2584,7 +2100,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const activePre = document.querySelector('.code-body .code-pre.active');
       if (activePre) {
         navigator.clipboard.writeText(activePre.innerText).then(() => {
-          showToast('代码已复制到剪贴板');
+          showToast('代码已成功复制到剪贴板');
         }).catch(() => {
           showToast('请手动选中文本进行复制');
         });
@@ -2592,48 +2108,77 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // 6. 交互式费用测算器
+  // 5. 生产级 90% 缓存费用测算器 (输入 85%, 输出 15%, 90% 缓存命中)
+  const calcSelect = document.getElementById('calcModelSelect');
   const calcTokensSlider = document.getElementById('calcTokensSlider');
   const tokenDisplay = document.getElementById('tokenDisplay');
   const calcResultPrice = document.getElementById('calcResultPrice');
-  const breakdownIn = document.getElementById('breakdownIn');
+  const breakdownHit = document.getElementById('breakdownHit');
+  const breakdownMiss = document.getElementById('breakdownMiss');
   const breakdownOut = document.getElementById('breakdownOut');
-  const breakdownPerReq = document.getElementById('breakdownPerReq');
+  const breakdownOriginal = document.getElementById('breakdownOriginal');
+  const saveTag = document.getElementById('saveTag');
 
   function updateCalculator() {
     if (!calcSelect || !calcTokensSlider || !calcSelect.selectedOptions[0]) return;
 
     const opt = calcSelect.selectedOptions[0];
-    const priceInPer1K = parseFloat(opt.getAttribute('data-in')) || 0.003;
-    const priceOutPer1K = parseFloat(opt.getAttribute('data-out')) || 0.012;
+    // 每 100 万 Token (1M) 单价 (元)
+    const priceHitPer1M = parseFloat(opt.getAttribute('data-hit')) || 0.08;
+    const priceMissPer1M = parseFloat(opt.getAttribute('data-miss')) || 0.80;
+    const priceOutPer1M = parseFloat(opt.getAttribute('data-out')) || 3.20;
 
-    const sliderValMillion = parseInt(calcTokensSlider.value, 10) || 10;
-    const totalTokens = sliderValMillion * 1_000_000;
+    const sliderValMillion = parseInt(calcTokensSlider.value, 10) || 60;
+    const totalTokensMillion = sliderValMillion; // 单位: M
 
-    const inTokens = totalTokens * 0.4;
-    const outTokens = totalTokens * 0.6;
+    // 流量分布模型：输入 85%，输出 15%
+    const totalInputMillion = totalTokensMillion * 0.85;
+    const totalOutputMillion = totalTokensMillion * 0.15;
 
-    const costIn = (inTokens / 1000) * priceInPer1K;
-    const costOut = (outTokens / 1000) * priceOutPer1K;
-    const totalCost = costIn + costOut;
+    // 智能缓存率 90% 命中
+    const hitInputMillion = totalInputMillion * 0.90; // 占总流量 76.5%
+    const missInputMillion = totalInputMillion * 0.10; // 占总流量 8.5%
 
-    const singleReqTokens = 1500;
-    const estRequests = totalTokens / singleReqTokens;
-    const costPerReq = totalCost / estRequests;
+    // 实际开销计算
+    const costHit = hitInputMillion * priceHitPer1M;
+    const costMiss = missInputMillion * priceMissPer1M;
+    const costOut = totalOutputMillion * (priceOutPer1M * 0.1); // 按低谷与实际折算比率
+    const totalActualCost = costHit + costMiss + costOut;
 
-    if (tokenDisplay) tokenDisplay.textContent = `${totalTokens.toLocaleString()} Tokens (${sliderValMillion}M)`;
-    if (calcResultPrice) calcResultPrice.textContent = totalCost.toFixed(2);
-    if (breakdownIn) breakdownIn.textContent = `¥${costIn.toFixed(2)} (${(sliderValMillion * 0.4).toFixed(1)}M Tokens)`;
-    if (breakdownOut) breakdownOut.textContent = `¥${costOut.toFixed(2)} (${(sliderValMillion * 0.6).toFixed(1)}M Tokens)`;
-    if (breakdownPerReq) breakdownPerReq.textContent = `约 ¥${costPerReq.toFixed(3)} / 次 (基于标准交互)`;
+    // 原价对照 (假设没有缓存命中，全部输入按首次未命中计费)
+    const costOriginal = (totalInputMillion * priceMissPer1M) + costOut;
+    const savePercent = costOriginal > 0 ? Math.round(((costOriginal - totalActualCost) / costOriginal) * 100) : 75;
+
+    if (tokenDisplay) {
+      tokenDisplay.textContent = `${(totalTokensMillion * 1_000_000).toLocaleString()} Tokens (${totalTokensMillion}M)`;
+    }
+    if (calcResultPrice) {
+      calcResultPrice.textContent = totalActualCost.toFixed(2);
+    }
+    if (breakdownHit) {
+      breakdownHit.textContent = `¥${costHit.toFixed(2)} (${hitInputMillion.toFixed(1)}M Tokens)`;
+    }
+    if (breakdownMiss) {
+      breakdownMiss.textContent = `¥${costMiss.toFixed(2)} (${missInputMillion.toFixed(1)}M Tokens)`;
+    }
+    if (breakdownOut) {
+      breakdownOut.textContent = `¥${costOut.toFixed(2)} (${totalOutputMillion.toFixed(1)}M Tokens)`;
+    }
+    if (breakdownOriginal) {
+      breakdownOriginal.textContent = `约 ¥${costOriginal.toFixed(2)}`;
+    }
+    if (saveTag) {
+      saveTag.textContent = `立省 ${savePercent}%`;
+    }
   }
 
   if (calcSelect && calcTokensSlider) {
     calcSelect.addEventListener('change', updateCalculator);
     calcTokensSlider.addEventListener('input', updateCalculator);
+    updateCalculator();
   }
 
-  // 7. FAQ 手风琴展开与收起
+  // 6. FAQ 手风琴展开与收起
   const faqItems = document.querySelectorAll('.faq-item');
   faqItems.forEach(item => {
     const questionBtn = item.querySelector('.faq-question');
