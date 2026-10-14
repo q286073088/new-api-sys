@@ -107,3 +107,20 @@ export function buildWorkbenchURL(
     .replaceAll('{key}', encodeURIComponent(values.key ?? ''))
     .replaceAll('{address}', encodeURIComponent(values.address))
 }
+
+export function buildWorkbenchResumeURL(template: string): string {
+  if (!isValidWorkbenchURLTemplate(template)) {
+    throw new Error('Invalid image/video workbench URL template')
+  }
+
+  const url = new URL(template)
+  url.search = new URLSearchParams(
+    [...url.searchParams].filter(
+      ([, value]) =>
+        !WORKBENCH_PLACEHOLDERS.some((placeholder) =>
+          value.includes(placeholder)
+        )
+    )
+  ).toString()
+  return url.toString()
+}

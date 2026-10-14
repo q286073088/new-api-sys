@@ -4664,6 +4664,7 @@
     "Please select at least one channel": "Veuillez sélectionner au moins un canal",
     "Please select at least one model": "Veuillez sélectionner au moins un modèle",
     "Please select items to delete": "Veuillez sélectionner des éléments à supprimer",
+    "Please select the API key you want to use first": "Choisissez d’abord la clé API à utiliser",
     "Please Select user groups that can access this channel.": "Veuillez sélectionner les groupes d'utilisateurs qui peuvent accéder à ce canal.",
     "Please set Ollama API Base URL first": "Veuillez d'abord définir l'URL de base de l'API Ollama",
     "Please sign in to view {{module}}.": "Veuillez vous connecter pour voir {{module}}.",

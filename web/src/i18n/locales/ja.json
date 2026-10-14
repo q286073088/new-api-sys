@@ -4664,6 +4664,7 @@
     "Please select at least one channel": "少なくとも1つのチャネルを選択してください",
     "Please select at least one model": "少なくとも1つのモデルを選択してください",
     "Please select items to delete": "削除する項目を選択してください",
+    "Please select the API key you want to use first": "使用する API キーを先に選択してください",
     "Please Select user groups that can access this channel.": "このチャネルにアクセスできるユーザーグループを選択してください。",
     "Please set Ollama API Base URL first": "最初にOllama APIベースURLを設定してください",
     "Please sign in to view {{module}}.": "{{module}} を表示するにはログインしてください。",

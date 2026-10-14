@@ -4664,6 +4664,7 @@
     "Please select at least one channel": "请选择至少一个渠道",
     "Please select at least one model": "请选择至少一个模型",
     "Please select items to delete": "请选择要删除的项目",
+    "Please select the API key you want to use first": "请先选择你要使用的api密钥",
     "Please Select user groups that can access this channel.": "请选择可以访问此渠道的用户组。",
     "Please set Ollama API Base URL first": "请先设置 Ollama API Base URL",
     "Please sign in to view {{module}}.": "请登录后查看 {{module}}。",

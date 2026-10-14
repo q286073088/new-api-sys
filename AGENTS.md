@@ -2,6 +2,18 @@
 
 DO NOT send optional commentary
 
+## Git Commits
+
+- After completing each requested change and its necessary verification, commit the changes for that task to Git before finishing.
+- Stage only changes made for the current task. Preserve unrelated existing changes, including unrelated hunks in the same file.
+- Do not push commits unless the user explicitly requests it.
+
+## Local Runtime
+
+- Run and verify this project only on the existing port `3180` at `http://new-api-preview.localhost:3180`. Do not create separate preview or development-server ports.
+- Reuse the Docker Compose environment in `.local-tests/feature-preview/compose.yaml` and update only its `app` service after rebuilding. Preserve the existing database, Redis, data volumes, and configuration; do not modify the separate `3011` deployment.
+- The frontend is embedded in the Go gateway. Use `.local-tests/feature-preview/preview.ps1 -Action Build`, then recreate the `app` service with the same Compose project and environment file to deploy source changes to `3180`; restarting the old container alone does not deploy new assets.
+
 ## Overview
 
 This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI providers (OpenAI, Claude, Gemini, Azure, AWS Bedrock, etc.) behind a unified API, with user management, billing, rate limiting, and an admin dashboard.

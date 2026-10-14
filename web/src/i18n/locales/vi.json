@@ -4664,6 +4664,7 @@
     "Please select at least one channel": "Vui lòng chọn ít nhất một kênh",
     "Please select at least one model": "Vui lòng chọn ít nhất một mô hình",
     "Please select items to delete": "Vui lòng chọn các mục để xóa",
+    "Please select the API key you want to use first": "Vui lòng chọn khóa API bạn muốn sử dụng trước",
     "Please Select user groups that can access this channel.": "Vui lòng chọn nhóm người dùng có thể truy cập kênh này.",
     "Please set Ollama API Base URL first": "Vui lòng đặt URL cơ sở API Ollama trước",
     "Please sign in to view {{module}}.": "Vui lòng đăng nhập để xem {{module}}.",
