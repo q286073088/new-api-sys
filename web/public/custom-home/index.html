@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FLYSTAR 飞心 - 统一大模型聚合 API 平台 | One API for mainstream AI models</title>
+  <meta name="description" content="FLYSTAR 飞心致力于提供稳定、高速、开箱即用的大模型统一聚合 API 服务。完全兼容 OpenAI 接口规范，覆盖 Claude-5、GPT-6、DeepSeek、Gemini、Grok 等全网最新顶尖模型。">
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="./index.css">
+</head>
+<body>
+  <!-- 顶部导航栏 -->
+  <header class="site-header" id="siteHeader">
+    <div class="header-container">
+      <div class="header-left">
+        <a href="/" class="brand-logo" aria-label="FLYSTAR 飞心">
+          <svg class="brand-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="32" height="32" rx="8" fill="#181e29" stroke="#2d3748" stroke-width="1.5"/>
+            <path d="M16 6L19 13L26 16L19 19L16 26L13 19L6 16L13 13L16 6Z" fill="#ea580c"/>
+            <circle cx="16" cy="16" r="2.5" fill="#ffffff"/>
+            <path d="M25 7L26 10L29 11L26 12L25 15L24 12L21 11L24 10L25 7Z" fill="#f97316" opacity="0.85"/>
+          </svg>
+          <div class="brand-text-group">
+            <span class="brand-name">FLYSTAR</span>
+            <span class="brand-sub">飞心 API</span>
+          </div>
+        </a>
+        <div class="status-badge" title="系统节点实时运行状态">
+          <span class="status-dot"></span>
+          <span class="status-text">全节点正常 99.99%</span>
+        </div>
+      </div>
+
+      <nav class="nav-links">
+        <a href="#hero" class="nav-link active">首页</a>
+        <a href="#models-catalog" class="nav-link">模型广场</a>
+        <a href="#quickstart" class="nav-link">快速接入</a>
+        <a href="#pricing-calculator" class="nav-link">费用测算</a>
+        <a href="#features" class="nav-link">平台优势</a>
+        <a href="#faq" class="nav-link">常见问题</a>
+      </nav>
+
+      <div class="header-right">
+        <a href="/login" class="btn btn-secondary">登录</a>
+        <a href="/console" class="btn btn-primary" title="跳转到控制台">控制台</a>
+        <button class="mobile-toggle-btn" id="mobileMenuBtn" aria-label="切换移动端菜单">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <line x1="3" y1="12" x2="21" y2="12"></line>
+            <line x1="3" y1="18" x2="21" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- 移动端导航菜单 -->
+    <div class="mobile-menu" id="mobileMenu">
+      <a href="#hero" class="mobile-nav-link active">首页</a>
+      <a href="#models-catalog" class="mobile-nav-link">模型广场</a>
+      <a href="#quickstart" class="mobile-nav-link">快速接入</a>
+      <a href="#pricing-calculator" class="mobile-nav-link">费用测算</a>
+      <a href="#features" class="mobile-nav-link">平台优势</a>
+      <a href="#faq" class="mobile-nav-link">常见问题</a>
+      <div class="mobile-auth-actions">
+        <a href="/console" class="btn btn-primary btn-block">进入系统控制台</a>
+        <a href="/login" class="btn btn-secondary btn-block">用户登录</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero 首屏区域 -->
+    <section class="hero-section" id="hero">
+      <div class="hero-bg-network" aria-hidden="true">
+        <svg class="network-svg" viewBox="0 0 1440 760" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <pattern id="dotGrid" x="0" y="0" width="36" height="36" patternUnits="userSpaceOnUse">
+              <circle cx="2" cy="2" r="1.2" fill="#2d3748" opacity="0.6"/>
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#dotGrid)"/>
+          <g class="network-routes" stroke="#ea580c" stroke-width="1.2" opacity="0.45" stroke-dasharray="4 4">
+            <path d="M 220 220 Q 420 120 680 280 T 1140 240"/>
+            <path d="M 180 480 Q 480 380 820 490 T 1280 400"/>
+            <path d="M 320 220 L 480 380"/>
+            <path d="M 680 280 L 820 490"/>
+            <path d="M 960 260 L 1140 240"/>
+          </g>
+          <g class="network-nodes">
+            <circle cx="220" cy="220" r="4" fill="#ea580c"/>
+            <circle cx="220" cy="220" r="12" stroke="#ea580c" stroke-width="1" class="pulse-ring"/>
+
+            <circle cx="680" cy="280" r="5" fill="#f97316"/>
+            <circle cx="680" cy="280" r="16" stroke="#f97316" stroke-width="1" class="pulse-ring delay-1"/>
+
+            <circle cx="1140" cy="240" r="4.5" fill="#ea580c"/>
+            <circle cx="1140" cy="240" r="14" stroke="#ea580c" stroke-width="1" class="pulse-ring delay-2"/>
+
+            <circle cx="480" cy="380" r="4" fill="#f97316"/>
+            <circle cx="820" cy="490" r="5" fill="#ea580c"/>
+            <circle cx="1280" cy="400" r="4" fill="#f97316"/>
+          </g>
+        </svg>
+      </div>
+
+      <div class="hero-container">
+        <div class="hero-content">
+          <div class="hero-text-block">
+            <div class="hero-brand-pill">
+              <span class="pill-badge">FLYSTAR飞心</span>
+              <span class="pill-text">企业级主流大模型统一分发枢纽</span>
+            </div>
+
+            <h1 class="hero-title">
+              <span class="line-1">One <span class="highlight-orange">API</span>,</span>
+              <span class="line-2">for mainstream AI models</span>
+            </h1>
+
+            <p class="hero-subtitle">
+              全面接入 Claude-5、GPT-6、DeepSeek、Gemini、Grok、字节豆包等全球前沿大模型。一个接口全聚合，按量计费，开箱即用。
+            </p>
+
+            <!-- 核心三要素胶囊栏 -->
+            <div class="feature-pills-row">
+              <div class="feature-pill">
+                <span class="feature-pill-dot"></span>
+                <span class="feature-pill-label">OpenAI-compatible（接口标准全兼容）</span>
+              </div>
+              <div class="feature-pill">
+                <span class="feature-pill-dot"></span>
+                <span class="feature-pill-label">Claude-5 / GPT-6 / DeepSeek 极速直连</span>
+              </div>
+              <div class="feature-pill">
+                <span class="feature-pill-dot"></span>
+                <span class="feature-pill-label">Pay as you go（按量透明计费）</span>
+              </div>
+            </div>
+
+            <!-- 核心动作按钮 -->
+            <div class="hero-actions">
+              <a href="/console" class="btn btn-primary btn-large">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+                </svg>
+                进入控制台 / 生成 Key
+              </a>
+              <a href="#models-catalog" class="btn btn-outline btn-large">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="7" height="7"></rect>
+                  <rect x="14" y="3" width="7" height="7"></rect>
+                  <rect x="14" y="14" width="7" height="7"></rect>
+                  <rect x="3" y="14" width="7" height="7"></rect>
+                </svg>
+                浏览全部模型广场 (42款)
+              </a>
+              <a href="/pricing" class="btn btn-ghost btn-large" title="访问系统原生定价列表">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="12" y1="1" x2="12" y2="23"></line>
+                  <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+                </svg>
+                原生定价表
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- 实时服务统计小盒子栏 -->
+        <div class="stats-box-grid">
+          <div class="stat-box">
+            <div class="stat-header">
+              <span class="stat-title">已收录最新模型</span>
+              <svg class="stat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+              </svg>
+            </div>
+            <div class="stat-value">42+ <span class="stat-unit">款</span></div>
+            <div class="stat-desc">涵盖推理、大语言、多模态视觉、音视频生成与 Embedding</div>
+          </div>
+
+          <div class="stat-box">
+            <div class="stat-header">
+              <span class="stat-title">平均接入响应时延</span>
+              <svg class="stat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polyline points="12 6 12 12 16 14"></polyline>
+              </svg>
+            </div>
+            <div class="stat-value">36 <span class="stat-unit">ms</span></div>
+            <div class="stat-desc">优化全球专线传输，极低首字输出时间 TTFT</div>
+          </div>
+
+          <div class="stat-box">
+            <div class="stat-header">
+              <span class="stat-title">服务可用性 SLA</span>
+              <svg class="stat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                <polyline points="22 4 12 14.01 9 11.01"></polyline>
+              </svg>
+            </div>
+            <div class="stat-value">99.99%</div>
+            <div class="stat-desc">多上游热备容灾，遇节点波动自动平滑切换</div>
+          </div>
+
+          <div class="stat-box">
+            <div class="stat-header">
+              <span class="stat-title">接口兼容性</span>
+              <svg class="stat-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="16 18 22 12 16 6"></polyline>
+                <polyline points="8 6 2 12 8 18"></polyline>
+              </svg>
+            </div>
+            <div class="stat-value">100%</div>
+            <div class="stat-desc">标准 OpenAI SDK 无缝适配，仅需修改一行 baseURL</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 最新模型广场板块（全部采用 api.flystarglobal.com 最新数据） -->
+    <section class="section-container" id="models-catalog">
+      <div class="section-header">
+        <div class="section-title-wrap">
+          <span class="section-tag">LIVE MODEL CATALOG</span>
+          <h2 class="section-title">FLYSTAR 飞心 最新模型广场</h2>
+        </div>
+        <p class="section-desc">
+          所有模型均取自飞心平台最新在线大盘。支持按分类与厂商即时检索，点击任意模型代号即可一键复制。
+        </p>
+      </div>
+
+      <!-- 搜索栏与厂商筛选器 -->
+      <div class="catalog-toolbar">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="text" id="modelSearchInput" class="search-input" placeholder="快速检索模型名称、厂商或关键字 (例如: claude, gpt, deepseek, 生图)...">
+        </div>
+
+        <div class="category-tabs" id="categoryFilterTabs">
+          <button class="cat-btn active" data-cat="all">全部模型 (<span id="count-all">42</span>)</button>
+          <button class="cat-btn" data-cat="reasoning">推理与思考</button>
+          <button class="cat-btn" data-cat="llm">通用语言 (LLM)</button>
+          <button class="cat-btn" data-cat="vision">图像生成与视觉</button>
+          <button class="cat-btn" data-cat="video">视频生成</button>
+          <button class="cat-btn" data-cat="embedding">向量模型</button>
+        </div>
+
+        <div class="vendor-tags-row" id="vendorFilterTags">
+          <span class="vendor-label">厂商过滤：</span>
+          <button class="vendor-pill active" data-vendor="all">全部</button>
+          <button class="vendor-pill" data-vendor="OpenAI">OpenAI</button>
+          <button class="vendor-pill" data-vendor="Anthropic">Anthropic</button>
+          <button class="vendor-pill" data-vendor="DeepSeek">DeepSeek</button>
+          <button class="vendor-pill" data-vendor="Google">Google</button>
+          <button class="vendor-pill" data-vendor="xAI">xAI</button>
+          <button class="vendor-pill" data-vendor="字节跳动">字节跳动</button>
+          <button class="vendor-pill" data-vendor="智谱">智谱 GLM</button>
+          <button class="vendor-pill" data-vendor="小米">小米 Mimo</button>
+        </div>
+      </div>
+
+      <!-- 模型网格容器 -->
+      <div class="models-catalog-grid" id="modelsCatalogGrid">
+        <!-- 由 JavaScript 动态渲染 42 个最新模型，并支持实时 /api/pricing 联动 -->
+      </div>
+    </section>
+
+    <!-- 开发者 30 秒极速接入演示区 -->
+    <section class="section-container code-showcase-section" id="quickstart">
+      <div class="section-header">
+        <div class="section-title-wrap">
+          <span class="section-tag">DEVELOPER QUICKSTART</span>
+          <h2 class="section-title">仅需 30 秒，即刻完成接入</h2>
+        </div>
+        <p class="section-desc">
+          无需更换任何依赖库。无论是 OpenAI 官方 Python / Node.js SDK，还是 LangChain、cURL，只需替换 <code class="inline-code">base_url</code> 与 API Key 即可全速调用。
+        </p>
+      </div>
+
+      <div class="code-workspace-box">
+        <div class="code-header">
+          <div class="code-lang-tabs" id="codeLangTabs">
+            <button class="code-tab active" data-lang="python">Python</button>
+            <button class="code-tab" data-lang="nodejs">Node.js</button>
+            <button class="code-tab" data-lang="curl">cURL</button>
+            <button class="code-tab" data-lang="langchain">LangChain</button>
+          </div>
+          <button class="btn-copy-snippet" id="btnCopyCode" title="一键复制代码">
+            <svg class="copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+            <span class="copy-text">复制代码</span>
+          </button>
+        </div>
+
+        <div class="code-body">
+          <pre class="code-pre active" id="code-python"><code><span class="c-keyword">from</span> openai <span class="c-keyword">import</span> OpenAI
+
+<span class="c-comment"># 1. 配置 FLYSTAR 飞心 端点与个人 API Key</span>
+client = OpenAI(
+    api_key=<span class="c-string">"sk-flystar-xxxxxxxxxxxxxxxx"</span>,
+    base_url=<span class="c-string">"https://api.flystarglobal.com/v1"</span>  <span class="c-comment"># 飞心统一网关</span>
+)
+
+<span class="c-comment"># 2. 调用最新模型（例如 claude-sonnet-5 或 deepseek-v4-flash）</span>
+response = client.chat.completions.create(
+    model=<span class="c-string">"claude-sonnet-5"</span>,
+    messages=[
+        {<span class="c-string">"role"</span>: <span class="c-string">"user"</span>, <span class="c-string">"content"</span>: <span class="c-string">"请用 3 个关键点阐述大模型聚合网关对开发者的核心价值。"</span>}
+    ],
+    stream=<span class="c-boolean">True</span>
+)
+
+<span class="c-keyword">for</span> chunk <span class="c-keyword">in</span> response:
+    content = chunk.choices[<span class="c-number">0</span>].delta.content
+    <span class="c-keyword">if</span> content:
+        print(content, end=<span class="c-string">""</span>, flush=<span class="c-boolean">True</span>)</code></pre>
+
+          <pre class="code-pre" id="code-nodejs"><code><span class="c-keyword">import</span> OpenAI <span class="c-keyword">from</span> <span class="c-string">'openai'</span>;
+
+<span class="c-keyword">const</span> openai = <span class="c-keyword">new</span> OpenAI({
+  apiKey: <span class="c-string">'sk-flystar-xxxxxxxxxxxxxxxx'</span>,
+  baseURL: <span class="c-string">'https://api.flystarglobal.com/v1'</span>,
+});
+
+<span class="c-keyword">async</span> <span class="c-keyword">function</span> <span class="c-func">main</span>() {
+  <span class="c-keyword">const</span> stream = <span class="c-keyword">await</span> openai.chat.completions.create({
+    model: <span class="c-string">'gpt-6-luna'</span>,
+    messages: [{ role: <span class="c-string">'user'</span>, content: <span class="c-string">'你好，FLYSTAR 飞心！'</span> }],
+    stream: <span class="c-boolean">true</span>,
+  });
+
+  <span class="c-keyword">for</span> <span class="c-keyword">await</span> (<span class="c-keyword">const</span> chunk <span class="c-keyword">of</span> stream) {
+    process.stdout.write(chunk.choices[<span class="c-number">0</span>]?.delta?.content || <span class="c-string">''</span>);
+  }
+}
+
+main();</code></pre>
+
+          <pre class="code-pre" id="code-curl"><code>curl https://api.flystarglobal.com/v1/chat/completions \
+  -H <span class="c-string">"Content-Type: application/json"</span> \
+  -H <span class="c-string">"Authorization: Bearer sk-flystar-xxxxxxxxxxxxxxxx"</span> \
+  -d <span class="c-string">'{
+    "model": "deepseek-v4-flash",
+    "messages": [
+      {"role": "user", "content": "请介绍飞心平台的主要优势。"}
+    ]
+  }'</span></code></pre>
+
+          <pre class="code-pre" id="code-langchain"><code><span class="c-keyword">from</span> langchain_openai <span class="c-keyword">import</span> ChatOpenAI
+
+llm = ChatOpenAI(
+    model=<span class="c-string">"claude-haiku-4-5"</span>,
+    openai_api_key=<span class="c-string">"sk-flystar-xxxxxxxxxxxxxxxx"</span>,
+    openai_api_base=<span class="c-string">"https://api.flystarglobal.com/v1"</span>,
+    temperature=<span class="c-number">0.7</span>
+)
+
+res = llm.invoke(<span class="c-string">"为我的应用提供架构优化建议。"</span>)
+print(res.content)</code></pre>
+        </div>
+
+        <div class="code-footer-tip">
+          <span class="tip-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+          </span>
+          <span class="tip-text">兼容各类第三方客户端：NextChat、ChatBox、Cherry Studio、LobeChat、Cursor 均可直接填入该接口端点。</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 交互式成本与费用测算器 -->
+    <section class="section-container" id="pricing-calculator">
+      <div class="section-header">
+        <div class="section-title-wrap">
+          <span class="section-tag">FLEXIBLE BILLING</span>
+          <h2 class="section-title">按量随充随用 · 成本透明测算</h2>
+        </div>
+        <p class="section-desc">
+          告别固定套餐与过期陷阱。用多少扣多少，额度永久有效，支持随时自选与调整。
+        </p>
+      </div>
+
+      <div class="calculator-box">
+        <div class="calc-inputs-col">
+          <div class="calc-field">
+            <label class="calc-label" for="calcModelSelect">选择目标大模型</label>
+            <div class="select-wrapper">
+              <select class="calc-select" id="calcModelSelect">
+                <!-- 由 JS 根据真实模型列表填充 -->
+              </select>
+            </div>
+          </div>
+
+          <div class="calc-field">
+            <div class="slider-label-row">
+              <label class="calc-label" for="calcTokensSlider">预计每月 Token 消耗总量</label>
+              <span class="slider-display" id="tokenDisplay">10,000,000 Tokens (10M)</span>
+            </div>
+            <input type="range" class="calc-slider" id="calcTokensSlider" min="1" max="100" value="10" step="1">
+            <div class="slider-ticks">
+              <span>1M</span>
+              <span>25M</span>
+              <span>50M</span>
+              <span>75M</span>
+              <span>100M</span>
+            </div>
+          </div>
+
+          <div class="calc-field">
+            <label class="calc-label">输入与输出 Token 比例预估</label>
+            <div class="ratio-bar-box">
+              <div class="ratio-segment in" id="ratioInBar" style="width: 40%;">输入: 40%</div>
+              <div class="ratio-segment out" id="ratioOutBar" style="width: 60%;">输出: 60%</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="calc-results-col">
+          <div class="result-card">
+            <span class="result-badge">预估每月开销</span>
+            <div class="result-price-row">
+              <span class="currency">¥</span>
+              <span class="price-val" id="calcResultPrice">48.00</span>
+              <span class="price-sub">/ 月</span>
+            </div>
+            <div class="result-breakdown">
+              <div class="breakdown-row">
+                <span>预估输入费用：</span>
+                <span id="breakdownIn">¥12.00 (4.0M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>预估输出费用：</span>
+                <span id="breakdownOut">¥36.00 (6.0M Tokens)</span>
+              </div>
+              <div class="breakdown-row highlight">
+                <span>平均每次对话仅需：</span>
+                <span id="breakdownPerReq">约 ¥0.007 / 次</span>
+              </div>
+            </div>
+
+            <a href="/console" class="btn btn-primary btn-block">进入控制台充值并调用</a>
+            <p class="result-guarantee-note">
+              ✓ 余额永久有效，无最低起充门槛，控制台随时查看每笔详细账单
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 平台四大架构与安全保障 -->
+    <section class="section-container" id="features">
+      <div class="section-header">
+        <div class="section-title-wrap">
+          <span class="section-tag">ARCHITECTURE</span>
+          <h2 class="section-title">专为企业与高并发生产设计</h2>
+        </div>
+        <p class="section-desc">
+          告别自建网关的复杂维护。FLYSTAR 飞心内置多级熔断、智能负载均衡与实时防御保障。
+        </p>
+      </div>
+
+      <div class="features-box-grid">
+        <div class="feature-card">
+          <div class="card-icon-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
+            </svg>
+          </div>
+          <h3 class="card-title">多级热备与毫秒级故障转移</h3>
+          <p class="card-desc">
+            为每个模型配置多条独立上游通道。当某节点出现限流或超时，毫秒级无感热切备选通道，保障业务零中断。
+          </p>
+          <div class="card-footer-metric">
+            <span class="metric-val">100%</span>
+            <span class="metric-label">自动重试机制</span>
+          </div>
+        </div>
+
+        <div class="feature-card">
+          <div class="card-icon-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+            </svg>
+          </div>
+          <h3 class="card-title">全球专线加速与首字优化</h3>
+          <p class="card-desc">
+            优化流式 Stream 传输链路，专线直达官方算力集群。极大缩短 TTFT（Time to First Token），交互更丝滑。
+          </p>
+          <div class="card-footer-metric">
+            <span class="metric-val">&lt; 50ms</span>
+            <span class="metric-label">平均连接时延</span>
+          </div>
+        </div>
+
+        <div class="feature-card">
+          <div class="card-icon-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+            </svg>
+          </div>
+          <h3 class="card-title">细粒度安全凭证与额度管控</h3>
+          <p class="card-desc">
+            支持针对不同业务线分发独立 API 密钥，精准限定可用模型白名单、每分钟频次（RPM/TPM）及单日消耗上限。
+          </p>
+          <div class="card-footer-metric">
+            <span class="metric-val">无限分发</span>
+            <span class="metric-label">隔离审计追踪</span>
+          </div>
+        </div>
+
+        <div class="feature-card">
+          <div class="card-icon-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" y1="13" x2="8" y2="13"></line>
+              <line x1="16" y1="17" x2="8" y2="17"></line>
+              <polyline points="10 9 9 9 8 9"></polyline>
+            </svg>
+          </div>
+          <h3 class="card-title">实时计费明细与可视化看板</h3>
+          <p class="card-desc">
+            提供毫秒级请求日志看板，完整记录 Prompt Tokens、Completion Tokens、模型耗时与消费明细，账目清晰准确。
+          </p>
+          <div class="card-footer-metric">
+            <span class="metric-val">实时</span>
+            <span class="metric-label">账单秒级清算</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 常见问题 FAQ 展开与收起 -->
+    <section class="section-container" id="faq">
+      <div class="section-header">
+        <div class="section-title-wrap">
+          <span class="section-tag">FAQ</span>
+          <h2 class="section-title">常见问题解答</h2>
+        </div>
+        <p class="section-desc">关于服务接入、计费扣除与接口使用的常见解答。</p>
+      </div>
+
+      <div class="faq-list">
+        <div class="faq-item">
+          <button class="faq-question">
+            <span>FLYSTAR 飞心 的 API 格式和 OpenAI 官方一致吗？</span>
+            <svg class="faq-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="faq-answer">
+            <p>100% 一致。所有的请求 Header、Body 格式、流式 Stream 响应事件以及错误代码均严格遵循 OpenAI 标准。这意味着您现有的代码库（无论使用 Python openai、Node.js openai、LangChain 还是各种第三方客户端）无需任何改动，只需要将 base_url 改为 FLYSTAR 飞心的入口地址即可。</p>
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button class="faq-question">
+            <span>如何获取 API Key 并开始调用？</span>
+            <svg class="faq-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="faq-answer">
+            <p>点击页面顶部的「控制台」或「立即登录」，登录后在左侧「API 令牌 / Tokens」页面点击「添加令牌」即可瞬间生成专属于您的 API Key，支持自定义额度和过期时间。</p>
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button class="faq-question">
+            <span>平台支持哪些充值方式？账户余额会有过期时间吗？</span>
+            <svg class="faq-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="faq-answer">
+            <p>支持支付宝、微信支付等多种便捷充值渠道，即充即用，秒级到账。账户内所有余额均为永久有效，不存在月度到期清零的限制，非常适合业务用量波动或长期稳定调用的开发者。</p>
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button class="faq-question">
+            <span>如果我需要超大并发（如 TPS > 200）或企业专属通道，如何办理？</span>
+            <svg class="faq-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+          </button>
+          <div class="faq-answer">
+            <p>我们为企业级客户提供专属算力池、独立集群反向代理、定制发票及 1v1 技术专家支持。如需更高 QPS 配额，可直接登录控制台提交工单或联系商务支持。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 底部大 CTA 转化横幅 -->
+    <section class="bottom-cta-section">
+      <div class="bottom-cta-container">
+        <h2 class="bottom-cta-title">准备好体验高速、统一的大模型 API 了吗？</h2>
+        <p class="bottom-cta-desc">
+          立即加入 FLYSTAR 飞心。仅需注册账号并生成 API Key，即可在 1 分钟内赋能您的智能应用。
+        </p>
+        <div class="bottom-cta-actions">
+          <a href="/console" class="btn btn-primary btn-large">进入系统控制台</a>
+          <a href="/login" class="btn btn-outline btn-large">登录现有账号</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 底部页脚 -->
+  <footer class="site-footer">
+    <div class="footer-container">
+      <div class="footer-brand-col">
+        <div class="brand-logo">
+          <svg class="brand-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="32" height="32" rx="8" fill="#181e29" stroke="#2d3748" stroke-width="1.5"/>
+            <path d="M16 6L19 13L26 16L19 19L16 26L13 19L6 16L13 13L16 6Z" fill="#ea580c"/>
+            <circle cx="16" cy="16" r="2.5" fill="#ffffff"/>
+          </svg>
+          <span class="brand-name">FLYSTAR 飞心</span>
+        </div>
+        <p class="footer-brand-desc">
+          全网主流大模型统一分发枢纽。为企业与个人开发者提供高可用、低时延的统一 API 聚合服务。
+        </p>
+        <div class="footer-status-pill">
+          <span class="dot"></span> 全球多活节点集群在线
+        </div>
+      </div>
+
+      <div class="footer-links-grid">
+        <div class="footer-links-col">
+          <h4 class="col-title">快捷入口</h4>
+          <ul class="col-list">
+            <li><a href="/console">系统控制台</a></li>
+            <li><a href="/token">API 令牌管理</a></li>
+            <li><a href="/log">消耗明细与日志</a></li>
+            <li><a href="/topup">额度充值中心</a></li>
+            <li><a href="/pricing">原生模型定价</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-links-col">
+          <h4 class="col-title">热门模型</h4>
+          <ul class="col-list">
+            <li><a href="#models-catalog">Claude-Sonnet-5</a></li>
+            <li><a href="#models-catalog">GPT-6-Luna</a></li>
+            <li><a href="#models-catalog">DeepSeek-V4-Flash</a></li>
+            <li><a href="#models-catalog">Gemini-3.8-Flash</a></li>
+            <li><a href="#models-catalog">Grok-4.3</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-links-col">
+          <h4 class="col-title">开发支持</h4>
+          <ul class="col-list">
+            <li><a href="#quickstart">快速接入指南</a></li>
+            <li><a href="#quickstart">Python / Node.js 接入</a></li>
+            <li><a href="#pricing-calculator">费用预算测算器</a></li>
+            <li><a href="#faq">常见问题与排障</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-links-col">
+          <h4 class="col-title">服务合规</h4>
+          <ul class="col-list">
+            <li><a href="javascript:void(0)">服务条款 Terms</a></li>
+            <li><a href="javascript:void(0)">隐私保护 Privacy</a></li>
+            <li><a href="javascript:void(0)">服务等级协议 SLA</a></li>
+            <li><a href="javascript:void(0)">安全与合规保障</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer-bottom-bar">
+      <div class="footer-bottom-container">
+        <p class="copyright">© 2026 FLYSTAR 飞心. All rights reserved. 统一大模型 API 聚合调度系统</p>
+        <div class="footer-bottom-links">
+          <span>安全传输保障 (SSL 256-bit)</span>
+          <span class="divider">|</span>
+          <span>高可用分布式集群</span>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <!-- 浮动复制提示 Toast -->
+  <div class="toast-box" id="toastBox">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"></polyline></svg>
+    <span class="toast-msg" id="toastMsg">已复制到剪贴板</span>
+  </div>
+
+  <script src="./index.js"></script>
+</body>
+</html>

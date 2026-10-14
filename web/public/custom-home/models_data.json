@@ -1,0 +1,627 @@
+[
+  {
+    "name": "grok-4.3",
+    "vendor": "xAI",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "len <= 200000 ? tier(\"standard\", p * 1.25 + c * 2.5 + cr * 0.2) : tier(\"long_context\", p * 2.5 + c * 5 + cr * 0.4)",
+    "groups": [
+      "default",
+      "grok"
+    ]
+  },
+  {
+    "name": "grok-4.3-search",
+    "vendor": "xAI",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "len <= 200000 ? tier(\"standard\", p * 1.25 + c * 2.5 + cr * 0.2) : tier(\"long_context\", p * 2.5 + c * 5 + cr * 0.4)",
+    "groups": [
+      "grok",
+      "default"
+    ]
+  },
+  {
+    "name": "claude-haiku-4-5",
+    "vendor": "Anthropic",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 5,
+    "billing_expr": "tier(\"base\", p * 0.5 + c * 2.5 + cr * 0.05 + cc * 0.625 + cc1h * 1)",
+    "groups": [
+      "claude",
+      "claude特惠",
+      "default"
+    ]
+  },
+  {
+    "name": "gpt-6-luna",
+    "vendor": "OpenAI",
+    "category": "reasoning",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 2,
+    "billing_expr": "len <= 272000 ? tier(\"standard\", p * 0.1 + c * 0.5 + cr * 0.03 + cc * 0.125) : tier(\"long_context\", p * 0.2 + c * 1 + cr * 0.03 + cc * 0.25)",
+    "groups": [
+      "codex",
+      "codex-hb",
+      "default"
+    ]
+  },
+  {
+    "name": "deepseek-v4-flash",
+    "vendor": "DeepSeek",
+    "category": "llm",
+    "desc": "低谷定价，相当于高峰期价格的3折。",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 1 + c * 4 + cr * 0.04)",
+    "groups": [
+      "codex-hb",
+      "default",
+      "国模特惠"
+    ]
+  },
+  {
+    "name": "glm-5.3",
+    "vendor": "智谱",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 8 + c * 28 + cr * 2)",
+    "groups": [
+      "codex-hb",
+      "default",
+      "国模特惠",
+      "智谱GLM"
+    ]
+  },
+  {
+    "name": "glm-5.3-flash",
+    "vendor": "智谱",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 0.8 + c * 1.4 + cr * 0.3)",
+    "groups": [
+      "codex-hb",
+      "default",
+      "g_W2NWovvNBmBb",
+      "国模特惠",
+      "智谱GLM"
+    ]
+  },
+  {
+    "name": "doubao-seedance-2-0-260128",
+    "vendor": "字节跳动",
+    "category": "video",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "u(\"resolution\") == \"480p\" && u(\"video_input\") == \"none\" ? tier(\"480p·none\", u(\"tokens\") * 23 / 1000000) : u(\"resolution\") == \"480p\" && u(\"video_input\") == \"video\" ? tier(\"480p·video\", u(\"tokens\") * 14 / 1000000) : u(\"resolution\") == \"720p\" && u(\"video_input\") == \"none\" ? tier(\"720p·none\", u(\"tokens\") * 23 / 1000000) : u(\"resolution\") == \"720p\" && u(\"video_input\") == \"video\" ? tier(\"720p·video\", u(\"tokens\") * 14 / 1000000) : u(\"resolution\") == \"1080p\" && u(\"video_input\") == \"none\" ? tier(\"1080p·none\", u(\"tokens\") * 23 / 1000000) : u(\"resolution\") == \"1080p\" && u(\"video_input\") == \"video\" ? tier(\"1080p·video\", u(\"tokens\") * 14 / 1000000) : u(\"resolution\") == \"4k\" && u(\"video_input\") == \"none\" ? tier(\"4k·none\", u(\"tokens\") * 23 / 1000000) : tier(\"4k·video\", u(\"tokens\") * 14 / 1000000)",
+    "groups": [
+      "default",
+      "视频"
+    ]
+  },
+  {
+    "name": "doubao-seedance-2-0-fast-260128",
+    "vendor": "字节跳动",
+    "category": "video",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "u(\"resolution\") == \"480p\" && u(\"video_input\") == \"none\" ? tier(\"480p·none\", u(\"tokens\") * 37 / 1000000) : u(\"resolution\") == \"480p\" && u(\"video_input\") == \"video\" ? tier(\"480p·video\", u(\"tokens\") * 22 / 1000000) : u(\"resolution\") == \"720p\" && u(\"video_input\") == \"none\" ? tier(\"720p·none\", u(\"tokens\") * 37 / 1000000) : tier(\"720p·video\", u(\"tokens\") * 22 / 1000000)",
+    "groups": [
+      "default",
+      "视频"
+    ]
+  },
+  {
+    "name": "grok-4.5",
+    "vendor": "xAI",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "len <= 200000 ? tier(\"standard\", p * 2 + c * 6 + cr * 0.5) : tier(\"long_context\", p * 4 + c * 12 + cr * 1)",
+    "groups": [
+      "default",
+      "grok"
+    ]
+  },
+  {
+    "name": "gpt-5.5",
+    "vendor": "OpenAI",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 2.5,
+    "completion_ratio": 6,
+    "billing_expr": "",
+    "groups": [
+      "codex-hb",
+      "default",
+      "codex"
+    ]
+  },
+  {
+    "name": "gpt-5.6-luna",
+    "vendor": "OpenAI",
+    "category": "reasoning",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 0.5,
+    "completion_ratio": 6,
+    "billing_expr": "",
+    "groups": [
+      "codex",
+      "codex-hb",
+      "default"
+    ]
+  },
+  {
+    "name": "gpt-6-sol",
+    "vendor": "OpenAI",
+    "category": "reasoning",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 2,
+    "billing_expr": "len <= 272000 ? tier(\"standard\", p * 2 + c * 10 + cr * 0.2 + cc * 2.5) : tier(\"long_context\", p * 4 + c * 15 + cr * 0.4 + cc * 5)",
+    "groups": [
+      "codex",
+      "codex-hb",
+      "default"
+    ]
+  },
+  {
+    "name": "gpt-6.1-sol",
+    "vendor": "OpenAI",
+    "category": "reasoning",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 2,
+    "billing_expr": "len <= 272000 ? tier(\"standard\", p * 2 + c * 10 + cr * 0.1 + cc * 2.5) : tier(\"long_context\", p * 2 + c * 15 + cr * 0.2 + cc * 5)",
+    "groups": [
+      "default",
+      "codex",
+      "codex-hb"
+    ]
+  },
+  {
+    "name": "gpt-image-2.5-sunburst",
+    "vendor": "OpenAI",
+    "category": "vision",
+    "desc": "全球最强生图模型之一，追求速度用gpt-image-2.5-flare，追求精度如图片编辑用：gpt-image-2.5-sunburst",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 2,
+    "billing_expr": "tier(\"standard\", fixed(0.048))",
+    "groups": [
+      "default",
+      "生图",
+      "codex-hb"
+    ]
+  },
+  {
+    "name": "text-embedding-3-large",
+    "vendor": "Other",
+    "category": "embedding",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 0.065,
+    "completion_ratio": 1,
+    "billing_expr": "",
+    "groups": [
+      "default",
+      "g_W2NWovvNBmBb"
+    ]
+  },
+  {
+    "name": "claude-sonnet-5-5",
+    "vendor": "Anthropic",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 2 + c * 10 + cc * 2.5 + cr * 0.2 + cc1h * 4)",
+    "groups": [
+      "claude-max",
+      "claude特惠",
+      "default",
+      "claude"
+    ]
+  },
+  {
+    "name": "gemini-nano-banana-2.1",
+    "vendor": "Google",
+    "category": "vision",
+    "desc": "支持4k分辨率，效果非常惊艳！直接用openai协议端口调用即可。",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 4,
+    "billing_expr": "tier(\"base\", fixed(0.2))",
+    "groups": [
+      "codex-hb",
+      "default",
+      "生图"
+    ]
+  },
+  {
+    "name": "gpt-image-2",
+    "vendor": "OpenAI",
+    "category": "vision",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 2,
+    "billing_expr": "(tier(\"base\", fixed(0.048))) * (has(header(\"anthropic-beta\"), \"fast-mode-2026-02-01\") ? 6 : 1)",
+    "groups": [
+      "codex-hb",
+      "default",
+      "生图"
+    ]
+  },
+  {
+    "name": "claude-sonnet-5",
+    "vendor": "Anthropic",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 2 + c * 10 + cc * 2.5 + cr * 0.2 + cc1h * 4)",
+    "groups": [
+      "default",
+      "claude",
+      "claude特惠"
+    ]
+  },
+  {
+    "name": "gemini-4-argon",
+    "vendor": "Google",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 4,
+    "billing_expr": "tier(\"base\", p * 2 + c * 10 + cr * 0.1)",
+    "groups": [
+      "gemini",
+      "default"
+    ]
+  },
+  {
+    "name": "claude-fable-5-1",
+    "vendor": "Anthropic",
+    "category": "reasoning",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 10 + c * 50 + cr * 1 + cc * 12.5 + cc1h * 20)",
+    "groups": [
+      "claude特惠",
+      "default",
+      "claude",
+      "claude-max"
+    ]
+  },
+  {
+    "name": "gpt-6-astra",
+    "vendor": "OpenAI",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 2,
+    "billing_expr": "len <= 272000 ? tier(\"standard\", p * 10 + c * 50 + cr * 1 + cc * 12.5) : tier(\"long_context\", p * 20 + c * 75 + cr * 2 + cc * 25)",
+    "groups": [
+      "codex",
+      "codex-hb",
+      "default"
+    ]
+  },
+  {
+    "name": "mimo-v2.6-flash",
+    "vendor": "小米",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 1 + c * 2 + cr * 0.1)",
+    "groups": [
+      "codex-hb",
+      "default",
+      "国模特惠"
+    ]
+  },
+  {
+    "name": "mimo-v2.6-pro",
+    "vendor": "小米",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 3 + c * 6 + cr * 0.3)",
+    "groups": [
+      "default",
+      "国模特惠",
+      "codex-hb"
+    ]
+  },
+  {
+    "name": "doubao-seedance-2-5-260628",
+    "vendor": "字节跳动",
+    "category": "video",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "u(\"resolution\") == \"480p\" && u(\"video_input\") == \"none\" ? tier(\"480p·none\", u(\"tokens\") * 70 / 1000000) : u(\"resolution\") == \"480p\" && u(\"video_input\") == \"video\" ? tier(\"480p·video\", u(\"tokens\") * 42 / 1000000) : u(\"resolution\") == \"720p\" && u(\"video_input\") == \"none\" ? tier(\"720p·none\", u(\"tokens\") * 70 / 1000000) : u(\"resolution\") == \"720p\" && u(\"video_input\") == \"video\" ? tier(\"720p·video\", u(\"tokens\") * 42 / 1000000) : u(\"resolution\") == \"1080p\" && u(\"video_input\") == \"none\" ? tier(\"1080p·none\", u(\"tokens\") * 70 / 1000000) : tier(\"1080p·video\", u(\"tokens\") * 42 / 1000000)",
+    "groups": [
+      "default",
+      "视频"
+    ]
+  },
+  {
+    "name": "gemini-3.8-flash",
+    "vendor": "Google",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 4,
+    "billing_expr": "tier(\"base\", p * 1.5 + c * 9 + cr * 0.15)",
+    "groups": [
+      "default",
+      "gemini"
+    ]
+  },
+  {
+    "name": "claude-fable-5",
+    "vendor": "Anthropic",
+    "category": "reasoning",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 10 + c * 50 + cr * 1 + cc * 12.5 + cc1h * 20)",
+    "groups": [
+      "claude",
+      "claude-max",
+      "claude特惠",
+      "default"
+    ]
+  },
+  {
+    "name": "gpt-5.6-sol",
+    "vendor": "OpenAI",
+    "category": "reasoning",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 2.5,
+    "completion_ratio": 6,
+    "billing_expr": "",
+    "groups": [
+      "codex",
+      "codex-hb",
+      "codex特惠",
+      "default"
+    ]
+  },
+  {
+    "name": "gpt-image-2.5-flare",
+    "vendor": "OpenAI",
+    "category": "vision",
+    "desc": "全球最强生图模型之一，追求速度用gpt-image-2.5-flare，追求精度如图片编辑用：gpt-image-2.5-sunburst",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 2,
+    "billing_expr": "tier(\"standard\", fixed(0.048))",
+    "groups": [
+      "codex-hb",
+      "default",
+      "生图"
+    ]
+  },
+  {
+    "name": "grok-4.6",
+    "vendor": "xAI",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "len <= 200000 ? tier(\"standard\", p * 2 + c * 6 + cr * 0.5) : tier(\"long_context\", p * 4 + c * 12 + cr * 1)",
+    "groups": [
+      "grok",
+      "default"
+    ]
+  },
+  {
+    "name": "grok-4.7",
+    "vendor": "xAI",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "len <= 200000 ? tier(\"standard\", p * 2 + c * 6 + cr * 0.5) : tier(\"long_context\", p * 4 + c * 12 + cr * 1)",
+    "groups": [
+      "default",
+      "grok"
+    ]
+  },
+  {
+    "name": "gpt-5.6-terra",
+    "vendor": "OpenAI",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 1.25,
+    "completion_ratio": 6,
+    "billing_expr": "",
+    "groups": [
+      "codex",
+      "codex-hb",
+      "default"
+    ]
+  },
+  {
+    "name": "deepseek-v4.1-flash",
+    "vendor": "DeepSeek",
+    "category": "llm",
+    "desc": "低谷定价，相当于高峰期价格的3折。",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 1 + c * 4 + cr * 0.04)",
+    "groups": [
+      "g_W2NWovvNBmBb",
+      "国模特惠",
+      "codex-hb",
+      "default"
+    ]
+  },
+  {
+    "name": "kimi-k3",
+    "vendor": "Moonshot",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 20 + c * 100 + cr * 2)",
+    "groups": [
+      "codex-hb",
+      "default",
+      "国模特惠"
+    ]
+  },
+  {
+    "name": "doubao-seed-2-1-pro",
+    "vendor": "字节跳动",
+    "category": "llm",
+    "desc": "AI客服专用，已禁用思考，回复更快。",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 6 + c * 30 + cr * 1.2)",
+    "groups": [
+      "default",
+      "g_W2NWovvNBmBb"
+    ]
+  },
+  {
+    "name": "doubao-seedance-2-0-mini-260615",
+    "vendor": "字节跳动",
+    "category": "video",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "u(\"resolution\") == \"480p\" && u(\"video_input\") == \"none\" ? tier(\"480p·none\", u(\"tokens\") * 46 / 1000000) : u(\"resolution\") == \"480p\" && u(\"video_input\") == \"video\" ? tier(\"480p·video\", u(\"tokens\") * 28 / 1000000) : u(\"resolution\") == \"720p\" && u(\"video_input\") == \"none\" ? tier(\"720p·none\", u(\"tokens\") * 46 / 1000000) : tier(\"720p·video\", u(\"tokens\") * 28 / 1000000)",
+    "groups": [
+      "default",
+      "视频"
+    ]
+  },
+  {
+    "name": "claude-opus-5",
+    "vendor": "Anthropic",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 5 + c * 25 + cr * 0.5 + cc * 6.25 + cc1h * 10)",
+    "groups": [
+      "claude",
+      "claude-max",
+      "claude特惠",
+      "default"
+    ]
+  },
+  {
+    "name": "claude-opus-5-5",
+    "vendor": "Anthropic",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 4 + c * 20 + cr * 0.2 + cc * 5 + cc1h * 8)",
+    "groups": [
+      "claude",
+      "claude-max",
+      "claude特惠",
+      "default"
+    ]
+  },
+  {
+    "name": "codex-auto-review",
+    "vendor": "Other",
+    "category": "llm",
+    "desc": "",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "len <= 272000 ? tier(\"standard\", p * 0.2 + c * 1.2 + cr * 0.02 + cc * 0.25) : tier(\"long_context\", p * 0.4 + c * 1.8 + cr * 0.04 + cc * 0.5)",
+    "groups": [
+      "default",
+      "codex",
+      "codex-hb"
+    ]
+  },
+  {
+    "name": "deepseek-v4-pro",
+    "vendor": "DeepSeek",
+    "category": "llm",
+    "desc": "低谷定价，相当于高峰期价格的3折。",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 4.5 + c * 13.5 + cr * 0.3)",
+    "groups": [
+      "default",
+      "国模特惠"
+    ]
+  },
+  {
+    "name": "doubao-seed-2-1-turbo",
+    "vendor": "字节跳动",
+    "category": "llm",
+    "desc": "AI客服专用，已禁用思考，回复更快。",
+    "quota_type": 0,
+    "model_ratio": 37.5,
+    "completion_ratio": 1,
+    "billing_expr": "tier(\"base\", p * 3 + c * 6 + cr * 0.6)",
+    "groups": [
+      "default",
+      "g_W2NWovvNBmBb"
+    ]
+  }
+]
