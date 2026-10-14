@@ -55,6 +55,8 @@ import {
   qualityBase,
   qualityGet,
   qualityWrite,
+  useQualityRead,
+  useQualitySource,
   useQualityTests,
   type QualityFilters,
   type QualityHistory,
@@ -66,6 +68,7 @@ import {
   type QualityTokenOption,
 } from './api'
 import { QualityJudgePanel, QualityTaskForm } from './forms'
+import { QualitySourceForm, QualitySourceStatus } from './source'
 
 const statusLabels: Record<QualityStatus | '', string> = {
   passed: 'Passed',
@@ -302,13 +305,21 @@ function ResultDetails(props: {
   )
 }
 
-function QualityContent({ admin }: { admin: boolean }) {
+function QualityData({
+  admin,
+  remoteUrl,
+}: {
+  admin: boolean
+  remoteUrl: string
+}) {
   const canWrite = usePermission('quality_test', 'write')
   const canOperate = usePermission('quality_test', 'operate')
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const base = qualityBase(admin)
-  const tasks = useQualityTests(admin)
+  const remote = Boolean(remoteUrl)
+  const tasks = useQualityTests(admin, true, remoteUrl)
+  const [refreshing, setRefreshing] = useState(false)
   const [filters, setFilters] = useState<QualityFilters>({})
   const [page, setPage] = useState(1)
   const [editor, setEditor] = useState<QualityTest | 'new' | null>(null)
@@ -320,26 +331,25 @@ function QualityContent({ admin }: { admin: boolean }) {
     return () => window.clearInterval(timer)
   }, [])
   const options = useQuery({
-    queryKey: ['quality-tests', 'options'],
+    queryKey: ['quality-tests', admin, remoteUrl, 'options'],
     queryFn: () =>
       qualityGet<QualityTokenOption[]>('/api/quality-tests/options'),
-    enabled: admin && canWrite,
+    enabled: admin && canWrite && !remote,
   })
-  const summary = useQuery({
-    queryKey: ['quality-tests', admin, 'summary', filters],
-    queryFn: () => qualityGet<QualitySummary>(`${base}/summary`, filters),
-    refetchInterval: 15_000,
-  })
-  const history = useQuery({
-    queryKey: ['quality-tests', admin, 'results', filters, page],
-    queryFn: () =>
-      qualityGet<QualityHistory>(`${base}/results`, {
-        ...filters,
-        page,
-        page_size: 20,
-      }),
-    refetchInterval: 15_000,
-  })
+  const summary = useQualityRead<QualitySummary>(
+    admin,
+    remoteUrl,
+    'summary',
+    filters,
+    15_000
+  )
+  const history = useQualityRead<QualityHistory>(
+    admin,
+    remoteUrl,
+    'results',
+    { ...filters, page, page_size: 20 },
+    15_000
+  )
   const action = useMutation({
     mutationFn: ({ id, remove }: { id: number; remove: boolean }) =>
       qualityWrite(
@@ -365,9 +375,11 @@ function QualityContent({ admin }: { admin: boolean }) {
     },
     onError: (error) => handleServerError(error),
   })
-  const counts = summary.data?.counts
+  const summaryData = summary.data?.data
+  const historyData = history.data?.data
+  const counts = summaryData?.counts
   const answered = (counts?.passed ?? 0) + (counts?.pending ?? 0)
-  const next = summary.data?.next_run_at ?? 0
+  const next = summaryData?.next_run_at ?? 0
   const seconds = Math.max(0, next - Math.floor(now / 1000))
   const countdown = `${Math.floor(seconds / 3600)
     .toString()
@@ -379,22 +391,34 @@ function QualityContent({ admin }: { admin: boolean }) {
       (!filters.test_id || String(task.id) === filters.test_id) &&
       (!filters.model || task.model === filters.model)
   )
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ['quality-tests'] })
+  const refresh = async () => {
+    if (!remote) {
+      await queryClient.invalidateQueries({
+        queryKey: ['quality-tests', admin, remoteUrl],
+      })
+      return
+    }
+    setRefreshing(true)
+    try {
+      await Promise.all([
+        tasks.readImmediately(),
+        summary.readImmediately(),
+        history.readImmediately(),
+      ])
+    } finally {
+      setRefreshing(false)
+    }
   }
   const filter = (patch: Partial<QualityFilters>) => {
     setFilters((old) => ({ ...old, ...patch }))
     setPage(1)
   }
   const models = [...new Set((tasks.data ?? []).map((task) => task.model))]
-  if (
-    tasks.isError ||
-    summary.isError ||
-    history.isError ||
-    (admin && options.isError)
-  ) {
-    return <ErrorState onRetry={refresh} />
-  }
+  const missingData =
+    (tasks.isError && !tasks.data) ||
+    (summary.isError && !summaryData) ||
+    (history.isError && !historyData) ||
+    (!remote && admin && options.isError)
   return (
     <div className='space-y-6'>
       <div className='flex flex-wrap items-center justify-between gap-3'>
@@ -402,11 +426,15 @@ function QualityContent({ admin }: { admin: boolean }) {
           {t('Real model responses, reference answers and traceable verdicts.')}
         </p>
         <div className='flex gap-2'>
-          <Button variant='outline' onClick={refresh}>
+          <Button
+            variant='outline'
+            onClick={() => void refresh()}
+            disabled={refreshing}
+          >
             <RefreshCw className='size-4' />
-            {t('Refresh records')}
+            {remote ? t('Immediate read') : t('Refresh records')}
           </Button>
-          {admin && (
+          {admin && !remote && (
             <Button
               onClick={() => setEditor('new')}
               disabled={options.isPending || !canWrite}
@@ -417,81 +445,99 @@ function QualityContent({ admin }: { admin: boolean }) {
           )}
         </div>
       </div>
-      {admin && canWrite && options.data && (
+      {remote && (
+        <QualitySourceStatus
+          remoteUrl={remoteUrl}
+          reads={[
+            { source: tasks.source, error: tasks.error },
+            { source: summary.data?.source, error: summary.error },
+            { source: history.data?.source, error: history.error },
+          ]}
+        />
+      )}
+      {missingData && (
+        <ErrorState
+          title={remote ? t('No cached remote data') : undefined}
+          onRetry={() => void refresh()}
+        />
+      )}
+      {admin && canWrite && !remote && options.data && (
         <QualityJudgePanel options={options.data} />
       )}
-      <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
-        <Card>
-          <CardHeader>
-            <CardTitle className='text-muted-foreground text-sm'>
-              {t('Answer pass rate')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className='text-3xl font-semibold text-emerald-600'>
-              {answered
-                ? `${(((counts?.passed ?? 0) / answered) * 100).toFixed(1)}%`
-                : '—'}
-            </p>
-            <p className='text-muted-foreground mt-2 text-xs'>
-              {counts?.passed ?? 0} / {answered} · {t('Valid answers')}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className='text-muted-foreground text-sm'>
-              {t('Completed tests')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className='text-3xl font-semibold'>
-              {answered + (counts?.failed ?? 0)}
-            </p>
-            <p className='text-muted-foreground mt-2 text-xs'>
-              {filters.from || filters.to
-                ? t('Selected time range')
-                : t('Last 48 hours')}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle className='text-muted-foreground text-sm'>
-              {t('Anomalous records')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className='text-3xl font-semibold'>
-              {(counts?.pending ?? 0) + (counts?.failed ?? 0)}
-            </p>
-            <p className='text-muted-foreground mt-2 text-xs'>
-              {t('Pending verification')} {counts?.pending ?? 0} ·{' '}
-              {t('Request failed')} {counts?.failed ?? 0}
-            </p>
-          </CardContent>
-        </Card>
-        <Card className='bg-emerald-950 text-white'>
-          <CardHeader>
-            <CardTitle className='flex items-center gap-2 text-sm text-emerald-100'>
-              <Clock className='size-4' />
-              {t('Next test')}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className='font-mono text-3xl'>
-              {next ? countdown : t('Paused')}
-            </p>
-            <p className='mt-2 text-xs text-emerald-100'>
-              {next
-                ? new Date(next * 1000).toLocaleString()
-                : t('No scheduled tests')}
-            </p>
-          </CardContent>
-        </Card>
-      </div>
+      {summaryData && (
+        <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
+          <Card>
+            <CardHeader>
+              <CardTitle className='text-muted-foreground text-sm'>
+                {t('Answer pass rate')}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className='text-3xl font-semibold text-emerald-600'>
+                {answered
+                  ? `${(((counts?.passed ?? 0) / answered) * 100).toFixed(1)}%`
+                  : '—'}
+              </p>
+              <p className='text-muted-foreground mt-2 text-xs'>
+                {counts?.passed ?? 0} / {answered} · {t('Valid answers')}
+              </p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle className='text-muted-foreground text-sm'>
+                {t('Completed tests')}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className='text-3xl font-semibold'>
+                {answered + (counts?.failed ?? 0)}
+              </p>
+              <p className='text-muted-foreground mt-2 text-xs'>
+                {filters.from || filters.to
+                  ? t('Selected time range')
+                  : t('Last 48 hours')}
+              </p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle className='text-muted-foreground text-sm'>
+                {t('Anomalous records')}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className='text-3xl font-semibold'>
+                {(counts?.pending ?? 0) + (counts?.failed ?? 0)}
+              </p>
+              <p className='text-muted-foreground mt-2 text-xs'>
+                {t('Pending verification')} {counts?.pending ?? 0} ·{' '}
+                {t('Request failed')} {counts?.failed ?? 0}
+              </p>
+            </CardContent>
+          </Card>
+          <Card className='bg-emerald-950 text-white'>
+            <CardHeader>
+              <CardTitle className='flex items-center gap-2 text-sm text-emerald-100'>
+                <Clock className='size-4' />
+                {t('Next test')}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <p className='font-mono text-3xl'>
+                {next ? countdown : t('Paused')}
+              </p>
+              <p className='mt-2 text-xs text-emerald-100'>
+                {next
+                  ? new Date(next * 1000).toLocaleString()
+                  : t('No scheduled tests')}
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+      )}
       {tasks.isPending && <p role='status'>{t('Loading...')}</p>}
-      {!tasks.isPending && !tasks.data?.length && (
+      {tasks.isSuccess && !tasks.data?.length && (
         <EmptyState icon={Activity} title={t('No quality tests available')} />
       )}
       <div className='flex flex-wrap items-end gap-3'>
@@ -591,7 +637,7 @@ function QualityContent({ admin }: { admin: boolean }) {
         </Button>
       </div>
       {visible.map((task) => {
-        const slots = summary.data?.timeline[String(task.id)]
+        const slots = summaryData?.timeline[String(task.id)]
         const latest = task.latest_status ?? ''
         return (
           <Card key={task.id}>
@@ -611,7 +657,7 @@ function QualityContent({ admin }: { admin: boolean }) {
                 </div>
                 <div className='flex flex-wrap items-center gap-2'>
                   <QualityStatusBadge status={latest} />
-                  {admin && (
+                  {admin && !remote && (
                     <>
                       <Button
                         size='sm'
@@ -650,7 +696,7 @@ function QualityContent({ admin }: { admin: boolean }) {
               </div>
             </CardHeader>
             <CardContent className='space-y-3'>
-              {admin && (
+              {admin && !remote && (
                 <div className='flex flex-wrap gap-4'>
                   <Label className='flex items-center gap-2'>
                     <Switch
@@ -683,7 +729,7 @@ function QualityContent({ admin }: { admin: boolean }) {
               </p>
               <QualityTimeline
                 slots={slots}
-                start={summary.data?.timeline_start ?? 0}
+                start={summaryData?.timeline_start ?? 0}
                 onSelect={(slot) =>
                   filter({
                     test_id: String(task.id),
@@ -711,51 +757,53 @@ function QualityContent({ admin }: { admin: boolean }) {
       </div>
       <div className='space-y-3'>
         <h3 className='font-semibold'>{t('Test history')}</h3>
-        <StaticDataTable
-          data={history.data?.items ?? []}
-          getRowKey={(row) => row.id}
-          emptyContent={t('No results')}
-          columns={[
-            {
-              id: 'time',
-              header: t('Time'),
-              cell: (row) => new Date(row.started_at * 1000).toLocaleString(),
-            },
-            {
-              id: 'test',
-              header: t('Test'),
-              cell: (row) => (
-                <div>
-                  {row.name}
-                  <p className='text-muted-foreground text-xs'>
-                    {row.model} · {row.group}
-                  </p>
-                </div>
-              ),
-            },
-            {
-              id: 'status',
-              header: t('Status'),
-              cell: (row) => <QualityStatusBadge status={row.status} />,
-            },
-            {
-              id: 'details',
-              header: t('Details'),
-              cell: (row) => (
-                <Button
-                  size='sm'
-                  variant='ghost'
-                  onClick={() => setDetail(row)}
-                >
-                  {t('View result')}
-                </Button>
-              ),
-            },
-          ]}
-        />
+        {(!history.isError || historyData) && (
+          <StaticDataTable
+            data={historyData?.items ?? []}
+            getRowKey={(row) => row.id}
+            emptyContent={t('No results')}
+            columns={[
+              {
+                id: 'time',
+                header: t('Time'),
+                cell: (row) => new Date(row.started_at * 1000).toLocaleString(),
+              },
+              {
+                id: 'test',
+                header: t('Test'),
+                cell: (row) => (
+                  <div>
+                    {row.name}
+                    <p className='text-muted-foreground text-xs'>
+                      {row.model} · {row.group}
+                    </p>
+                  </div>
+                ),
+              },
+              {
+                id: 'status',
+                header: t('Status'),
+                cell: (row) => <QualityStatusBadge status={row.status} />,
+              },
+              {
+                id: 'details',
+                header: t('Details'),
+                cell: (row) => (
+                  <Button
+                    size='sm'
+                    variant='ghost'
+                    onClick={() => setDetail(row)}
+                  >
+                    {t('View result')}
+                  </Button>
+                ),
+              },
+            ]}
+          />
+        )}
         <div className='flex items-center justify-end gap-3'>
           <span className='text-muted-foreground text-sm'>
-            {t('{{count}} test records', { count: history.data?.total ?? 0 })} ·{' '}
+            {t('{{count}} test records', { count: historyData?.total ?? 0 })} ·{' '}
             {page}
           </span>
           <Button
@@ -768,7 +816,7 @@ function QualityContent({ admin }: { admin: boolean }) {
           <Button
             variant='outline'
             disabled={
-              page * 20 >= (history.data?.total ?? 0) || history.isFetching
+              page * 20 >= (historyData?.total ?? 0) || history.isFetching
             }
             onClick={() => setPage((value) => value + 1)}
           >
@@ -777,7 +825,7 @@ function QualityContent({ admin }: { admin: boolean }) {
         </div>
       </div>
       <Dialog
-        open={editor !== null}
+        open={!remote && editor !== null}
         onOpenChange={(open) => {
           if (!open) setEditor(null)
         }}
@@ -815,14 +863,14 @@ function QualityContent({ admin }: { admin: boolean }) {
           {detail && (
             <ResultDetails
               result={detail}
-              admin={admin}
+              admin={admin && !remote}
               onReviewed={setDetail}
             />
           )}
         </DialogContent>
       </Dialog>
       <ConfirmDialog
-        open={deleting !== null}
+        open={!remote && deleting !== null}
         onOpenChange={(open) => {
           if (!open) setDeleting(null)
         }}
@@ -836,6 +884,43 @@ function QualityContent({ admin }: { admin: boolean }) {
           if (deleting) action.mutate({ id: deleting.id, remove: true })
         }}
       />
+    </div>
+  )
+}
+
+function QualityContent({ admin }: { admin: boolean }) {
+  const { t } = useTranslation()
+  const canWrite = usePermission('quality_test', 'write')
+  const queryClient = useQueryClient()
+  const source = useQualitySource(admin)
+  const remoteUrl = source.data?.remote_url
+  useEffect(() => {
+    if (remoteUrl === undefined) return
+    queryClient.removeQueries({
+      queryKey: ['quality-tests'],
+      predicate: (query) =>
+        typeof query.queryKey[2] === 'string' &&
+        query.queryKey[2] !== remoteUrl,
+    })
+  }, [queryClient, remoteUrl])
+  return (
+    <div className='space-y-6'>
+      {source.isPending && <p role='status'>{t('Loading...')}</p>}
+      {source.isError && <ErrorState onRetry={() => void source.refetch()} />}
+      {source.data && admin && (
+        <QualitySourceForm
+          key={`${remoteUrl}:${source.data.share_enabled}`}
+          source={source.data}
+          disabled={!canWrite}
+        />
+      )}
+      {remoteUrl !== undefined && (
+        <QualityData
+          key={`${admin}:${remoteUrl}`}
+          admin={admin}
+          remoteUrl={remoteUrl}
+        />
+      )}
     </div>
   )
 }

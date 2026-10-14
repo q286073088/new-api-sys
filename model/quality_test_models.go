@@ -2,14 +2,71 @@ package model
 
 import (
 	"errors"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const QualityJudgeOption = "quality_test.judge"
 const QualityTaskType = "quality_test"
+const QualitySourceOption = "quality_test.source"
+
+var ErrQualityRemoteReadOnly = errors.New("Remote quality results are read-only")
+
+type QualitySource struct {
+	RemoteURL    string `json:"remote_url"`
+	ShareEnabled bool   `json:"share_enabled"`
+}
+
+func GetQualitySource() (QualitySource, error) {
+	return getQualitySource(DB)
+}
+
+func getQualitySource(db *gorm.DB) (QualitySource, error) {
+	var source QualitySource
+	var option Option
+	query := db.Where(&Option{Key: QualitySourceOption}).Find(&option)
+	if query.Error != nil || query.RowsAffected == 0 {
+		return source, query.Error
+	}
+	err := common.UnmarshalJsonStr(option.Value, &source)
+	return source, err
+}
+
+func SaveQualitySource(source *QualitySource) error {
+	source.RemoteURL = strings.TrimSpace(source.RemoteURL)
+	if source.RemoteURL != "" {
+		remote, err := url.Parse(source.RemoteURL)
+		if err != nil || len(source.RemoteURL) > 2048 || (remote.Scheme != "http" && remote.Scheme != "https") || remote.Hostname() == "" || remote.User != nil || remote.RawQuery != "" || remote.ForceQuery || remote.Fragment != "" || remote.Opaque != "" {
+			return errors.New("Provide an HTTP or HTTPS source address without credentials, query or fragment")
+		}
+		if source.ShareEnabled {
+			return errors.New("Remote quality results cannot be shared again")
+		}
+		source.RemoteURL = strings.TrimRight(remote.String(), "/")
+	}
+	data, err := common.Marshal(source)
+	if err != nil {
+		return err
+	}
+	option := Option{Key: QualitySourceOption, Value: string(data)}
+	return DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoUpdates: clause.AssignmentColumns([]string{"value"})}).Create(&option).Error
+}
+
+func RequireLocalQualitySource() error {
+	source, err := GetQualitySource()
+	if err != nil {
+		return err
+	}
+	if source.RemoteURL != "" {
+		return ErrQualityRemoteReadOnly
+	}
+	return nil
+}
 
 // QualityTarget contains only a reference to a local token, never its secret.
 type QualityTarget struct {
@@ -102,6 +159,13 @@ func GetQualityJudge() (QualityJudge, error) {
 func ClaimQualityTest(id int64, judge QualityJudge, now int64, batchTaskID, runnerID string) (*QualityResult, error) {
 	var result *QualityResult
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		source, err := getQualitySource(tx)
+		if err != nil {
+			return err
+		}
+		if source.RemoteURL != "" {
+			return nil
+		}
 		var lease SystemTaskLock
 		if err := lockForUpdate(tx).Where("task_id = ? AND locked_by = ? AND locked_until >= ?", batchTaskID, runnerID, now).First(&lease).Error; err != nil {
 			return ErrSystemTaskLockLost
@@ -199,6 +263,13 @@ func SaveQualityTest(test *QualityTest) error {
 
 func RequestQualityTest(id int64) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
+		source, err := getQualitySource(tx)
+		if err != nil {
+			return err
+		}
+		if source.RemoteURL != "" {
+			return ErrQualityRemoteReadOnly
+		}
 		var test QualityTest
 		if err := lockForUpdate(tx).First(&test, id).Error; err != nil {
 			return err

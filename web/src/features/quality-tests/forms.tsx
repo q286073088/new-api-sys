@@ -354,7 +354,7 @@ function JudgeForm({
     onSuccess: () => {
       form.reset(form.getValues())
       void queryClient.invalidateQueries({
-        queryKey: ['quality-tests', 'judge'],
+        queryKey: ['quality-tests', true, '', 'judge'],
       })
     },
     onError: (error) => handleServerError(error),
@@ -402,7 +402,7 @@ export function QualityJudgePanel({
 }) {
   const { t } = useTranslation()
   const judge = useQuery({
-    queryKey: ['quality-tests', 'judge'],
+    queryKey: ['quality-tests', true, '', 'judge'],
     queryFn: () => qualityGet<QualityJudge>('/api/quality-tests/judge'),
   })
   return (

@@ -24,6 +24,9 @@ func RegisterQualityTests(relay http.Handler) {
 }
 func (*qualityTestHandler) Type() string { return model.QualityTaskType }
 func (*qualityTestHandler) Enabled() bool {
+	if model.RequireLocalQualitySource() != nil {
+		return false
+	}
 	var count int64
 	if model.DB.Model(&model.QualityTest{}).Where("enabled = ? OR requested_at > ?", true, 0).Count(&count).Error == nil && count > 0 {
 		return true
@@ -64,6 +67,12 @@ func (h *qualityTestHandler) Run(ctx context.Context, task *model.SystemTask, ru
 }
 
 func (h *qualityTestHandler) runDue(ctx context.Context, batchTaskID, runnerID string) error {
+	if err := model.RequireLocalQualitySource(); err != nil {
+		if errors.Is(err, model.ErrQualityRemoteReadOnly) {
+			return nil
+		}
+		return err
+	}
 	judge, err := model.GetQualityJudge()
 	if err != nil {
 		return err
@@ -250,6 +259,9 @@ func (w *qualityResponse) Write(data []byte) (int, error) {
 func (*qualityResponse) Flush() {}
 
 func (h *qualityTestHandler) call(ctx context.Context, target model.QualityTarget, resultID int64, stage, system, prompt string) (string, string, error) {
+	if err := model.RequireLocalQualitySource(); err != nil {
+		return "", "", err
+	}
 	token, err := service.ValidateQualityTarget(target)
 	if err != nil {
 		return "", "", err
@@ -302,6 +314,9 @@ func (h *qualityTestHandler) call(ctx context.Context, target model.QualityTarge
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer sk-"+token.Key)
 	response := &qualityResponse{header: make(http.Header)}
+	if err := model.RequireLocalQualitySource(); err != nil {
+		return "", "", err
+	}
 	h.relay.ServeHTTP(response, request)
 	requestID := response.header.Get(common.RequestIdKey)
 	if ctx.Err() != nil {

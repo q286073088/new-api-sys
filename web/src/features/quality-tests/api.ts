@@ -16,9 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useIsMutating, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef } from 'react'
 
 import { api } from '@/lib/api'
+import {
+  createServerError,
+  getServerErrorSources,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 
 export type QualityTarget = {
   token_id: number
@@ -58,12 +64,12 @@ export type QualityResult = {
   started_at: number
   finished_at: number
   duration_ms: number
-  request_id: string
-  judge_request_id: string
+  request_id?: string
+  judge_request_id?: string
   // Set when an administrator overrode status; holds the automatic outcome.
   auto_status: QualityStatus | ''
-  review_note: string
-  reviewed_by: number
+  review_note?: string
+  reviewed_by?: number
   reviewed_at: number
 }
 export type QualityTokenOption = {
@@ -97,35 +103,158 @@ export type QualityHistory = {
   page: number
   page_size: number
 }
+export type QualitySource = {
+  remote_url: string
+  share_enabled: boolean
+}
+export type QualityRemoteStatus = {
+  remote_url: string
+  last_success_at: number
+  stale: boolean
+  error: string
+}
+export type QualityRead<T> = {
+  data: T
+  source?: QualityRemoteStatus
+}
 
 export function qualityBase(admin: boolean) {
   return admin ? '/api/quality-tests' : '/api/quality-test-results'
 }
 export async function qualityGet<T>(path: string, params?: object): Promise<T> {
+  return (await qualityRead<T>(path, params)).data
+}
+export async function qualityRead<T>(
+  path: string,
+  params?: object,
+  signal?: AbortSignal
+): Promise<QualityRead<T>> {
   const response = await api.get<{
     success: boolean
     message: string
     data: T
-  }>(path, { params })
-  if (!response.data.success) throw new Error(response.data.message)
-  return response.data.data
+    source?: QualityRemoteStatus
+  }>(path, { params, signal })
+  requireServerSuccess(response.data)
+  return { data: response.data.data, source: response.data.source }
 }
-export async function qualityWrite(
+export function qualityRemoteStatus(error: unknown) {
+  for (const payload of getServerErrorSources(error)) {
+    const source = payload.source as QualityRemoteStatus | undefined
+    if (
+      source &&
+      typeof source.remote_url === 'string' &&
+      typeof source.last_success_at === 'number' &&
+      typeof source.stale === 'boolean' &&
+      typeof source.error === 'string'
+    ) {
+      return source
+    }
+  }
+}
+export async function qualityWrite<T = void>(
   path: string,
   method: 'post' | 'put' | 'delete' | 'patch',
   data?: unknown
-) {
-  const response = await api[method]<{ success: boolean; message: string }>(
-    path,
-    data
-  )
-  if (!response.data.success) throw new Error(response.data.message)
+): Promise<T> {
+  const response = await api[method]<{
+    success: boolean
+    message: string
+    data: T
+  }>(path, data)
+  requireServerSuccess(response.data)
+  return response.data.data
 }
-export function useQualityTests(admin: boolean, enabled = true) {
+export function useQualitySource(admin: boolean, enabled = true) {
+  const savingSource =
+    useIsMutating({ mutationKey: ['quality-test-source'] }) > 0
   return useQuery({
-    queryKey: ['quality-tests', admin, 'tasks'],
-    queryFn: () => qualityGet<QualityTest[]>(qualityBase(admin)),
-    enabled,
+    queryKey: ['quality-test-source', admin],
+    queryFn: ({ signal }) =>
+      qualityRead<QualitySource>(
+        `${qualityBase(admin)}/source`,
+        undefined,
+        signal
+      ),
+    select: (response) => response.data,
+    enabled: enabled && !savingSource,
     refetchInterval: 30_000,
+    placeholderData: () => undefined,
   })
+}
+export function useQualityRead<T>(
+  admin: boolean,
+  remoteUrl: string | undefined,
+  resource: 'tasks' | 'summary' | 'results',
+  params: object | undefined,
+  interval: number,
+  enabled = true
+) {
+  const queryClient = useQueryClient()
+  const savingSource =
+    useIsMutating({ mutationKey: ['quality-test-source'] }) > 0
+  const currentSource = queryClient.getQueryData<QualityRead<QualitySource>>([
+    'quality-test-source',
+    admin,
+  ])
+  const immediate = useRef(false)
+  const queryKey = ['quality-tests', admin, remoteUrl, resource, params]
+  const path = qualityBase(admin) + (resource === 'tasks' ? '' : `/${resource}`)
+  const query = useQuery({
+    queryKey,
+    queryFn: async ({ signal }) => {
+      const response = await qualityRead<T>(
+        path,
+        { ...params, ...(immediate.current ? { refresh: 1 } : {}) },
+        signal
+      )
+      if ((response.source?.remote_url ?? '') !== remoteUrl) {
+        void queryClient.invalidateQueries({
+          queryKey: ['quality-test-source'],
+        })
+        throw createServerError({
+          message: 'Invalid quality data source',
+          source: response.source,
+        })
+      }
+      return response
+    },
+    enabled:
+      enabled &&
+      remoteUrl !== undefined &&
+      currentSource?.data.remote_url === remoteUrl &&
+      !savingSource,
+    refetchInterval: interval,
+    placeholderData: () => undefined,
+    meta: { errorToast: !remoteUrl },
+  })
+  return {
+    ...query,
+    async readImmediately() {
+      await queryClient.cancelQueries({ queryKey, exact: true })
+      immediate.current = true
+      try {
+        return await query.refetch()
+      } finally {
+        immediate.current = false
+      }
+    },
+  }
+}
+// Also used by sidebar visibility; keep its array-shaped data contract.
+export function useQualityTests(
+  admin: boolean,
+  enabled = true,
+  remoteUrl?: string
+) {
+  const source = useQualitySource(admin, enabled && remoteUrl === undefined)
+  const query = useQualityRead<QualityTest[]>(
+    admin,
+    remoteUrl ?? source.data?.remote_url,
+    'tasks',
+    undefined,
+    30_000,
+    enabled
+  )
+  return { ...query, data: query.data?.data, source: query.data?.source }
 }

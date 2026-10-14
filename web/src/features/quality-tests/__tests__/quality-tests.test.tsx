@@ -17,13 +17,27 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { useAuthStore } from '@/stores/auth-store'
 
-import type { QualityResult, QualityTest, QualityTokenOption } from '../api'
+import type {
+  QualityResult,
+  QualitySource,
+  QualityTest,
+  QualityTokenOption,
+} from '../api'
 import { QualityTaskForm } from '../forms'
 import { QualityTestSettings, QualityTestsPage } from '../index'
 
@@ -66,6 +80,7 @@ function client() {
 afterEach(() => {
   for (const item of clients) item.clear()
   clients.length = 0
+  useAuthStore.getState().auth.reset()
 })
 
 test('editing preserves interval and switches and submits the selected local key reference', async () => {
@@ -155,6 +170,11 @@ test('public board displays real counts, separate latest status, slot history an
     finished_at: start + 1,
   }
   const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/quality-test-results/source') {
+      return {
+        data: { success: true, data: { remote_url: '', share_enabled: false } },
+      }
+    }
     if (url === '/api/quality-test-results') {
       return { data: { success: true, data: [task] } }
     }
@@ -209,6 +229,7 @@ test('public board displays real counts, separate latest status, slot history an
 })
 
 test('administrator overrides a judge failure and can restore the automatic result', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
   const judgeFailed: QualityResult = {
     id: 8,
     test_id: 1,
@@ -235,6 +256,7 @@ test('administrator overrides a judge failure and can restore the automatic resu
   }
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     const data: Record<string, unknown> = {
+      '/api/quality-tests/source': { remote_url: '', share_enabled: false },
       '/api/quality-tests': [task],
       '/api/quality-tests/options': options,
       '/api/quality-tests/judge': { ...task, instructions: 'Compare' },
@@ -323,6 +345,10 @@ test('public viewers see that a result was reviewed but get no review controls',
   }
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     const data: Record<string, unknown> = {
+      '/api/quality-test-results/source': {
+        remote_url: '',
+        share_enabled: false,
+      },
       '/api/quality-test-results': [task],
       '/api/quality-test-results/summary': {
         counts: { passed: 1, pending: 0, failed: 0, running: 0 },
@@ -352,4 +378,483 @@ test('public viewers see that a result was reviewed but get no review controls',
   ).toHaveTextContent('Pending verification')
   expect(screen.queryByRole('region', { name: 'Manual review' })).toBeNull()
   vi.restoreAllMocks()
+})
+
+const remoteUrl = 'https://quality.example.com'
+const remoteResult: QualityResult = {
+  id: 17,
+  test_id: 1,
+  name: 'Remote history record',
+  model: task.model,
+  group: task.group,
+  prompt: task.prompt,
+  expected_answer: '42',
+  answer: 'forty-two',
+  status: 'passed',
+  verdict: 'passed',
+  reason: 'Equivalent',
+  failure_stage: '',
+  started_at: 1_790_000_000,
+  finished_at: 1_790_000_001,
+  duration_ms: 500,
+  auto_status: 'pending',
+  reviewed_at: 1_790_000_002,
+}
+
+test.each([
+  ['ftp://quality.example.com', 'Enter a valid HTTP or HTTPS URL'],
+  [
+    'https://admin:password@quality.example.com?view=all#results',
+    'Provide an HTTP or HTTPS source address without credentials, query or fragment',
+  ],
+])(
+  'invalid source address %s is rejected before saving',
+  async (address, message) => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+    const { put } = mirrorApi({ remote_url: '', share_enabled: false })
+    const user = userEvent.setup()
+    render(
+      <QueryClientProvider client={client()}>
+        <QualityTestSettings />
+      </QueryClientProvider>
+    )
+    await user.click(await screen.findByRole('button', { name: 'Remote read' }))
+    expect(screen.getByRole('button', { name: 'Remote read' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    fireEvent.change(screen.getByLabelText('Remote site address'), {
+      target: { value: address },
+    })
+    await user.click(
+      screen.getByRole('button', { name: 'Save source settings' })
+    )
+    expect(await screen.findByText(message)).toBeVisible()
+    expect(screen.getByLabelText('Remote site address')).toHaveAttribute(
+      'aria-invalid',
+      'true'
+    )
+    expect(put).not.toHaveBeenCalled()
+  }
+)
+
+// Real query/form behavior with only the HTTP boundary controlled by each case.
+function mirrorApi(
+  initialSource: QualitySource = { remote_url: remoteUrl, share_enabled: false }
+) {
+  const state = {
+    source: initialSource,
+    stale: false,
+    offline: false,
+    failNewQuery: false,
+    error: 'Remote site is offline',
+    lastSuccess: 1_790_000_100,
+  }
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
+    if (url.endsWith('/source')) {
+      return { data: { success: true, data: state.source } }
+    }
+    const remote = Boolean(state.source.remote_url)
+    const source = remote
+      ? {
+          remote_url: state.source.remote_url,
+          last_success_at: state.lastSuccess,
+          stale: state.stale,
+          error: state.stale ? state.error : '',
+        }
+      : undefined
+    if (
+      remote &&
+      (state.offline ||
+        (state.failNewQuery &&
+          (config?.params?.status || config?.params?.page > 1)))
+    ) {
+      throw {
+        isAxiosError: true,
+        response: {
+          status: 502,
+          data: {
+            success: false,
+            message: state.error,
+            source: { ...source, error: state.error, stale: true },
+          },
+        },
+      }
+    }
+    if (remote && (url.endsWith('/options') || url.endsWith('/judge'))) {
+      throw new Error('Local configuration must not be read in remote mode')
+    }
+    const item = remote ? { ...task, name: 'Remote arithmetic' } : task
+    const data: Record<string, unknown> = {
+      '/api/quality-tests': [item],
+      '/api/quality-test-results': [item],
+      '/api/quality-tests/options': options,
+      '/api/quality-tests/judge': { ...task, instructions: 'Compare' },
+    }
+    if (url.endsWith('/summary')) {
+      return {
+        data: {
+          success: true,
+          source,
+          data: {
+            counts: { passed: 3, pending: 1, failed: 2, running: 0 },
+            next_run_at: 0,
+            timeline: {},
+            timeline_start: 1_790_000_000,
+            server_time: 1_790_000_100,
+          },
+        },
+      }
+    }
+    if (url.endsWith('/results')) {
+      return {
+        data: {
+          success: true,
+          source,
+          data: {
+            items: [
+              {
+                ...remoteResult,
+                name: remote ? remoteResult.name : 'Local history record',
+              },
+            ],
+            total: 21,
+            page: config?.params?.page ?? 1,
+            page_size: 20,
+          },
+        },
+      }
+    }
+    if (!(url in data)) throw new Error(`Unexpected ${url}`)
+    return { data: { success: true, source, data: data[url] } }
+  })
+  const put = vi.spyOn(api, 'put').mockImplementation(async (url, data) => {
+    if (url !== '/api/quality-tests/source') {
+      throw new Error(`Unexpected write ${url}`)
+    }
+    const submitted = data as QualitySource
+    state.source = {
+      remote_url: submitted.remote_url.trim().replace(/\/+$/, ''),
+      share_enabled: submitted.share_enabled,
+    }
+    return { data: { success: true, data: state.source } }
+  })
+  return { state, get, put }
+}
+
+test('remote administrators can inspect results but have no local writes, judge or review controls', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+  const { get } = mirrorApi()
+  render(
+    <QueryClientProvider client={client()}>
+      <QualityTestSettings />
+    </QueryClientProvider>
+  )
+  expect(
+    await screen.findByText('Remote arithmetic · gpt-5.6-sol')
+  ).toBeVisible()
+  expect(screen.getByText('Read-only')).toBeVisible()
+  expect(
+    screen.getByText('Last successful fetch', { exact: false })
+  ).toBeVisible()
+  for (const name of ['Add quality test', 'Edit', 'Delete', 'Test now']) {
+    expect(screen.queryByRole('button', { name })).toBeNull()
+  }
+  expect(screen.queryByRole('switch')).toBeNull()
+  expect(screen.queryByText('Shared judge configuration')).toBeNull()
+  expect(
+    get.mock.calls.some(
+      ([url]) => url.endsWith('/options') || url.endsWith('/judge')
+    )
+  ).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'View result' }))
+  expect(await screen.findByText('forty-two')).toBeVisible()
+  expect(screen.queryByRole('region', { name: 'Manual review' })).toBeNull()
+  expect(
+    screen.queryByRole('button', { name: 'Restore automatic result' })
+  ).toBeNull()
+})
+
+test('immediate remote reads bypass cache for the current list, filtered summary and history page only', async () => {
+  const { get } = mirrorApi()
+  const queryClient = client()
+  render(
+    <QueryClientProvider client={queryClient}>
+      <QualityTestsPage />
+    </QueryClientProvider>
+  )
+  await screen.findByText('Remote history record')
+  fireEvent.change(screen.getByLabelText('Status'), {
+    target: { value: 'passed' },
+  })
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled()
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled()
+  )
+  get.mockClear()
+  fireEvent.click(screen.getByRole('button', { name: 'Immediate read' }))
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(3))
+  expect(get).toHaveBeenCalledWith(
+    '/api/quality-test-results',
+    expect.objectContaining({ params: { refresh: 1 } })
+  )
+  expect(get).toHaveBeenCalledWith(
+    '/api/quality-test-results/summary',
+    expect.objectContaining({ params: { status: 'passed', refresh: 1 } })
+  )
+  expect(get).toHaveBeenCalledWith(
+    '/api/quality-test-results/results',
+    expect.objectContaining({
+      params: { status: 'passed', page: 2, page_size: 20, refresh: 1 },
+    })
+  )
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Immediate read' })).toBeEnabled()
+  )
+  get.mockClear()
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['quality-tests'] })
+  })
+  expect(
+    get.mock.calls.every(([, config]) => config?.params?.refresh === undefined)
+  ).toBe(true)
+})
+
+test('saving a remote source uses its normalized address, disables sharing and restores editable local data when switched back', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+  const { put } = mirrorApi({ remote_url: '', share_enabled: false })
+  const queryClient = client()
+  const submittedUrl = `${remoteUrl}/mirror/`
+  const savedUrl = `${remoteUrl}/mirror`
+  const readSources = new Set<unknown>()
+  const stopObserving = queryClient.getQueryCache().subscribe((event) => {
+    if (event.type === 'added' && event.query.queryKey[0] === 'quality-tests') {
+      readSources.add(event.query.queryKey[2])
+    }
+  })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <QualityTestSettings />
+    </QueryClientProvider>
+  )
+  const share = await screen.findByRole('switch', {
+    name: 'Allow other instances to read public results',
+  })
+  expect(share).not.toBeChecked()
+  fireEvent.click(share)
+  fireEvent.click(screen.getByRole('button', { name: 'Remote read' }))
+  fireEvent.change(screen.getByLabelText('Remote site address'), {
+    target: { value: submittedUrl },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Save source settings' }))
+  await screen.findByText('Remote arithmetic · gpt-5.6-sol')
+  expect(put).toHaveBeenLastCalledWith('/api/quality-tests/source', {
+    remote_url: submittedUrl,
+    share_enabled: false,
+  })
+  expect(await screen.findByText('Remote history record')).toBeVisible()
+  expect(screen.getByLabelText('Remote site address')).toHaveValue(savedUrl)
+  expect(screen.queryByText('Read failed')).toBeNull()
+  stopObserving()
+  expect(readSources).toContain(savedUrl)
+  expect(readSources).not.toContain(submittedUrl)
+  expect(screen.queryByText('Local history record')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Add quality test' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Local tests' }))
+  expect(
+    screen.getByRole('switch', {
+      name: 'Allow other instances to read public results',
+    })
+  ).not.toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: 'Save source settings' }))
+  expect(await screen.findByText('Local history record')).toBeVisible()
+  expect(put).toHaveBeenLastCalledWith('/api/quality-tests/source', {
+    remote_url: '',
+    share_enabled: false,
+  })
+  expect(
+    await screen.findByRole('button', { name: 'Add quality test' })
+  ).toBeEnabled()
+  expect(await screen.findByLabelText('Judge instructions')).toBeVisible()
+  expect(
+    queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ['quality-tests'] })
+      .every((query) => query.queryKey[2] === '')
+  ).toBe(true)
+})
+
+test('source changes reset filters and pagination, close open result, editor and delete dialogs, and discard old source queries', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+  const { state, get } = mirrorApi()
+  const queryClient = client()
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={queryClient}>
+      <QualityTestSettings />
+    </QueryClientProvider>
+  )
+  await screen.findByText('Remote history record')
+  fireEvent.change(screen.getByLabelText('Status'), {
+    target: { value: 'passed' },
+  })
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled()
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled()
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'View result' }))
+  expect(
+    await screen.findByRole('dialog', { name: 'Test result' })
+  ).toBeVisible()
+  state.source = {
+    remote_url: 'https://other.example.com',
+    share_enabled: false,
+  }
+  get.mockClear()
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['quality-test-source'] })
+  })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByLabelText('Status')).toHaveValue('')
+  expect(screen.getByRole('button', { name: 'Previous' })).toBeDisabled()
+  expect(get).toHaveBeenCalledWith(
+    '/api/quality-tests/results',
+    expect.objectContaining({ params: { page: 1, page_size: 20 } })
+  )
+  expect(
+    queryClient
+      .getQueryCache()
+      .findAll({ queryKey: ['quality-tests'] })
+      .some((query) => query.queryKey[2] === remoteUrl)
+  ).toBe(false)
+  state.source = { remote_url: '', share_enabled: false }
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['quality-test-source'] })
+  })
+  await user.click(
+    await screen.findByRole('button', { name: 'Add quality test' })
+  )
+  expect(
+    await screen.findByRole('dialog', { name: 'Add quality test' })
+  ).toBeVisible()
+  state.source = { remote_url: remoteUrl, share_enabled: false }
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['quality-test-source'] })
+  })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  state.source = { remote_url: '', share_enabled: false }
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['quality-test-source'] })
+  })
+  await user.click(await screen.findByRole('button', { name: 'Delete' }))
+  expect(
+    await screen.findByRole('alertdialog', { name: 'Delete quality test' })
+  ).toBeVisible()
+  state.source = { remote_url: remoteUrl, share_enabled: false }
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['quality-test-source'] })
+  })
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+})
+
+test.each(['stale', 'offline'] as const)(
+  'a %s remote refresh retains matching data and last success with an error status',
+  async (failure) => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+    const { state } = mirrorApi()
+    render(
+      <QueryClientProvider client={client()}>
+        <QualityTestSettings />
+      </QueryClientProvider>
+    )
+    await screen.findByText('Remote history record')
+    state[failure] = true
+    fireEvent.click(screen.getByRole('button', { name: 'Immediate read' }))
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Stale data')).toBeVisible()
+    expect(within(alert).getByText('Read failed')).toBeVisible()
+    expect(within(alert).getByText('Remote site is offline')).toBeVisible()
+    expect(alert.querySelector('time')).toHaveAttribute(
+      'datetime',
+      new Date(state.lastSuccess * 1000).toISOString()
+    )
+    expect(screen.getByText('Remote history record')).toBeVisible()
+    expect(screen.getByText('75.0%')).toBeVisible()
+    expect(screen.getByLabelText('Remote site address')).toBeEnabled()
+  }
+)
+
+test.each(['filter', 'page'] as const)(
+  'an uncached remote %s never borrows previously read history or summary',
+  async (change) => {
+    const { state } = mirrorApi()
+    render(
+      <QueryClientProvider client={client()}>
+        <QualityTestsPage />
+      </QueryClientProvider>
+    )
+    await screen.findByText('Remote history record')
+    state.failNewQuery = true
+    if (change === 'filter') {
+      fireEvent.change(screen.getByLabelText('Status'), {
+        target: { value: 'failed' },
+      })
+    } else {
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    }
+    await screen.findByText('Remote site is offline')
+    expect(await screen.findByText('No cached remote data')).toBeVisible()
+    await waitFor(() =>
+      expect(screen.queryByText('Remote history record')).toBeNull()
+    )
+    if (change === 'filter') expect(screen.queryByText('75.0%')).toBeNull()
+    expect(screen.getByText('Remote arithmetic · gpt-5.6-sol')).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Add quality test' })
+    ).toBeNull()
+  }
+)
+
+test('an offline remote source without cached data keeps settings editable and allows local recovery', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+  const { state, get, put } = mirrorApi()
+  state.offline = true
+  state.lastSuccess = 0
+  state.error = 'Request failed with status code 503'
+  render(
+    <QueryClientProvider client={client()}>
+      <QualityTestSettings />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByLabelText('Remote site address')).toBeEnabled()
+  expect(
+    await screen.findByText('Request failed with status code 503')
+  ).toBeVisible()
+  expect(screen.getByText('Read failed')).toBeVisible()
+  expect(await screen.findByText('No cached remote data')).toBeVisible()
+  expect(screen.queryByText('Stale data')).toBeNull()
+  expect(screen.getByText('Last successful fetch: Never')).toBeVisible()
+  expect(screen.queryByText('75.0%')).toBeNull()
+  expect(screen.queryByText('Local history record')).toBeNull()
+  expect(
+    get.mock.calls.some(
+      ([url]) => url.endsWith('/options') || url.endsWith('/judge')
+    )
+  ).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Local tests' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save source settings' }))
+  expect(await screen.findByText('Local history record')).toBeVisible()
+  expect(put).toHaveBeenCalledWith('/api/quality-tests/source', {
+    remote_url: '',
+    share_enabled: false,
+  })
+  expect(
+    await screen.findByRole('button', { name: 'Add quality test' })
+  ).toBeEnabled()
 })

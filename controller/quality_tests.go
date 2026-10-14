@@ -20,6 +20,9 @@ func qualityError(c *gin.Context, status int, message string) {
 }
 
 func SaveQualityTest(c *gin.Context) {
+	if !requireLocalQualitySource(c) {
+		return
+	}
 	var test model.QualityTest
 	if err := common.DecodeJson(c.Request.Body, &test); err != nil {
 		qualityError(c, 400, "Invalid test configuration")
@@ -67,6 +70,9 @@ func SaveQualityTest(c *gin.Context) {
 }
 
 func DeleteQualityTest(c *gin.Context) {
+	if !requireLocalQualitySource(c) {
+		return
+	}
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		qualityError(c, 400, "Invalid test ID")
@@ -85,6 +91,9 @@ func DeleteQualityTest(c *gin.Context) {
 }
 
 func RunQualityTest(c *gin.Context) {
+	if !requireLocalQualitySource(c) {
+		return
+	}
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		qualityError(c, 400, "Invalid test ID")
@@ -111,6 +120,9 @@ func RunQualityTest(c *gin.Context) {
 }
 
 func GetQualityJudge(c *gin.Context) {
+	if !requireLocalQualitySource(c) {
+		return
+	}
 	judge, err := model.GetQualityJudge()
 	if err != nil {
 		common.ApiError(c, err)
@@ -120,6 +132,9 @@ func GetQualityJudge(c *gin.Context) {
 }
 
 func SaveQualityJudge(c *gin.Context) {
+	if !requireLocalQualitySource(c) {
+		return
+	}
 	var judge model.QualityJudge
 	if err := common.DecodeJson(c.Request.Body, &judge); err != nil {
 		qualityError(c, 400, "Invalid judge configuration")
@@ -151,6 +166,9 @@ func SaveQualityJudge(c *gin.Context) {
 }
 
 func QualityTestOptions(c *gin.Context) {
+	if !requireLocalQualitySource(c) {
+		return
+	}
 	var tokens []model.Token
 	if err := model.DB.Where("user_id = ?", c.GetInt("id")).Order("id desc").Find(&tokens).Error; err != nil {
 		common.ApiError(c, err)
@@ -190,6 +208,9 @@ func qualityVisibleTests(c *gin.Context) *gorm.DB {
 }
 
 func ListQualityTests(c *gin.Context) {
+	if serveRemoteQuality(c, "") {
+		return
+	}
 	tests := []model.QualityTest{}
 	if err := qualityVisibleTests(c).Order("id desc").Find(&tests).Error; err != nil {
 		common.ApiError(c, err)
@@ -219,9 +240,9 @@ func ListQualityTests(c *gin.Context) {
 		common.ApiSuccess(c, tests)
 		return
 	}
-	public := make([]gin.H, 0, len(tests))
+	public := make([]qualityPublicTest, 0, len(tests))
 	for _, test := range tests {
-		public = append(public, gin.H{"id": test.ID, "name": test.Name, "model": test.Model, "group": test.Group, "interval_minutes": test.IntervalMinutes, "enabled": test.Enabled, "next_run_at": test.NextRunAt, "latest_status": test.LatestStatus, "latest_at": test.LatestAt})
+		public = append(public, qualityPublicTest{ID: test.ID, Name: test.Name, Model: test.Model, Group: test.Group, IntervalMinutes: test.IntervalMinutes, Enabled: test.Enabled, NextRunAt: test.NextRunAt, LatestStatus: test.LatestStatus, LatestAt: test.LatestAt})
 	}
 	common.ApiSuccess(c, public)
 }
@@ -272,6 +293,9 @@ func publicQualityResult(result *model.QualityResult) {
 }
 
 func ListQualityResults(c *gin.Context) {
+	if serveRemoteQuality(c, "results") {
+		return
+	}
 	query, err := qualityResultsQuery(c)
 	if err != nil {
 		qualityError(c, 400, err.Error())
@@ -296,18 +320,29 @@ func ListQualityResults(c *gin.Context) {
 			publicQualityResult(&results[i])
 		}
 	}
+	if c.GetBool("quality_share") {
+		shared := make([]qualityPublicResult, 0, len(results))
+		for _, result := range results {
+			shared = append(shared, newQualityPublicResult(result))
+		}
+		common.ApiSuccess(c, qualityPublicHistory{Items: shared, Total: total, Page: page, PageSize: size})
+		return
+	}
 	common.ApiSuccess(c, gin.H{"items": results, "total": total, "page": page, "page_size": size})
 }
 
 func GetQualityResult(c *gin.Context) {
-	query, err := qualityResultsQuery(c)
-	if err != nil {
-		qualityError(c, 400, err.Error())
-		return
-	}
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		qualityError(c, 400, "Invalid result ID")
+		return
+	}
+	if serveRemoteQuality(c, "results/"+strconv.FormatInt(id, 10)) {
+		return
+	}
+	query, err := qualityResultsQuery(c)
+	if err != nil {
+		qualityError(c, 400, err.Error())
 		return
 	}
 	var result model.QualityResult
@@ -322,12 +357,19 @@ func GetQualityResult(c *gin.Context) {
 	if !c.GetBool("quality_admin") {
 		publicQualityResult(&result)
 	}
+	if c.GetBool("quality_share") {
+		common.ApiSuccess(c, newQualityPublicResult(result))
+		return
+	}
 	common.ApiSuccess(c, result)
 }
 
 // ReviewQualityResult lets an administrator correct a verdict that the test or
 // judge model got wrong, for example when the judge request itself failed.
 func ReviewQualityResult(c *gin.Context) {
+	if !requireLocalQualitySource(c) {
+		return
+	}
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		qualityError(c, 400, "Invalid result ID")
@@ -360,6 +402,9 @@ func ReviewQualityResult(c *gin.Context) {
 }
 
 func RevertQualityResultReview(c *gin.Context) {
+	if !requireLocalQualitySource(c) {
+		return
+	}
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		qualityError(c, 400, "Invalid result ID")
@@ -383,6 +428,9 @@ type qualitySlot struct {
 }
 
 func QualitySummary(c *gin.Context) {
+	if serveRemoteQuality(c, "summary") {
+		return
+	}
 	query, err := qualityResultsQuery(c)
 	if err != nil {
 		qualityError(c, 400, err.Error())
@@ -467,6 +515,9 @@ func QualityAdminContext(c *gin.Context) { c.Set("quality_admin", true); c.Next(
 // Disabling execution or hiding results must work even after credentials/models
 // become unavailable. Enabling is validated separately from editing the target.
 func UpdateQualityTestFlags(c *gin.Context) {
+	if !requireLocalQualitySource(c) {
+		return
+	}
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
 		qualityError(c, 400, "Invalid test ID")

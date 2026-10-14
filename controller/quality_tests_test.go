@@ -3,13 +3,16 @@ package controller
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -115,6 +118,327 @@ func qualityAPI(t *testing.T, handler gin.HandlerFunc, path string, admin bool, 
 	}
 	handler(c)
 	return recorder
+}
+
+type qualityFeedTransport func(*http.Request) (*http.Response, error)
+
+func (transport qualityFeedTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	return transport(request)
+}
+
+func TestQualitySourceConfigurationAndSharing(t *testing.T) {
+	db, target := qualityFixture(t, true)
+	var version string
+	versionSQL := "SELECT VERSION()"
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		versionSQL = "SELECT sqlite_version()"
+	}
+	require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
+	t.Logf("%s database version: %s", common.MainDatabaseType(), version)
+	source, err := model.GetQualitySource()
+	require.NoError(t, err)
+	assert.Equal(t, model.QualitySource{}, source)
+	for _, remote := range []string{"ftp://source.example", "https://user:secret@source.example", "https://source.example?token=secret", "https://source.example#fragment", "source.example"} {
+		invalid := model.QualitySource{RemoteURL: remote}
+		assert.Error(t, model.SaveQualitySource(&invalid), remote)
+	}
+	invalid := model.QualitySource{RemoteURL: "https://source.example", ShareEnabled: true}
+	assert.Error(t, model.SaveQualitySource(&invalid), "readers cannot be used as another source")
+	source, err = model.GetQualitySource()
+	require.NoError(t, err)
+	assert.Equal(t, model.QualitySource{}, source, "invalid configuration does not enable reading or sharing")
+
+	public := model.QualityTest{Name: "public test", QualityTarget: target, Prompt: "Q", ExpectedAnswer: "A", IntervalMinutes: 30, Public: true}
+	private := public
+	private.Name, private.Public = "private test", false
+	require.NoError(t, model.SaveQualityTest(&public))
+	require.NoError(t, model.SaveQualityTest(&private))
+	now := time.Now().Unix()
+	first := model.QualityResult{TestID: public.ID, Name: public.Name, Status: "passed", StartedAt: now - 60, Answer: "A", Snapshot: "private execution", RequestID: "private request", JudgeRequestID: "private judge", ReviewedBy: 17, ReviewNote: "private review", Error: "private error"}
+	second := model.QualityResult{TestID: public.ID, Name: public.Name, Status: "pending", StartedAt: now - 10, Answer: "Maybe"}
+	hidden := model.QualityResult{TestID: private.ID, Name: private.Name, Status: "failed", StartedAt: now - 5}
+	for _, result := range []*model.QualityResult{&first, &second, &hidden} {
+		require.NoError(t, db.Create(result).Error)
+	}
+	engine := gin.New()
+	feed := engine.Group("/api/quality-test-share", QualityShareContext)
+	feed.GET("", ListQualityTests)
+	feed.GET("/summary", QualitySummary)
+	feed.GET("/results", ListQualityResults)
+	feed.GET("/results/:id", GetQualityResult)
+	readFeed := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/quality-test-share"+path, nil))
+		return recorder
+	}
+	assert.Equal(t, http.StatusForbidden, readFeed("").Code, "sharing is opt-in")
+	rec := qualityAPI(t, SaveQualitySource, "/source", true, model.QualitySource{ShareEnabled: true}, "")
+	require.True(t, gjson.GetBytes(rec.Body.Bytes(), "success").Bool(), rec.Body.String())
+	source, err = model.GetQualitySource()
+	require.NoError(t, err)
+	assert.True(t, source.ShareEnabled)
+	rec = readFeed("")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "1", rec.Header().Get("X-Quality-Share-Version"))
+	assert.Len(t, gjson.GetBytes(rec.Body.Bytes(), "data").Array(), 1)
+	assert.Equal(t, public.ID, gjson.GetBytes(rec.Body.Bytes(), "data.0.id").Int())
+	assert.NotContains(t, rec.Body.String(), "token_id")
+	assert.NotContains(t, rec.Body.String(), "owner_id")
+	rec = readFeed("/results?page=1&page_size=1")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, int64(2), gjson.GetBytes(rec.Body.Bytes(), "data.total").Int())
+	assert.Equal(t, second.ID, gjson.GetBytes(rec.Body.Bytes(), "data.items.0.id").Int())
+	rec = readFeed("/results?page=2&page_size=1")
+	assert.Equal(t, first.ID, gjson.GetBytes(rec.Body.Bytes(), "data.items.0.id").Int())
+	for _, field := range []string{"snapshot", "request_id", "judge_request_id", "reviewed_by", "review_note", "private"} {
+		assert.NotContains(t, rec.Body.String(), field)
+	}
+	rec = readFeed(fmt.Sprintf("/results?status=pending&from=%d&to=%d", now-20, now+1))
+	assert.Equal(t, int64(1), gjson.GetBytes(rec.Body.Bytes(), "data.total").Int())
+	rec = readFeed("/summary")
+	assert.Equal(t, int64(1), gjson.GetBytes(rec.Body.Bytes(), "data.counts.passed").Int())
+	assert.Equal(t, int64(1), gjson.GetBytes(rec.Body.Bytes(), "data.counts.pending").Int())
+	assert.Zero(t, gjson.GetBytes(rec.Body.Bytes(), "data.counts.failed").Int())
+	assert.Equal(t, http.StatusNotFound, readFeed(fmt.Sprintf("/results/%d", hidden.ID)).Code)
+	rec = readFeed(fmt.Sprintf("/results/%d", first.ID))
+	assert.Equal(t, "A", gjson.GetBytes(rec.Body.Bytes(), "data.answer").String())
+	assert.NotContains(t, rec.Body.String(), "private")
+
+	remote := model.QualitySource{RemoteURL: "  https://source.example/deployment/  "}
+	require.NoError(t, model.SaveQualitySource(&remote))
+	assert.Equal(t, "https://source.example/deployment", remote.RemoteURL)
+	assert.Equal(t, http.StatusForbidden, readFeed("").Code, "remote mode cannot forward its feed")
+	assert.ErrorIs(t, model.RequireLocalQualitySource(), model.ErrQualityRemoteReadOnly)
+	require.NoError(t, model.SaveQualitySource(&model.QualitySource{}))
+	assert.NoError(t, model.RequireLocalQualitySource())
+	assert.Equal(t, http.StatusForbidden, readFeed("").Code, "returning to local mode does not automatically publish results")
+}
+
+func TestQualityRemoteReadsAndCache(t *testing.T) {
+	db, target := qualityFixture(t, true)
+	local := model.QualityTest{Name: "local only", QualityTarget: target, Prompt: "Q", ExpectedAnswer: "A", IntervalMinutes: 30}
+	require.NoError(t, model.SaveQualityTest(&local))
+	previousMirror := qualityMirror
+	var calls atomic.Int64
+	var failure atomic.Bool
+	var recovered atomic.Bool
+	var malformed atomic.Bool
+	qualityMirror = &qualityRemoteCache{client: &http.Client{Transport: qualityFeedTransport(func(request *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		assert.Equal(t, http.MethodGet, request.Method)
+		assert.Empty(t, request.Header.Get("Authorization"))
+		assert.Empty(t, request.Header.Get("Cookie"))
+		assert.NotContains(t, request.URL.RawQuery, "refresh")
+		assert.NotContains(t, request.URL.RawQuery, "ignored")
+		code := http.StatusOK
+		if failure.Load() {
+			code = http.StatusServiceUnavailable
+		}
+		name := "remote test"
+		if recovered.Load() {
+			name = "updated remote test"
+		}
+		var data any
+		switch request.URL.Path {
+		case "/deployment/api/quality-test-share":
+			data = []gin.H{{"id": 90, "name": name, "model": "remote model", "token_id": 1, "owner_id": 7}}
+		case "/deployment/api/quality-test-share/summary":
+			data = gin.H{"counts": gin.H{"passed": 4}, "timeline": gin.H{}, "next_run_at": 0}
+			if malformed.Load() {
+				data = gin.H{}
+			}
+		case "/deployment/api/quality-test-share/results":
+			data = gin.H{"items": []gin.H{{"id": 123, "test_id": 90, "answer": "remote answer", "snapshot": "secret snapshot", "review_note": "secret review", "reviewed_by": 7, "request_id": "secret request"}}, "total": 1, "page": 1, "page_size": 20}
+		case "/deployment/api/quality-test-share/results/123":
+			data = gin.H{"id": 123, "test_id": 90, "answer": "remote answer", "snapshot": "secret snapshot"}
+		default:
+			return nil, fmt.Errorf("unexpected feed path %s", request.URL.Path)
+		}
+		body, err := common.Marshal(gin.H{"success": true, "data": data})
+		if err != nil {
+			return nil, err
+		}
+		return &http.Response{StatusCode: code, Header: http.Header{"X-Quality-Share-Version": {"1"}}, Body: io.NopCloser(bytes.NewReader(body))}, nil
+	})}}
+	t.Cleanup(func() { qualityMirror = previousMirror })
+	source := model.QualitySource{RemoteURL: "https://source.example/deployment"}
+	require.NoError(t, model.SaveQualitySource(&source))
+	rec := qualityAPI(t, ListQualityTests, "/tests?ignored=1", true, nil, "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "remote test", gjson.GetBytes(rec.Body.Bytes(), "data.0.name").String())
+	assert.Equal(t, source.RemoteURL, gjson.GetBytes(rec.Body.Bytes(), "source.remote_url").String())
+	assert.Positive(t, gjson.GetBytes(rec.Body.Bytes(), "source.last_success_at").Int())
+	assert.False(t, gjson.GetBytes(rec.Body.Bytes(), "source.stale").Bool())
+	assert.NotContains(t, rec.Body.String(), "local only")
+	assert.NotContains(t, rec.Body.String(), "token_id")
+	assert.NotContains(t, rec.Body.String(), "owner_id")
+	before := calls.Load()
+	qualityAPI(t, ListQualityTests, "/tests", false, nil, "")
+	assert.Equal(t, before, calls.Load(), "admin and public readers reuse the same public cache")
+	qualityAPI(t, ListQualityTests, "/tests?refresh=1", true, nil, "")
+	assert.Equal(t, before+1, calls.Load(), "manual refresh bypasses freshness")
+	rec = qualityAPI(t, QualitySummary, "/summary", true, nil, "")
+	assert.Equal(t, int64(4), gjson.GetBytes(rec.Body.Bytes(), "data.counts.passed").Int())
+	malformed.Store(true)
+	rec = qualityAPI(t, QualitySummary, "/summary?refresh=1", true, nil, "")
+	assert.Equal(t, int64(4), gjson.GetBytes(rec.Body.Bytes(), "data.counts.passed").Int(), "malformed successes preserve the previous valid response")
+	assert.True(t, gjson.GetBytes(rec.Body.Bytes(), "source.stale").Bool())
+	malformed.Store(false)
+	rec = qualityAPI(t, ListQualityResults, "/results?test_id=90&status=passed&page=1", true, nil, "")
+	assert.Equal(t, "remote answer", gjson.GetBytes(rec.Body.Bytes(), "data.items.0.answer").String())
+	assert.NotContains(t, rec.Body.String(), "secret")
+	assert.NotContains(t, rec.Body.String(), "reviewed_by")
+	rec = qualityAPI(t, GetQualityResult, "/results/123", true, nil, "123")
+	assert.Equal(t, int64(123), gjson.GetBytes(rec.Body.Bytes(), "data.id").Int())
+	assert.NotContains(t, rec.Body.String(), "snapshot")
+
+	failure.Store(true)
+	rec = qualityAPI(t, ListQualityTests, "/tests?refresh=1", true, nil, "")
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.True(t, gjson.GetBytes(rec.Body.Bytes(), "success").Bool())
+	assert.True(t, gjson.GetBytes(rec.Body.Bytes(), "source.stale").Bool())
+	assert.Equal(t, "remote test", gjson.GetBytes(rec.Body.Bytes(), "data.0.name").String())
+	assert.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "source.error").String(), "503")
+	before = calls.Load()
+	rec = qualityAPI(t, ListQualityTests, "/tests", true, nil, "")
+	assert.True(t, gjson.GetBytes(rec.Body.Bytes(), "source.stale").Bool())
+	assert.Equal(t, before, calls.Load(), "failed refresh does not remove the previous successful response")
+	rec = qualityAPI(t, ListQualityResults, "/results?test_id=90&status=failed&page=2", true, nil, "")
+	assert.Equal(t, http.StatusBadGateway, rec.Code, "an unread filter/page never reuses another cached query")
+	assert.False(t, gjson.GetBytes(rec.Body.Bytes(), "data").Exists())
+	failure.Store(false)
+	recovered.Store(true)
+	rec = qualityAPI(t, ListQualityTests, "/tests?refresh=1", true, nil, "")
+	assert.Equal(t, "updated remote test", gjson.GetBytes(rec.Body.Bytes(), "data.0.name").String())
+	assert.False(t, gjson.GetBytes(rec.Body.Bytes(), "source.stale").Bool())
+
+	failure.Store(true)
+	other := model.QualitySource{RemoteURL: "https://another.example/deployment"}
+	rec = qualityAPI(t, SaveQualitySource, "/source", true, other, "")
+	require.True(t, gjson.GetBytes(rec.Body.Bytes(), "success").Bool())
+	rec = qualityAPI(t, ListQualityTests, "/tests", true, nil, "")
+	assert.Equal(t, http.StatusBadGateway, rec.Code, "source changes cannot reuse another source's results")
+	assert.NotContains(t, rec.Body.String(), "updated remote test")
+	rec = qualityAPI(t, SaveQualitySource, "/source", true, model.QualitySource{}, "")
+	require.True(t, gjson.GetBytes(rec.Body.Bytes(), "success").Bool())
+	rec = qualityAPI(t, ListQualityTests, "/tests", true, nil, "")
+	assert.Equal(t, "local only", gjson.GetBytes(rec.Body.Bytes(), "data.0.name").String())
+	var count int64
+	require.NoError(t, db.Model(&model.QualityResult{}).Count(&count).Error)
+	assert.Zero(t, count, "reading never imports results into local history")
+}
+
+func TestQualityRemoteFetchValidationAndConcurrentReaders(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, body, path string
+	}{
+		{name: "invalid JSON", version: "1", body: "not JSON"},
+		{name: "missing protocol", body: `{"success":true,"data":[]}`},
+		{name: "unsuccessful result", version: "1", body: `{"success":false,"data":[]}`},
+		{name: "null result", version: "1", body: `{"success":true,"data":null}`},
+		{name: "oversized result", version: "1", body: strings.Repeat(" ", (8<<20)+1)},
+		{name: "incomplete summary", version: "1", body: `{"success":true,"data":{}}`, path: "summary"},
+		{name: "incomplete history", version: "1", body: `{"success":true,"data":{}}`, path: "results"},
+		{name: "missing result", version: "1", body: `{"success":true,"data":{}}`, path: "results/123"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := &qualityRemoteCache{client: &http.Client{Transport: qualityFeedTransport(func(request *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Header: http.Header{"X-Quality-Share-Version": {tc.version}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}}
+			result, err := cache.read(context.Background(), "https://source.example", tc.path, nil, false)
+			require.Error(t, err)
+			assert.Empty(t, result.Data)
+		})
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int64
+	cache := &qualityRemoteCache{client: &http.Client{Transport: qualityFeedTransport(func(request *http.Request) (*http.Response, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		return &http.Response{StatusCode: 200, Header: http.Header{"X-Quality-Share-Version": {"1"}}, Body: io.NopCloser(strings.NewReader(`{"success":true,"data":[]}`))}, nil
+	})}}
+	var wait sync.WaitGroup
+	first, second := make(chan error, 1), make(chan error, 1)
+	wait.Go(func() {
+		_, err := cache.read(context.Background(), "https://source.example", "", url.Values{"page": {"1"}}, false)
+		first <- err
+	})
+	<-started
+	wait.Go(func() {
+		_, err := cache.read(context.Background(), "https://source.example", "", url.Values{"page": {"1"}}, false)
+		second <- err
+	})
+	close(release)
+	wait.Wait()
+	assert.NoError(t, <-first)
+	assert.NoError(t, <-second)
+	assert.Equal(t, int64(1), calls.Load(), "concurrent readers and fresh cache hits issue only one request")
+}
+
+func TestQualityRemoteModeSuppressesLocalExecution(t *testing.T) {
+	db, target := qualityFixture(t, true)
+	task, runner := qualityLease(t)
+	test := model.QualityTest{Name: "local schedule", QualityTarget: target, Prompt: "Q", ExpectedAnswer: "A", Enabled: true, IntervalMinutes: 30}
+	require.NoError(t, model.SaveQualityTest(&test))
+	result, err := model.ClaimQualityTest(test.ID, model.QualityJudge{QualityTarget: target, Instructions: "Evaluate"}, time.Now().Unix(), task.TaskID, runner)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	queued := test
+	queued.ID, queued.Name = 0, "already queued"
+	require.NoError(t, model.SaveQualityTest(&queued))
+	var calls atomic.Int64
+	handler := qualityTestHandler{relay: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		calls.Add(1)
+		_, _ = writer.Write([]byte(`{"choices":[{"message":{"content":"A"}}]}`))
+	})}
+	require.NoError(t, model.SaveQualitySource(&model.QualitySource{RemoteURL: "https://source.example"}))
+	assert.False(t, handler.Enabled())
+	assert.ErrorIs(t, model.RequestQualityTest(queued.ID), model.ErrQualityRemoteReadOnly)
+	skipped, err := model.ClaimQualityTest(queued.ID, model.QualityJudge{}, time.Now().Unix(), task.TaskID, runner)
+	require.NoError(t, err)
+	assert.Nil(t, skipped)
+	assert.NoError(t, handler.runDue(context.Background(), task.TaskID, runner))
+	handler.execute(context.Background(), result)
+	assert.Zero(t, calls.Load(), "even a previously claimed result cannot start a model call")
+	for name, operation := range map[string]gin.HandlerFunc{
+		"save": SaveQualityTest, "delete": DeleteQualityTest, "run": RunQualityTest,
+		"flags": UpdateQualityTestFlags, "review": ReviewQualityResult, "revert": RevertQualityResultReview,
+		"judge read": GetQualityJudge, "judge save": SaveQualityJudge, "options": QualityTestOptions,
+	} {
+		rec := qualityAPI(t, operation, "/operation", true, gin.H{}, fmt.Sprint(test.ID))
+		assert.Equal(t, http.StatusConflict, rec.Code, name)
+	}
+	var preserved model.QualityTest
+	require.NoError(t, db.First(&preserved, test.ID).Error)
+	assert.True(t, preserved.Enabled)
+	assert.Equal(t, target, preserved.QualityTarget)
+	require.NoError(t, model.SaveQualitySource(&model.QualitySource{}))
+	assert.True(t, handler.Enabled())
+	require.NoError(t, model.RequestQualityTest(test.ID))
+	resumed, err := model.ClaimQualityTest(test.ID, model.QualityJudge{QualityTarget: target, Instructions: "Evaluate"}, time.Now().Unix(), task.TaskID, runner)
+	require.NoError(t, err)
+	require.NotNil(t, resumed)
+	handler.execute(context.Background(), resumed)
+	assert.Equal(t, int64(1), calls.Load())
+	assert.Equal(t, "passed", resumed.Status)
+
+	require.NoError(t, model.RequestQualityTest(test.ID))
+	interrupted, err := model.ClaimQualityTest(test.ID, model.QualityJudge{QualityTarget: target, Instructions: "Evaluate"}, time.Now().Unix(), task.TaskID, runner)
+	require.NoError(t, err)
+	require.NotNil(t, interrupted)
+	handler.relay = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		calls.Add(1)
+		require.NoError(t, model.SaveQualitySource(&model.QualitySource{RemoteURL: "https://source.example"}))
+		_, _ = writer.Write([]byte(`{"choices":[{"message":{"content":"not the reference answer"}}]}`))
+	})
+	handler.execute(context.Background(), interrupted)
+	assert.Equal(t, int64(2), calls.Load(), "switching after a test response stops the subsequent judge call")
+	assert.Equal(t, "judge", interrupted.FailureStage)
+	assert.Equal(t, "pending", interrupted.Status)
+	assert.True(t, errors.Is(model.RequireLocalQualitySource(), model.ErrQualityRemoteReadOnly))
 }
 
 func TestQualityExecutionAndJudgement(t *testing.T) {
