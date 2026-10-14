@@ -112,6 +112,10 @@ export function SidebarModulesSection({
         title: t('Token management'),
         description: t('Create, revoke, and audit API tokens.'),
       },
+      workbench: {
+        title: t('Image/video workbench'),
+        description: t('Open the configured image and video workbench.'),
+      },
       log: {
         title: t('Usage logs'),
         description: t('Detailed request logs for investigations.'),

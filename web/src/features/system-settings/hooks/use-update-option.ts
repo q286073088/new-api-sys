@@ -42,6 +42,7 @@ const STATUS_RELATED_KEYS = new Set([
   'oidc.display_name',
   'CustomerServiceQQ',
   'CustomerServiceQRCode',
+  'ImageVideoWorkbenchURL',
   'ReferralSetting',
   'InvoiceSetting',
 ])

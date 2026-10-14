@@ -112,6 +112,7 @@ func GetStatus(c *gin.Context) {
 		// 模块管理配置
 		"HeaderNavModules":         common.OptionMap["HeaderNavModules"],
 		"SidebarModulesAdmin":      common.OptionMap["SidebarModulesAdmin"],
+		"image_video_workbench_url": common.OptionMap["ImageVideoWorkbenchURL"],
 		"token_usage_user_enabled": common.UserTokenUsageEnabled(common.OptionMap["SidebarModulesAdmin"]),
 
 		"oidc_enabled":                system_setting.GetOIDCSettings().Enabled,

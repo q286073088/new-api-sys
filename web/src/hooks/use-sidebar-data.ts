@@ -29,6 +29,7 @@ import {
   LayoutDashboard,
   ListTodo,
   MessageSquare,
+  PanelsTopLeft,
   PlugZap,
   Radio,
   Share2,
@@ -44,6 +45,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
 import { useQualityTests } from '@/features/quality-tests/api'
+import { useStatus } from '@/hooks/use-status'
 import { hasPermission } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -57,7 +59,9 @@ import { useAuthStore } from '@/stores/auth-store'
 export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
+  const { status } = useStatus()
   const quality = useQualityTests(false, !!user)
+  const workbenchUrl = status?.image_video_workbench_url
 
   return {
     navGroups: [
@@ -106,6 +110,15 @@ export function useSidebarData(): SidebarData {
             url: '/keys',
             icon: Key,
           },
+          ...(typeof workbenchUrl === 'string' && workbenchUrl.trim()
+            ? [
+                {
+                  title: t('Image/video workbench'),
+                  url: '/image-video-workbench' as const,
+                  icon: PanelsTopLeft,
+                },
+              ]
+            : []),
           {
             title: t('Usage Logs'),
             url: '/usage-logs/common',

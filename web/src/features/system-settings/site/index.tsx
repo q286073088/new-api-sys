@@ -40,6 +40,7 @@ const defaultSiteSettings: SiteSettings = {
   SidebarModulesAdmin: '',
   CustomerServiceQQ: '',
   CustomerServiceQRCode: '',
+  ImageVideoWorkbenchURL: '',
 }
 
 export function SiteSettings() {

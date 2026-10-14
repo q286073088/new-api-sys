@@ -64,6 +64,7 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
     detail: true,
     token_usage: false,
     token: true,
+    workbench: true,
     log: true,
     audit: true,
     midjourney: true,

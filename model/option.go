@@ -1,7 +1,9 @@
 package model
 
 import (
+	"errors"
 	"maps"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -94,6 +96,7 @@ func InitOptionMap() {
 	common.OptionMap["Logo"] = common.Logo
 	common.OptionMap["ServerAddress"] = ""
 	common.OptionMap["TaskPublicAddress"] = system_setting.TaskPublicAddress
+	common.OptionMap["ImageVideoWorkbenchURL"] = ""
 	common.OptionMap["WorkerUrl"] = system_setting.WorkerUrl
 	common.OptionMap["WorkerValidKey"] = system_setting.WorkerValidKey
 	common.OptionMap["WorkerAllowHttpImageRequestEnabled"] = strconv.FormatBool(system_setting.WorkerAllowHttpImageRequestEnabled)
@@ -246,6 +249,9 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == "ImageVideoWorkbenchURL" {
+		return validateImageVideoWorkbenchURL(value)
+	}
 	if key == setting.GroupNamesOptionKey {
 		_, err := setting.ParseGroupNames(value)
 		return err
@@ -290,6 +296,60 @@ func validateOptionValue(key string, value string) error {
 	}
 	if key == "MaxTokenAutoGroups" {
 		return setting.ValidateMaxTokenAutoGroups(value)
+	}
+	return nil
+}
+
+func validateImageVideoWorkbenchURL(value string) error {
+	if value == "" {
+		return nil
+	}
+
+	queryStart := strings.IndexByte(value, '?')
+	fragmentStart := strings.IndexByte(value, '#')
+	query := ""
+	if queryStart >= 0 {
+		queryEnd := len(value)
+		if fragmentStart > queryStart {
+			queryEnd = fragmentStart
+		}
+		query = value[queryStart+1 : queryEnd]
+	}
+
+	for _, placeholder := range []string{"{key}", "{address}"} {
+		if !strings.Contains(value, placeholder) {
+			continue
+		}
+		if queryStart < 0 || strings.Contains(value[:queryStart], placeholder) ||
+			(fragmentStart >= 0 && strings.Contains(value[fragmentStart:], placeholder)) ||
+			(fragmentStart >= 0 && fragmentStart < queryStart) {
+			return errors.New("workbench placeholders must be in query values")
+		}
+
+		foundInValue := false
+		for _, part := range strings.Split(query, "&") {
+			name, parameterValue, _ := strings.Cut(part, "=")
+			if strings.Contains(name, placeholder) {
+				return errors.New("workbench placeholders must be in query values")
+			}
+			foundInValue = foundInValue || strings.Contains(parameterValue, placeholder)
+		}
+		if !foundInValue {
+			return errors.New("workbench placeholders must be in query values")
+		}
+	}
+
+	if strings.Contains(strings.ToLower(value), "%7b") || strings.Contains(strings.ToLower(value), "%7d") {
+		return errors.New("unsupported encoded workbench URL placeholder")
+	}
+	parsedValue := strings.ReplaceAll(value, "{key}", "selected-api-key")
+	parsedValue = strings.ReplaceAll(parsedValue, "{address}", "https%3A%2F%2Fapi.example.test")
+	if strings.ContainsAny(parsedValue, "{}") {
+		return errors.New("unsupported workbench URL placeholder")
+	}
+	parsed, err := url.Parse(parsedValue)
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
+		return errors.New("workbench URL must be an absolute HTTPS URL without credentials")
 	}
 	return nil
 }

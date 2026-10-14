@@ -156,6 +156,7 @@ export type SiteSettings = {
   SidebarModulesAdmin: string
   CustomerServiceQQ: string
   CustomerServiceQRCode: string
+  ImageVideoWorkbenchURL: string
 }
 
 export type AuthSettings = {
