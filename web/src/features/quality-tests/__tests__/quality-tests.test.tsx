@@ -453,17 +453,26 @@ function mirrorApi(
     error: 'Remote site is offline',
     lastSuccess: 1_790_000_100,
   }
+  const sourceIds = new Map([['', '']])
   const get = vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
-    if (url.endsWith('/source')) {
-      return { data: { success: true, data: state.source } }
+    const admin = !url.startsWith('/api/quality-test-results')
+    if (!sourceIds.has(state.source.remote_url)) {
+      sourceIds.set(state.source.remote_url, `source-${sourceIds.size}`)
     }
+    const identity = admin
+      ? { remote_url: state.source.remote_url }
+      : { source_id: sourceIds.get(state.source.remote_url) ?? '' }
+    if (url.endsWith('/source')) {
+      return { data: { success: true, data: admin ? state.source : identity } }
+    }
+    const error = admin ? state.error : 'Oops! Something went wrong'
     const remote = Boolean(state.source.remote_url)
     const source = remote
       ? {
-          remote_url: state.source.remote_url,
+          ...identity,
           last_success_at: state.lastSuccess,
           stale: state.stale,
-          error: state.stale ? state.error : '',
+          error: state.stale ? error : '',
         }
       : undefined
     if (
@@ -478,8 +487,8 @@ function mirrorApi(
           status: 502,
           data: {
             success: false,
-            message: state.error,
-            source: { ...source, error: state.error, stale: true },
+            message: error,
+            source: { ...source, error, stale: true },
           },
         },
       }
@@ -598,7 +607,7 @@ test('immediate remote reads bypass cache for the current list, filtered summary
     expect(screen.getByRole('button', { name: 'Previous' })).toBeEnabled()
   )
   get.mockClear()
-  fireEvent.click(screen.getByRole('button', { name: 'Immediate read' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh records' }))
   await waitFor(() => expect(get).toHaveBeenCalledTimes(3))
   expect(get).toHaveBeenCalledWith(
     '/api/quality-test-results',
@@ -615,7 +624,9 @@ test('immediate remote reads bypass cache for the current list, filtered summary
     })
   )
   await waitFor(() =>
-    expect(screen.getByRole('button', { name: 'Immediate read' })).toBeEnabled()
+    expect(
+      screen.getByRole('button', { name: 'Refresh records' })
+    ).toBeEnabled()
   )
   get.mockClear()
   await act(async () => {
@@ -624,6 +635,48 @@ test('immediate remote reads bypass cache for the current list, filtered summary
   expect(
     get.mock.calls.every(([, config]) => config?.params?.refresh === undefined)
   ).toBe(true)
+})
+
+test('ordinary viewers can refresh results without seeing source settings, addresses or diagnostics', async () => {
+  useAuthStore.getState().auth.setUser({ id: 2, username: 'viewer', role: 1 })
+  const { state } = mirrorApi()
+  const queryClient = client()
+  render(
+    <QueryClientProvider client={queryClient}>
+      <QualityTestsPage />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('Remote history record')).toBeVisible()
+  expect(screen.queryByText(remoteUrl)).toBeNull()
+  expect(
+    screen.queryByRole('region', { name: 'Quality test source' })
+  ).toBeNull()
+  expect(screen.queryByText('Read-only')).toBeNull()
+  expect(
+    screen.queryByText('Last successful fetch', { exact: false })
+  ).toBeNull()
+  state.offline = true
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh records' }))
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Refresh records' })
+    ).toBeEnabled()
+  )
+  expect(screen.getByText('Remote history record')).toBeVisible()
+  expect(screen.queryByText('Remote site is offline')).toBeNull()
+  expect(screen.queryByText('Read failed')).toBeNull()
+
+  state.source = {
+    remote_url: 'https://other.example.com',
+    share_enabled: false,
+  }
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['quality-test-source'] })
+  })
+  expect(await screen.findByText('Oops! Something went wrong')).toBeVisible()
+  expect(screen.queryByText('Remote history record')).toBeNull()
+  expect(screen.queryByText('https://other.example.com')).toBeNull()
+  expect(screen.queryByText('No cached remote data')).toBeNull()
 })
 
 test('switching sources preserves the local sharing preference before and after saving remote mode', async () => {
@@ -880,8 +933,8 @@ test.each(['filter', 'page'] as const)(
     } else {
       fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     }
-    await screen.findByText('Remote site is offline')
-    expect(await screen.findByText('No cached remote data')).toBeVisible()
+    expect(await screen.findByText('Oops! Something went wrong')).toBeVisible()
+    expect(screen.queryByText('Remote site is offline')).toBeNull()
     await waitFor(() =>
       expect(screen.queryByText('Remote history record')).toBeNull()
     )

@@ -54,6 +54,7 @@ import { cn } from '@/lib/utils'
 import {
   qualityBase,
   qualityGet,
+  qualitySourceKey,
   qualityWrite,
   useQualityRead,
   useQualitySource,
@@ -432,7 +433,7 @@ function QualityData({
             disabled={refreshing}
           >
             <RefreshCw className='size-4' />
-            {remote ? t('Immediate read') : t('Refresh records')}
+            {admin && remote ? t('Immediate read') : t('Refresh records')}
           </Button>
           {admin && !remote && (
             <Button
@@ -445,7 +446,7 @@ function QualityData({
           )}
         </div>
       </div>
-      {remote && (
+      {admin && remote && (
         <QualitySourceStatus
           remoteUrl={remoteUrl}
           reads={[
@@ -457,7 +458,7 @@ function QualityData({
       )}
       {missingData && (
         <ErrorState
-          title={remote ? t('No cached remote data') : undefined}
+          title={admin && remote ? t('No cached remote data') : undefined}
           onRetry={() => void refresh()}
         />
       )}
@@ -893,7 +894,7 @@ function QualityContent({ admin }: { admin: boolean }) {
   const canWrite = usePermission('quality_test', 'write')
   const queryClient = useQueryClient()
   const source = useQualitySource(admin, true, 30_000)
-  const remoteUrl = source.data?.remote_url
+  const remoteUrl = qualitySourceKey(source.data)
   useEffect(() => {
     if (remoteUrl === undefined) return
     queryClient.removeQueries({
@@ -907,7 +908,7 @@ function QualityContent({ admin }: { admin: boolean }) {
     <div className='space-y-6'>
       {source.isPending && <p role='status'>{t('Loading...')}</p>}
       {source.isError && <ErrorState onRetry={() => void source.refetch()} />}
-      {source.data && admin && (
+      {source.data && admin && 'remote_url' in source.data && (
         <QualitySourceForm
           key={`${remoteUrl}:${source.data.share_enabled}`}
           source={source.data}

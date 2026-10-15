@@ -44,7 +44,11 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
-import { useQualitySource, useQualityTests } from '@/features/quality-tests/api'
+import {
+  qualitySourceKey,
+  useQualitySource,
+  useQualityTests,
+} from '@/features/quality-tests/api'
 import { useStatus } from '@/hooks/use-status'
 import { hasPermission } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
@@ -65,7 +69,7 @@ export function useSidebarData(): SidebarData {
   // Navigation only checks local availability; remote reads belong to the page.
   const quality = useQualityTests(
     false,
-    !!user && !canReadQuality && qualitySource.data?.remote_url === '',
+    !!user && !canReadQuality && qualitySourceKey(qualitySource.data) === '',
     ''
   )
   const workbenchUrl = status?.image_video_workbench_url
@@ -93,7 +97,7 @@ export function useSidebarData(): SidebarData {
         title: t('General'),
         items: [
           ...(canReadQuality ||
-          qualitySource.data?.remote_url ||
+          qualitySourceKey(qualitySource.data) ||
           quality.data?.length
             ? [
                 {

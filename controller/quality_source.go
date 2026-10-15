@@ -3,6 +3,7 @@ package controller
 import (
 	"container/list"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -88,7 +89,19 @@ func GetQualitySource(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if !c.GetBool("quality_admin") {
+		common.ApiSuccess(c, gin.H{"source_id": qualitySourceID(source.RemoteURL)})
+		return
+	}
 	common.ApiSuccess(c, source)
+}
+
+// Public readers only need a stable cache identity, never the source address.
+func qualitySourceID(remoteURL string) string {
+	if remoteURL == "" {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(remoteURL)))
 }
 
 func SaveQualitySource(c *gin.Context) {
@@ -137,7 +150,8 @@ func QualityShareContext(c *gin.Context) {
 }
 
 type qualityRemoteStatus struct {
-	RemoteURL     string `json:"remote_url"`
+	RemoteURL     string `json:"remote_url,omitempty"`
+	SourceID      string `json:"source_id,omitempty"`
 	LastSuccessAt int64  `json:"last_success_at"`
 	Stale         bool   `json:"stale"`
 	Error         string `json:"error"`
@@ -165,6 +179,13 @@ func serveRemoteQuality(c *gin.Context, path string) bool {
 	status := qualityRemoteStatus{RemoteURL: source.RemoteURL, LastSuccessAt: response.FetchedAt, Stale: err != nil}
 	if err != nil {
 		status.Error = err.Error()
+	}
+	if !c.GetBool("quality_admin") {
+		status.RemoteURL = ""
+		status.SourceID = qualitySourceID(source.RemoteURL)
+		if err != nil {
+			status.Error = "Oops! Something went wrong"
+		}
 	}
 	if len(response.Data) == 0 {
 		c.JSON(http.StatusBadGateway, gin.H{"success": false, "message": status.Error, "source": status})

@@ -107,8 +107,10 @@ export type QualitySource = {
   remote_url: string
   share_enabled: boolean
 }
+export type QualitySourceInfo = QualitySource | { source_id: string }
 export type QualityRemoteStatus = {
-  remote_url: string
+  remote_url?: string
+  source_id?: string
   last_success_at: number
   stale: boolean
   error: string
@@ -116,6 +118,13 @@ export type QualityRemoteStatus = {
 export type QualityRead<T> = {
   data: T
   source?: QualityRemoteStatus
+}
+
+export function qualitySourceKey(source?: {
+  remote_url?: string
+  source_id?: string
+}) {
+  return source?.source_id ?? source?.remote_url
 }
 
 export function qualityBase(admin: boolean) {
@@ -143,7 +152,7 @@ export function qualityRemoteStatus(error: unknown) {
     const source = payload.source as QualityRemoteStatus | undefined
     if (
       source &&
-      typeof source.remote_url === 'string' &&
+      typeof qualitySourceKey(source) === 'string' &&
       typeof source.last_success_at === 'number' &&
       typeof source.stale === 'boolean' &&
       typeof source.error === 'string'
@@ -175,7 +184,7 @@ export function useQualitySource(
   return useQuery({
     queryKey: ['quality-test-source', admin],
     queryFn: ({ signal }) =>
-      qualityRead<QualitySource>(
+      qualityRead<QualitySourceInfo>(
         `${qualityBase(admin)}/source`,
         undefined,
         signal
@@ -188,7 +197,7 @@ export function useQualitySource(
 }
 export function useQualityRead<T>(
   admin: boolean,
-  remoteUrl: string | undefined,
+  sourceKey: string | undefined,
   resource: 'tasks' | 'summary' | 'results',
   params: object | undefined,
   interval: number | false,
@@ -197,12 +206,11 @@ export function useQualityRead<T>(
   const queryClient = useQueryClient()
   const savingSource =
     useIsMutating({ mutationKey: ['quality-test-source'] }) > 0
-  const currentSource = queryClient.getQueryData<QualityRead<QualitySource>>([
-    'quality-test-source',
-    admin,
-  ])
+  const currentSource = queryClient.getQueryData<
+    QualityRead<QualitySourceInfo>
+  >(['quality-test-source', admin])
   const immediate = useRef(false)
-  const queryKey = ['quality-tests', admin, remoteUrl, resource, params]
+  const queryKey = ['quality-tests', admin, sourceKey, resource, params]
   const path = qualityBase(admin) + (resource === 'tasks' ? '' : `/${resource}`)
   const query = useQuery({
     queryKey,
@@ -212,7 +220,7 @@ export function useQualityRead<T>(
         { ...params, ...(immediate.current ? { refresh: 1 } : {}) },
         signal
       )
-      if ((response.source?.remote_url ?? '') !== remoteUrl) {
+      if ((qualitySourceKey(response.source) ?? '') !== sourceKey) {
         void queryClient.invalidateQueries({
           queryKey: ['quality-test-source'],
         })
@@ -225,12 +233,12 @@ export function useQualityRead<T>(
     },
     enabled:
       enabled &&
-      remoteUrl !== undefined &&
-      currentSource?.data.remote_url === remoteUrl &&
+      sourceKey !== undefined &&
+      qualitySourceKey(currentSource?.data) === sourceKey &&
       !savingSource,
     refetchInterval: interval,
     placeholderData: () => undefined,
-    meta: { errorToast: !remoteUrl },
+    meta: { errorToast: !sourceKey },
   })
   return {
     ...query,
@@ -249,13 +257,13 @@ export function useQualityRead<T>(
 export function useQualityTests(
   admin: boolean,
   enabled = true,
-  remoteUrl?: string,
+  sourceKey?: string,
   interval: number | false = false
 ) {
-  const source = useQualitySource(admin, enabled && remoteUrl === undefined)
+  const source = useQualitySource(admin, enabled && sourceKey === undefined)
   const query = useQualityRead<QualityTest[]>(
     admin,
-    remoteUrl ?? source.data?.remote_url,
+    sourceKey ?? qualitySourceKey(source.data),
     'tasks',
     undefined,
     interval,

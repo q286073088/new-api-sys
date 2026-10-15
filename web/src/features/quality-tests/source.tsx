@@ -114,8 +114,8 @@ export function QualitySourceForm(props: {
         await queryClient.cancelQueries({ queryKey: ['quality-tests'] })
         queryClient.removeQueries({ queryKey: ['quality-tests'] })
       }
-      queryClient.setQueriesData<QualityRead<QualitySource>>(
-        { queryKey: ['quality-test-source'] },
+      queryClient.setQueryData<QualityRead<QualitySource>>(
+        ['quality-test-source', true],
         { data: source }
       )
       form.reset({ ...form.getValues(), ...source })
