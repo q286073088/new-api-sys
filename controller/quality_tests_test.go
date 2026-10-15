@@ -142,8 +142,6 @@ func TestQualitySourceConfigurationAndSharing(t *testing.T) {
 		invalid := model.QualitySource{RemoteURL: remote}
 		assert.Error(t, model.SaveQualitySource(&invalid), remote)
 	}
-	invalid := model.QualitySource{RemoteURL: "https://source.example", ShareEnabled: true}
-	assert.Error(t, model.SaveQualitySource(&invalid), "readers cannot be used as another source")
 	source, err = model.GetQualitySource()
 	require.NoError(t, err)
 	assert.Equal(t, model.QualitySource{}, source, "invalid configuration does not enable reading or sharing")
@@ -205,14 +203,21 @@ func TestQualitySourceConfigurationAndSharing(t *testing.T) {
 	assert.Equal(t, "A", gjson.GetBytes(rec.Body.Bytes(), "data.answer").String())
 	assert.NotContains(t, rec.Body.String(), "private")
 
-	remote := model.QualitySource{RemoteURL: "  https://source.example/deployment/  "}
+	remote := model.QualitySource{RemoteURL: "  https://source.example/deployment/  ", ShareEnabled: true}
 	require.NoError(t, model.SaveQualitySource(&remote))
 	assert.Equal(t, "https://source.example/deployment", remote.RemoteURL)
+	source, err = model.GetQualitySource()
+	require.NoError(t, err)
+	assert.True(t, source.ShareEnabled, "remote mode retains the local sharing preference")
 	assert.Equal(t, http.StatusForbidden, readFeed("").Code, "remote mode cannot forward its feed")
 	assert.ErrorIs(t, model.RequireLocalQualitySource(), model.ErrQualityRemoteReadOnly)
-	require.NoError(t, model.SaveQualitySource(&model.QualitySource{}))
+	source.RemoteURL = ""
+	require.NoError(t, model.SaveQualitySource(&source))
 	assert.NoError(t, model.RequireLocalQualitySource())
-	assert.Equal(t, http.StatusForbidden, readFeed("").Code, "returning to local mode does not automatically publish results")
+	assert.Equal(t, http.StatusOK, readFeed("").Code, "returning to local mode restores previously enabled sharing")
+	source.ShareEnabled = false
+	require.NoError(t, model.SaveQualitySource(&source))
+	assert.Equal(t, http.StatusForbidden, readFeed("").Code, "explicitly disabling local sharing remains effective")
 }
 
 func TestQualityRemoteReadsAndCache(t *testing.T) {

@@ -21,6 +21,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -29,6 +30,7 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import { useSidebarData } from '@/hooks/use-sidebar-data'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -81,6 +83,7 @@ afterEach(() => {
   for (const item of clients) item.clear()
   clients.length = 0
   useAuthStore.getState().auth.reset()
+  vi.useRealTimers()
 })
 
 test('editing preserves interval and switches and submits the selected local key reference', async () => {
@@ -623,9 +626,9 @@ test('immediate remote reads bypass cache for the current list, filtered summary
   ).toBe(true)
 })
 
-test('saving a remote source uses its normalized address, disables sharing and restores editable local data when switched back', async () => {
+test('switching sources preserves the local sharing preference before and after saving remote mode', async () => {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
-  const { put } = mirrorApi({ remote_url: '', share_enabled: false })
+  const { put } = mirrorApi({ remote_url: '', share_enabled: true })
   const queryClient = client()
   const submittedUrl = `${remoteUrl}/mirror/`
   const savedUrl = `${remoteUrl}/mirror`
@@ -643,8 +646,14 @@ test('saving a remote source uses its normalized address, disables sharing and r
   const share = await screen.findByRole('switch', {
     name: 'Allow other instances to read public results',
   })
-  expect(share).not.toBeChecked()
-  fireEvent.click(share)
+  expect(share).toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: 'Remote read' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Local tests' }))
+  expect(
+    screen.getByRole('switch', {
+      name: 'Allow other instances to read public results',
+    })
+  ).toBeChecked()
   fireEvent.click(screen.getByRole('button', { name: 'Remote read' }))
   fireEvent.change(screen.getByLabelText('Remote site address'), {
     target: { value: submittedUrl },
@@ -653,7 +662,7 @@ test('saving a remote source uses its normalized address, disables sharing and r
   await screen.findByText('Remote arithmetic · gpt-5.6-sol')
   expect(put).toHaveBeenLastCalledWith('/api/quality-tests/source', {
     remote_url: submittedUrl,
-    share_enabled: false,
+    share_enabled: true,
   })
   expect(await screen.findByText('Remote history record')).toBeVisible()
   expect(screen.getByLabelText('Remote site address')).toHaveValue(savedUrl)
@@ -668,12 +677,12 @@ test('saving a remote source uses its normalized address, disables sharing and r
     screen.getByRole('switch', {
       name: 'Allow other instances to read public results',
     })
-  ).not.toBeChecked()
+  ).toBeChecked()
   fireEvent.click(screen.getByRole('button', { name: 'Save source settings' }))
   expect(await screen.findByText('Local history record')).toBeVisible()
   expect(put).toHaveBeenLastCalledWith('/api/quality-tests/source', {
     remote_url: '',
-    share_enabled: false,
+    share_enabled: true,
   })
   expect(
     await screen.findByRole('button', { name: 'Add quality test' })
@@ -686,6 +695,69 @@ test('saving a remote source uses its normalized address, disables sharing and r
       .every((query) => query.queryKey[2] === '')
   ).toBe(true)
 })
+
+test.each(['', remoteUrl])(
+  'sidebar does not poll or read remote results; only the open quality page polls (source %s)',
+  async (address) => {
+    vi.useFakeTimers()
+    useAuthStore.getState().auth.setUser({ id: 2, username: 'viewer', role: 1 })
+    const { get } = mirrorApi({ remote_url: address, share_enabled: false })
+    const queryClient = client()
+    queryClient.setQueryData(['status'], {})
+    function Wrapper(props: { children: React.ReactNode }) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          {props.children}
+        </QueryClientProvider>
+      )
+    }
+    const sidebar = renderHook(useSidebarData, { wrapper: Wrapper })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(
+      sidebar.result.current.navGroups
+        .flatMap((group) => group.items)
+        .some((item) => 'url' in item && item.url === '/quality-tests')
+    ).toBe(true)
+    if (address) {
+      expect(get.mock.calls.map(([url]) => url)).toEqual([
+        '/api/quality-test-results/source',
+      ])
+    }
+    get.mockClear()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(get).not.toHaveBeenCalled()
+
+    const page = render(<QualityTestsPage />, { wrapper: Wrapper })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(
+      screen.getByText(
+        address ? 'Remote history record' : 'Local history record'
+      )
+    ).toBeVisible()
+    get.mockClear()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000)
+    })
+    const requests = get.mock.calls.map(([url]) => url)
+    expect(requests).toContain('/api/quality-test-results/source')
+    expect(requests).toContain('/api/quality-test-results')
+    expect(requests).toContain('/api/quality-test-results/summary')
+    expect(requests).toContain('/api/quality-test-results/results')
+
+    page.unmount()
+    get.mockClear()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+    expect(get).not.toHaveBeenCalled()
+  }
+)
 
 test('source changes reset filters and pagination, close open result, editor and delete dialogs, and discard old source queries', async () => {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })

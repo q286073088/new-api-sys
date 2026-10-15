@@ -18,8 +18,9 @@ const QualitySourceOption = "quality_test.source"
 var ErrQualityRemoteReadOnly = errors.New("Remote quality results are read-only")
 
 type QualitySource struct {
-	RemoteURL    string `json:"remote_url"`
-	ShareEnabled bool   `json:"share_enabled"`
+	RemoteURL string `json:"remote_url"`
+	// Local sharing preference; remote mode never exposes the shared feed.
+	ShareEnabled bool `json:"share_enabled"`
 }
 
 func GetQualitySource() (QualitySource, error) {
@@ -43,9 +44,6 @@ func SaveQualitySource(source *QualitySource) error {
 		remote, err := url.Parse(source.RemoteURL)
 		if err != nil || len(source.RemoteURL) > 2048 || (remote.Scheme != "http" && remote.Scheme != "https") || remote.Hostname() == "" || remote.User != nil || remote.RawQuery != "" || remote.ForceQuery || remote.Fragment != "" || remote.Opaque != "" {
 			return errors.New("Provide an HTTP or HTTPS source address without credentials, query or fragment")
-		}
-		if source.ShareEnabled {
-			return errors.New("Remote quality results cannot be shared again")
 		}
 		source.RemoteURL = strings.TrimRight(remote.String(), "/")
 	}

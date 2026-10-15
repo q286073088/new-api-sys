@@ -165,7 +165,11 @@ export async function qualityWrite<T = void>(
   requireServerSuccess(response.data)
   return response.data.data
 }
-export function useQualitySource(admin: boolean, enabled = true) {
+export function useQualitySource(
+  admin: boolean,
+  enabled = true,
+  interval: number | false = false
+) {
   const savingSource =
     useIsMutating({ mutationKey: ['quality-test-source'] }) > 0
   return useQuery({
@@ -178,7 +182,7 @@ export function useQualitySource(admin: boolean, enabled = true) {
       ),
     select: (response) => response.data,
     enabled: enabled && !savingSource,
-    refetchInterval: 30_000,
+    refetchInterval: interval,
     placeholderData: () => undefined,
   })
 }
@@ -187,7 +191,7 @@ export function useQualityRead<T>(
   remoteUrl: string | undefined,
   resource: 'tasks' | 'summary' | 'results',
   params: object | undefined,
-  interval: number,
+  interval: number | false,
   enabled = true
 ) {
   const queryClient = useQueryClient()
@@ -245,7 +249,8 @@ export function useQualityRead<T>(
 export function useQualityTests(
   admin: boolean,
   enabled = true,
-  remoteUrl?: string
+  remoteUrl?: string,
+  interval: number | false = false
 ) {
   const source = useQualitySource(admin, enabled && remoteUrl === undefined)
   const query = useQualityRead<QualityTest[]>(
@@ -253,7 +258,7 @@ export function useQualityTests(
     remoteUrl ?? source.data?.remote_url,
     'tasks',
     undefined,
-    30_000,
+    interval,
     enabled
   )
   return { ...query, data: query.data?.data, source: query.data?.source }

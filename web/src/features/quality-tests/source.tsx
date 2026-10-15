@@ -135,7 +135,7 @@ export function QualitySourceForm(props: {
           onSubmit={form.handleSubmit((values) =>
             save.mutate({
               remote_url: values.mode === 'remote' ? values.remote_url : '',
-              share_enabled: values.mode === 'local' && values.share_enabled,
+              share_enabled: values.share_enabled,
             })
           )}
         >
@@ -159,9 +159,6 @@ export function QualitySourceForm(props: {
                         const mode = values[0]
                         if (!mode) return
                         field.onChange(mode)
-                        if (mode === 'remote') {
-                          form.setValue('share_enabled', false)
-                        }
                       }}
                     >
                       <ToggleGroupItem

@@ -318,7 +318,7 @@ function QualityData({
   const queryClient = useQueryClient()
   const base = qualityBase(admin)
   const remote = Boolean(remoteUrl)
-  const tasks = useQualityTests(admin, true, remoteUrl)
+  const tasks = useQualityTests(admin, true, remoteUrl, 30_000)
   const [refreshing, setRefreshing] = useState(false)
   const [filters, setFilters] = useState<QualityFilters>({})
   const [page, setPage] = useState(1)
@@ -892,7 +892,7 @@ function QualityContent({ admin }: { admin: boolean }) {
   const { t } = useTranslation()
   const canWrite = usePermission('quality_test', 'write')
   const queryClient = useQueryClient()
-  const source = useQualitySource(admin)
+  const source = useQualitySource(admin, true, 30_000)
   const remoteUrl = source.data?.remote_url
   useEffect(() => {
     if (remoteUrl === undefined) return

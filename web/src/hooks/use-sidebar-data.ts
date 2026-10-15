@@ -44,7 +44,7 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
-import { useQualityTests } from '@/features/quality-tests/api'
+import { useQualitySource, useQualityTests } from '@/features/quality-tests/api'
 import { useStatus } from '@/hooks/use-status'
 import { hasPermission } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
@@ -60,7 +60,14 @@ export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
   const { status } = useStatus()
-  const quality = useQualityTests(false, !!user)
+  const canReadQuality = hasPermission(user, 'quality_test', 'read')
+  const qualitySource = useQualitySource(false, !!user && !canReadQuality)
+  // Navigation only checks local availability; remote reads belong to the page.
+  const quality = useQualityTests(
+    false,
+    !!user && !canReadQuality && qualitySource.data?.remote_url === '',
+    ''
+  )
   const workbenchUrl = status?.image_video_workbench_url
 
   return {
@@ -85,8 +92,9 @@ export function useSidebarData(): SidebarData {
         id: 'general',
         title: t('General'),
         items: [
-          ...(quality.data?.length ||
-          hasPermission(user, 'quality_test', 'read')
+          ...(canReadQuality ||
+          qualitySource.data?.remote_url ||
+          quality.data?.length
             ? [
                 {
                   title: t('Model quality tests'),
