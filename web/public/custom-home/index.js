@@ -151,6 +151,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (calcResultPrice) {
       calcResultPrice.textContent = totalActualCost.toFixed(2);
+      calcResultPrice.classList.remove('anim-bump');
+      void calcResultPrice.offsetWidth; // 触发 reflow 重启动画
+      calcResultPrice.classList.add('anim-bump');
     }
     if (breakdownHit) {
       breakdownHit.textContent = `¥${costHit.toFixed(2)} (${hitInputMillion.toFixed(1)}M Tokens)`;
@@ -187,4 +190,34 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     }
   });
+
+  // 7. 页面元素渐进式平滑入场动效 (Scroll Entrance Observer)
+  const animElements = document.querySelectorAll('.anim-fade-up, .anim-pop');
+  
+  // 页面加载完成后立即激活首屏 Hero 区域，确保首屏无需等待滚动
+  const heroAnimElements = document.querySelectorAll('#hero .anim-fade-up, #hero .anim-pop');
+  heroAnimElements.forEach(el => el.classList.add('is-visible'));
+
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          observer.unobserve(entry.target);
+        }
+      });
+    }, {
+      rootMargin: '0px 0px -40px 0px',
+      threshold: 0.1
+    });
+
+    animElements.forEach(el => {
+      if (!el.classList.contains('is-visible')) {
+        observer.observe(el);
+      }
+    });
+  } else {
+    // 降级兜底直接激活
+    animElements.forEach(el => el.classList.add('is-visible'));
+  }
 });
