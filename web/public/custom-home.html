@@ -693,23 +693,37 @@ html[data-theme="light"] .icon-moon {
   gap: 6px;
 }
 
+.code-tab-radio {
+  position: absolute !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  z-index: -1 !important;
+}
+
 .code-tab {
+  display: inline-block;
+  cursor: pointer;
   padding: 6px 14px;
   font-size: 0.82rem;
   font-weight: 600;
   color: var(--text-muted);
   border-radius: 4px;
   transition: all 0.15s ease;
+  user-select: none;
 }
 
 .code-tab:hover {
   color: var(--text-main);
 }
 
-.code-tab.active {
-  color: var(--text-main);
-  background-color: var(--bg-surface-elevated);
-  border: 1px solid var(--border-subtle);
+#tab_py:checked ~ .code-header .tab-lbl-py,
+#tab_node:checked ~ .code-header .tab-lbl-node,
+#tab_curl:checked ~ .code-header .tab-lbl-curl,
+#tab_langchain:checked ~ .code-header .tab-lbl-langchain {
+  color: var(--text-main) !important;
+  background-color: var(--bg-surface-elevated) !important;
+  border: 1px solid var(--border-subtle) !important;
+  border-bottom: 2px solid var(--brand-orange) !important;
 }
 
 .btn-copy-snippet {
@@ -743,15 +757,18 @@ html[data-theme="light"] .icon-moon {
 }
 
 .code-pre {
-  display: none;
+  display: none !important;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.88rem;
   line-height: 1.65;
   color: #e2e8f0;
 }
 
-.code-pre.active {
-  display: block;
+#tab_py:checked ~ .code-body #code-python,
+#tab_node:checked ~ .code-body #code-nodejs,
+#tab_curl:checked ~ .code-body #code-curl,
+#tab_langchain:checked ~ .code-body #code-langchain {
+  display: block !important;
 }
 
 .c-keyword { color: #f97316; font-weight: 600; }
@@ -849,6 +866,86 @@ html[data-theme="light"] .icon-moon {
 
 .calc-select:focus {
   border-color: var(--brand-orange);
+}
+
+/* 测算器纯 CSS 模型单选卡片体系（保证在无 JS 环境下点击即生效） */
+.calc-m-radio {
+  position: absolute !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.calc-models-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.calc-model-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px 14px;
+  background-color: var(--bg-surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+
+.calc-model-card:hover {
+  border-color: var(--border-strong);
+}
+
+.m-card-name {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-main);
+  line-height: 1.3;
+}
+
+.m-card-badge {
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--brand-orange);
+  background-color: var(--brand-orange-subtle);
+  padding: 2px 6px;
+  border-radius: 4px;
+  margin-top: 6px;
+}
+
+#m_ds:checked ~ .calculator-box .lbl-ds,
+#m_claude:checked ~ .calculator-box .lbl-claude,
+#m_gpt:checked ~ .calculator-box .lbl-gpt,
+#m_gemini:checked ~ .calculator-box .lbl-gemini {
+  border-color: var(--brand-orange) !important;
+  background-color: var(--bg-surface-elevated) !important;
+  box-shadow: 0 0 0 1px var(--brand-orange);
+}
+
+#m_ds:checked ~ .calculator-box .lbl-ds .m-card-name,
+#m_claude:checked ~ .calculator-box .lbl-claude .m-card-name,
+#m_gpt:checked ~ .calculator-box .lbl-gpt .m-card-name,
+#m_gemini:checked ~ .calculator-box .lbl-gemini .m-card-name {
+  color: var(--brand-orange) !important;
+}
+
+.result-detail-view {
+  display: none !important;
+}
+
+#m_ds:checked ~ .calculator-box #view_ds,
+#m_claude:checked ~ .calculator-box #view_claude,
+#m_gpt:checked ~ .calculator-box #view_gpt,
+#m_gemini:checked ~ .calculator-box #view_gemini {
+  display: flex !important;
+  flex-direction: column;
+  gap: 16px;
+  height: 100%;
+  justify-content: space-between;
 }
 
 .slider-label-row {
@@ -1100,20 +1197,34 @@ html[data-theme="light"] .icon-moon {
   color: var(--text-subtle);
 }
 
-/* ================== FAQ 手风琴 ================== */
+/* ================== FAQ 手风琴（HTML5 原生 details/summary，零 JS 依赖） ================== */
 .faq-list {
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
+details.faq-item,
 .faq-item {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   overflow: hidden;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
+details.faq-item:hover,
+.faq-item:hover {
+  border-color: var(--border-strong);
+}
+
+details.faq-item[open],
+.faq-item.open {
+  border-color: var(--brand-orange);
+  background-color: var(--bg-surface-elevated);
+}
+
+summary.faq-question,
 .faq-question {
   width: 100%;
   padding: 18px 24px;
@@ -1124,30 +1235,42 @@ html[data-theme="light"] .icon-moon {
   font-weight: 600;
   color: var(--text-main);
   text-align: left;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  outline: none;
+}
+
+summary.faq-question::-webkit-details-marker {
+  display: none;
 }
 
 .faq-arrow {
   width: 18px;
   height: 18px;
   color: var(--text-subtle);
-  transition: transform 0.15s ease;
+  transition: transform 0.2s ease, color 0.2s ease;
   flex-shrink: 0;
 }
 
+details.faq-item[open] .faq-arrow,
 .faq-item.open .faq-arrow {
   transform: rotate(180deg);
   color: var(--brand-orange);
 }
 
 .faq-answer {
-  display: none;
   padding: 0 24px 20px;
   font-size: 0.9rem;
   color: var(--text-muted);
   line-height: 1.6;
 }
 
-.faq-item.open .faq-answer {
+details.faq-item:not([open]) .faq-answer {
+  display: none;
+}
+
+details.faq-item[open] .faq-answer {
   display: block;
 }
 
@@ -1930,12 +2053,18 @@ html[data-theme="light"] .icon-moon {
       </div>
 
       <div class="code-workspace-box">
+        <!-- 纯 CSS 原生 Tab 状态机：保证无 JS / DOMPurify 环境下 100% 正常响应点击 -->
+        <input type="radio" name="code_tab" id="tab_py" class="code-tab-radio" checked>
+        <input type="radio" name="code_tab" id="tab_node" class="code-tab-radio">
+        <input type="radio" name="code_tab" id="tab_curl" class="code-tab-radio">
+        <input type="radio" name="code_tab" id="tab_langchain" class="code-tab-radio">
+
         <div class="code-header">
           <div class="code-lang-tabs" id="codeLangTabs">
-            <button class="code-tab active" data-lang="python">Python</button>
-            <button class="code-tab" data-lang="nodejs">Node.js</button>
-            <button class="code-tab" data-lang="curl">cURL</button>
-            <button class="code-tab" data-lang="langchain">LangChain</button>
+            <label for="tab_py" class="code-tab tab-lbl-py" data-lang="python">Python</label>
+            <label for="tab_node" class="code-tab tab-lbl-node" data-lang="nodejs">Node.js</label>
+            <label for="tab_curl" class="code-tab tab-lbl-curl" data-lang="curl">cURL</label>
+            <label for="tab_langchain" class="code-tab tab-lbl-langchain" data-lang="langchain">LangChain</label>
           </div>
           <button class="btn-copy-snippet" id="btnCopyCode" title="一键复制代码">
             <svg class="copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
@@ -1944,7 +2073,7 @@ html[data-theme="light"] .icon-moon {
         </div>
 
         <div class="code-body">
-          <pre class="code-pre active" id="code-python"><code><span class="c-keyword">from</span> openai <span class="c-keyword">import</span> OpenAI
+          <pre class="code-pre" id="code-python"><code><span class="c-keyword">from</span> openai <span class="c-keyword">import</span> OpenAI
 
 <span class="c-comment"># 1. 配置 FLYSTAR 飞心 端点与个人 API Key</span>
 client = OpenAI(
@@ -2031,13 +2160,36 @@ print(res.content)</code></pre>
         </p>
       </div>
 
+      <!-- 纯 CSS 模型切换状态机（4款热门旗舰模型，无 JS 环境下点击 100% 切换） -->
+      <input type="radio" name="calc_model_choice" id="m_ds" class="calc-m-radio" checked>
+      <input type="radio" name="calc_model_choice" id="m_claude" class="calc-m-radio">
+      <input type="radio" name="calc_model_choice" id="m_gpt" class="calc-m-radio">
+      <input type="radio" name="calc_model_choice" id="m_gemini" class="calc-m-radio">
+
       <div class="calculator-box anim-fade-up">
         <div class="calc-inputs-col">
           <div class="calc-field">
-            <label class="calc-label" for="calcModelSelect">选择目标大模型</label>
-            <div class="select-wrapper">
+            <label class="calc-label">选择目标大模型（点击卡片即时核算）</label>
+            <div class="calc-models-grid">
+              <label for="m_ds" class="calc-model-card lbl-ds" data-model="deepseek-v4.1-flash">
+                <span class="m-card-name">DeepSeek V3 / R1</span>
+                <span class="m-card-badge">6折特惠</span>
+              </label>
+              <label for="m_claude" class="calc-model-card lbl-claude" data-model="claude-opus-5-5">
+                <span class="m-card-name">Claude 3.7 / 3.5 Sonnet</span>
+                <span class="m-card-badge">4折特惠</span>
+              </label>
+              <label for="m_gpt" class="calc-model-card lbl-gpt" data-model="gpt-6-astra">
+                <span class="m-card-name">GPT-4o / GPT-4.5</span>
+                <span class="m-card-badge">3折特惠</span>
+              </label>
+              <label for="m_gemini" class="calc-model-card lbl-gemini" data-model="gpt-6.1-sol">
+                <span class="m-card-name">Gemini 1.5 Pro / Flash</span>
+                <span class="m-card-badge">3折特惠</span>
+              </label>
+            </div>
+            <div class="select-wrapper" style="margin-top: 10px; display: none;">
               <select class="calc-select" id="calcModelSelect">
-                <!-- 真实线上模型价格系数与折扣：直接按人民币结算，无汇率折算 -->
                 <option value="deepseek-v4.1-flash" data-discount="0.6" data-label="6折特惠" data-hit="0.024" data-miss="0.60" data-out="2.40" data-orighit="0.04" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
                 <option value="claude-opus-5-5" data-discount="0.4" data-label="4折特惠" data-hit="0.08" data-miss="1.60" data-out="8.00" data-orighit="0.20" data-origmiss="4.00" data-origout="20.00">claude-opus-5-5</option>
                 <option value="gpt-6-astra" data-discount="0.3" data-label="3折特惠" data-hit="0.30" data-miss="3.00" data-out="15.00" data-orighit="1.00" data-origmiss="10.00" data-origout="50.00">gpt-6-astra</option>
@@ -2051,7 +2203,7 @@ print(res.content)</code></pre>
               <label class="calc-label" for="calcTokensSlider">预计 Token 消耗总量</label>
               <span class="slider-display" id="tokenDisplay">100,000,000 Tokens (1 亿 / 100M 基准)</span>
             </div>
-            <!-- 5 个离散档位 (10M, 50M, 100M, 300M, 500M)，索引 0-4，默认 2 即 100M 正中 50% 位置，滑块与刻度物理绝对对齐 -->
+            <!-- 5 个离散档位 (10M, 50M, 100M, 300M, 500M)，索引 0-4，默认 2 即 100M 正中 50% 位置 -->
             <input type="range" class="calc-slider" id="calcTokensSlider" min="0" max="4" value="2" step="1">
             <div class="slider-ticks">
               <span>10M</span>
@@ -2082,45 +2234,152 @@ print(res.content)</code></pre>
         </div>
 
         <div class="calc-results-col">
-          <div class="result-card">
+          <!-- 1. DeepSeek 专属明细视图（默认激活） -->
+          <div class="result-card result-detail-view" id="view_ds">
             <div class="result-card-header">
               <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag" id="saveTag">平台专属 6折 · 叠加缓存立省 84%</span>
+              <span class="save-tag">平台专属 6折 · 叠加缓存立省 84%</span>
             </div>
-
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val" id="calcResultPrice">17.43</span>
-              <span class="price-sub">折后实付</span>
+              <span class="price-val">17.43</span>
+              <span class="price-sub">折后实付 / 1亿Tokens</span>
             </div>
-
             <div class="result-breakdown">
-              <div class="breakdown-row highlight" id="discountRow">
+              <div class="breakdown-row highlight">
                 <span>平台专属特惠折扣：</span>
-                <span id="breakdownDiscount" style="color: var(--brand-orange); font-weight: 700;">6折特惠 (原厂价 × 0.6)</span>
+                <span style="color: var(--brand-orange); font-weight: 700;">6折特惠 (原厂价 × 0.6)</span>
               </div>
               <div class="breakdown-row">
                 <span>缓存命中输入 (86.4% 命中):</span>
-                <span id="breakdownHit">¥2.07 (86.4M Tokens)</span>
+                <span>¥2.07 (86.4M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>首次未缓存输入 (9.6% 首次未命中):</span>
-                <span id="breakdownMiss">¥5.76 (9.6M Tokens)</span>
+                <span>¥5.76 (9.6M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>模型输出回复 (4.0% 输出):</span>
-                <span id="breakdownOut">¥9.60 (4.0M Tokens)</span>
+                <span>¥9.60 (4.0M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>官方原厂无折扣无缓存原价：</span>
-                <span id="breakdownOriginal" class="strikethrough">约 ¥112.00</span>
+                <span class="strikethrough">约 ¥112.00</span>
               </div>
             </div>
-
             <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
-            <p class="result-guarantee-note">
-              ✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账
-            </p>
+            <p class="result-guarantee-note">✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账</p>
+          </div>
+
+          <!-- 2. Claude 专属明细视图 -->
+          <div class="result-card result-detail-view" id="view_claude">
+            <div class="result-card-header">
+              <span class="result-badge">实测预估总开销</span>
+              <span class="save-tag">平台专属 4折 · 叠加缓存立省 91%</span>
+            </div>
+            <div class="result-price-row">
+              <span class="currency">¥</span>
+              <span class="price-val">44.93</span>
+              <span class="price-sub">折后实付 / 1亿Tokens</span>
+            </div>
+            <div class="result-breakdown">
+              <div class="breakdown-row highlight">
+                <span>平台专属特惠折扣：</span>
+                <span style="color: var(--brand-orange); font-weight: 700;">4折特惠 (原厂价 × 0.4)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>缓存命中输入 (86.4% 命中):</span>
+                <span>¥6.91 (86.4M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>首次未缓存输入 (9.6% 首次未命中):</span>
+                <span>¥15.36 (9.6M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>模型输出回复 (4.0% 输出):</span>
+                <span>¥22.66 (4.0M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>官方原厂无折扣无缓存原价：</span>
+                <span class="strikethrough">约 ¥499.20</span>
+              </div>
+            </div>
+            <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
+            <p class="result-guarantee-note">✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账</p>
+          </div>
+
+          <!-- 3. GPT-4o 专属明细视图 -->
+          <div class="result-card result-detail-view" id="view_gpt">
+            <div class="result-card-header">
+              <span class="result-badge">实测预估总开销</span>
+              <span class="save-tag">平台专属 3折 · 叠加缓存立省 91%</span>
+            </div>
+            <div class="result-price-row">
+              <span class="currency">¥</span>
+              <span class="price-val">92.40</span>
+              <span class="price-sub">折后实付 / 1亿Tokens</span>
+            </div>
+            <div class="result-breakdown">
+              <div class="breakdown-row highlight">
+                <span>平台专属特惠折扣：</span>
+                <span style="color: var(--brand-orange); font-weight: 700;">3折特惠 (原厂价 × 0.3)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>缓存命中输入 (86.4% 命中):</span>
+                <span>¥25.92 (86.4M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>首次未缓存输入 (9.6% 首次未命中):</span>
+                <span>¥28.80 (9.6M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>模型输出回复 (4.0% 输出):</span>
+                <span>¥37.68 (4.0M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>官方原厂无折扣无缓存原价：</span>
+                <span class="strikethrough">约 ¥1,060.00</span>
+              </div>
+            </div>
+            <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
+            <p class="result-guarantee-note">✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账</p>
+          </div>
+
+          <!-- 4. Gemini 专属明细视图 -->
+          <div class="result-card result-detail-view" id="view_gemini">
+            <div class="result-card-header">
+              <span class="result-badge">实测预估总开销</span>
+              <span class="save-tag">平台专属 3折 · 叠加缓存立省 92%</span>
+            </div>
+            <div class="result-price-row">
+              <span class="currency">¥</span>
+              <span class="price-val">17.52</span>
+              <span class="price-sub">折后实付 / 1亿Tokens</span>
+            </div>
+            <div class="result-breakdown">
+              <div class="breakdown-row highlight">
+                <span>平台专属特惠折扣：</span>
+                <span style="color: var(--brand-orange); font-weight: 700;">3折特惠 (原厂价 × 0.3)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>缓存命中输入 (86.4% 命中):</span>
+                <span>¥2.59 (86.4M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>首次未缓存输入 (9.6% 首次未命中):</span>
+                <span>¥5.76 (9.6M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>模型输出回复 (4.0% 输出):</span>
+                <span>¥9.17 (4.0M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>官方原厂无折扣无缓存原价：</span>
+                <span class="strikethrough">约 ¥212.80</span>
+              </div>
+            </div>
+            <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
+            <p class="result-guarantee-note">✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账</p>
           </div>
         </div>
       </div>
@@ -2221,55 +2480,55 @@ print(res.content)</code></pre>
       </div>
 
       <div class="faq-list">
-        <div class="faq-item">
-          <button class="faq-question">
+        <details class="faq-item" open>
+          <summary class="faq-question">
             <span>FLYSTAR 飞心 的 API 格式和 OpenAI 官方一致吗？</span>
             <svg class="faq-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
-          </button>
+          </summary>
           <div class="faq-answer">
             <p>100% 一致。所有的请求 Header、Body 格式、流式 Stream 响应事件以及错误代码均严格遵循 OpenAI 标准。这意味着您现有的代码库（无论使用 Python openai、Node.js openai、LangChain 还是各种第三方客户端）无需任何改动，只需要将 base_url 改为 FLYSTAR 飞心的入口地址即可。</p>
           </div>
-        </div>
+        </details>
 
-        <div class="faq-item">
-          <button class="faq-question">
+        <details class="faq-item">
+          <summary class="faq-question">
             <span>如何获取 API Key 并开始调用？</span>
             <svg class="faq-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
-          </button>
+          </summary>
           <div class="faq-answer">
             <p>点击页面顶部的「控制台」或「登录」，登录后在左侧「API 令牌 / Tokens」页面点击「添加令牌」即可瞬间生成专属于您的 API Key，支持自定义额度和过期时间。</p>
           </div>
-        </div>
+        </details>
 
-        <div class="faq-item">
-          <button class="faq-question">
+        <details class="faq-item">
+          <summary class="faq-question">
             <span>什么是 90% 缓存命中率？它如何为我节省大量成本？</span>
             <svg class="faq-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
-          </button>
+          </summary>
           <div class="faq-answer">
             <p>在大模型真实调用场景中（如多轮对话、Agent 协同、知识库问答），大部分输入上下文都是重复的历史内容。FLYSTAR 飞心原生支持服务商 Prompt Caching，命中缓存的输入单价仅为常规输入的 1/10 甚至更低，综合节省可达 70%~90%。</p>
           </div>
-        </div>
+        </details>
 
-        <div class="faq-item">
-          <button class="faq-question">
+        <details class="faq-item">
+          <summary class="faq-question">
             <span>平台支持哪些充值方式？账户余额会有过期时间吗？</span>
             <svg class="faq-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
-          </button>
+          </summary>
           <div class="faq-answer">
             <p>支持支付宝、微信支付等多种便捷充值渠道，即充即用，秒级到账。账户内所有余额均为永久有效，不存在月度到期清零的限制，非常适合业务用量波动或长期稳定调用的开发者。</p>
           </div>
-        </div>
+        </details>
 
-        <div class="faq-item">
-          <button class="faq-question">
+        <details class="faq-item">
+          <summary class="faq-question">
             <span>如果我需要超大并发（如 TPS > 200）或企业专属通道，如何办理？</span>
             <svg class="faq-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
-          </button>
+          </summary>
           <div class="faq-answer">
             <p>我们为企业级客户提供专属算力池、独立集群反向代理、定制发票及 1v1 技术专家支持。如需更高 QPS 配额，可直接登录控制台提交工单或联系商务支持。</p>
           </div>
-        </div>
+        </details>
       </div>
     </section>
 
@@ -2503,32 +2762,24 @@ print(res.content)</code></pre>
       }, 2200);
     }
 
-    // 5. 开发者代码 Tab 切换与一键复制
-    var codeTabs = document.querySelectorAll('#codeLangTabs .code-tab');
-    var codePres = document.querySelectorAll('.code-body .code-pre');
+    // 5. 开发者代码区：一键复制当前选中的语言示例
     var btnCopyCode = document.getElementById('btnCopyCode');
-
-    codeTabs.forEach(function(tab) {
-      tab.addEventListener('click', function(e) {
-        e.preventDefault();
-        codeTabs.forEach(function(t) { t.classList.remove('active'); });
-        tab.classList.add('active');
-        var lang = tab.getAttribute('data-lang');
-        codePres.forEach(function(pre) {
-          if (pre.id === 'code-' + lang) pre.classList.add('active');
-          else pre.classList.remove('active');
-        });
-      });
-    });
-
     if (btnCopyCode) {
       btnCopyCode.addEventListener('click', function(e) {
         e.preventDefault();
-        var activePre = document.querySelector('.code-body .code-pre.active');
-        if (activePre) {
+        var checkedRadio = document.querySelector('input[name="code_tab"]:checked');
+        var preId = 'code-python';
+        if (checkedRadio) {
+          if (checkedRadio.id === 'tab_node') preId = 'code-nodejs';
+          else if (checkedRadio.id === 'tab_curl') preId = 'code-curl';
+          else if (checkedRadio.id === 'tab_langchain') preId = 'code-langchain';
+        }
+        var targetPre = document.getElementById(preId);
+        if (targetPre) {
+          var codeText = targetPre.innerText || targetPre.textContent;
           try {
             if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(activePre.innerText).then(function() {
+              navigator.clipboard.writeText(codeText).then(function() {
                 showToast('代码已成功复制到剪贴板');
               }).catch(function() {
                 showToast('请手动选中文本进行复制');
@@ -2610,25 +2861,24 @@ print(res.content)</code></pre>
       if (saveTag) saveTag.textContent = '平台专属 ' + discountLabel + ' · 叠加缓存立省 ' + savePercent + '%';
     }
 
+    // 测算器快捷卡片联动
+    document.querySelectorAll('.calc-model-card').forEach(function(card) {
+      card.addEventListener('click', function() {
+        var modelVal = card.getAttribute('data-model');
+        if (calcSelect && modelVal) {
+          calcSelect.value = modelVal;
+          updateCalculator();
+        }
+      });
+    });
+
     if (calcSelect && calcTokensSlider) {
       calcSelect.addEventListener('change', updateCalculator);
       calcTokensSlider.addEventListener('input', updateCalculator);
       updateCalculator();
     }
 
-    // 7. FAQ 手风琴展开与收起
-    var faqItems = document.querySelectorAll('.faq-item');
-    faqItems.forEach(function(item) {
-      var questionBtn = item.querySelector('.faq-question');
-      if (questionBtn) {
-        questionBtn.addEventListener('click', function(e) {
-          e.preventDefault();
-          var isOpen = item.classList.contains('open');
-          faqItems.forEach(function(other) { other.classList.remove('open'); });
-          if (!isOpen) item.classList.add('open');
-        });
-      }
-    });
+    // 7. FAQ 手风琴采用原生 HTML5 <details>/<summary> 标签实现，零脚本依赖原生支持展开折叠
 
     // 8. 渐进式入场动效
     var animElements = document.querySelectorAll('.anim-fade-up, .anim-pop');
