@@ -15,7 +15,11 @@
  */
 
 :root,
-html[data-theme="dark"] {
+:host,
+.dark,
+html.dark,
+html[data-theme="dark"],
+.flystar-standalone-page {
   --bg-primary: #0b0f17;
   --bg-surface: #121824;
   --bg-surface-elevated: #1a2232;
@@ -40,8 +44,14 @@ html[data-theme="dark"] {
   --network-dot-color: #2d3748;
 }
 
-html[data-theme="light"] {
-  /* 浅色但非纯白的高级灰白背景体系，明确盒子感 */
+/* 浅色模式体系：兼容 data-theme="light", .light, html:not(.dark), :host(:not(.dark)) 等所有场景 */
+.light,
+html.light,
+html[data-theme="light"],
+:host(:not(.dark)),
+html:not(.dark) .flystar-standalone-page,
+.light .flystar-standalone-page,
+.flystar-standalone-page.theme-light {
   --bg-primary: #f6f8fa;
   --bg-surface: #ffffff;
   --bg-surface-elevated: #eef2f6;
@@ -82,11 +92,18 @@ html {
   transition: background-color 0.2s ease, color 0.2s ease;
 }
 
-body {
+body,
+.flystar-standalone-page {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
   overflow-x: hidden;
+  background-color: var(--bg-primary);
+  color: var(--text-main);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  position: relative;
+  width: 100%;
 }
 
 a {
@@ -1615,11 +1632,13 @@ html[data-theme="light"] .icon-moon {
   </script>
 </head>
 <body>
+  <!-- 根页面容器：支持 Shadow DOM、独立网页及内嵌 iframe 全场景背景自适应 -->
+  <div class="flystar-standalone-page" id="flystarApp">
   <!-- 顶部导航栏 -->
   <header class="site-header" id="siteHeader">
     <div class="header-container">
       <div class="header-left">
-        <a href="/" class="brand-logo" aria-label="FLYSTAR 飞心">
+        <a href="/" class="brand-logo" aria-label="FLYSTAR 飞心" target="_top">
           <img src="https://flystarglobal-1409427155.cos.eu-frankfurt.myqcloud.com/flystar-ai-logo.png" alt="FLYSTAR 飞心" class="brand-logo-img">
           <div class="brand-text-group">
             <span class="brand-name">FLYSTAR</span>
@@ -1661,8 +1680,8 @@ html[data-theme="light"] .icon-moon {
           </svg>
         </button>
 
-        <a href="/console" class="btn btn-primary" title="进入系统控制台">控制台</a>
-        <a href="/pricing" class="btn btn-outline" title="跳转到自带模型广场">模型广场</a>
+        <a href="/console" class="btn btn-primary" title="进入系统控制台" target="_top">控制台</a>
+        <a href="/pricing" class="btn btn-outline" title="跳转到自带模型广场" target="_top">模型广场</a>
 
         <button class="mobile-toggle-btn" id="mobileMenuBtn" aria-label="切换移动端菜单">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -1682,8 +1701,8 @@ html[data-theme="light"] .icon-moon {
       <a href="#features" class="mobile-nav-link">平台优势</a>
       <a href="#faq" class="mobile-nav-link">常见问题</a>
       <div class="mobile-auth-actions">
-        <a href="/console" class="btn btn-primary btn-block">进入系统控制台</a>
-        <a href="/pricing" class="btn btn-outline btn-block">访问模型广场</a>
+        <a href="/console" class="btn btn-primary btn-block" target="_top">进入系统控制台</a>
+        <a href="/pricing" class="btn btn-outline btn-block" target="_top">访问模型广场</a>
       </div>
     </div>
   </header>
@@ -1850,13 +1869,13 @@ html[data-theme="light"] .icon-moon {
             </div>
 
             <div class="hero-actions">
-              <a href="/console" class="btn btn-primary btn-large btn-interactive">
+              <a href="/console" class="btn btn-primary btn-large btn-interactive" target="_top">
                 <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
                 </svg>
                 进入控制台 / 获取 API Key
               </a>
-              <a href="/pricing" class="btn btn-outline btn-large btn-interactive">
+              <a href="/pricing" class="btn btn-outline btn-large btn-interactive" target="_top">
                 <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <rect x="3" y="3" width="7" height="7"></rect>
                   <rect x="14" y="3" width="7" height="7"></rect>
@@ -2121,7 +2140,7 @@ print(res.content)</code></pre>
               </div>
             </div>
 
-            <a href="/console" class="btn btn-primary btn-block btn-interactive">进入控制台充值并即刻调用</a>
+            <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
             <p class="result-guarantee-note">
               ✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账
             </p>
@@ -2285,8 +2304,8 @@ print(res.content)</code></pre>
           立即加入 FLYSTAR 飞心。仅需注册账号并生成 API Key，即可在 1 分钟内赋能您的智能应用。
         </p>
         <div class="bottom-cta-actions">
-          <a href="/console" class="btn btn-primary btn-large">进入系统控制台</a>
-          <a href="/pricing" class="btn btn-outline btn-large">浏览模型广场</a>
+          <a href="/console" class="btn btn-primary btn-large" target="_top">进入系统控制台</a>
+          <a href="/pricing" class="btn btn-outline btn-large" target="_top">浏览模型广场</a>
         </div>
       </div>
     </section>
@@ -2312,21 +2331,21 @@ print(res.content)</code></pre>
         <div class="footer-links-col">
           <h4 class="col-title">快捷入口</h4>
           <ul class="col-list">
-            <li><a href="/console">系统控制台</a></li>
-            <li><a href="/pricing">模型广场</a></li>
-            <li><a href="/token">API 令牌管理</a></li>
-            <li><a href="/log">消耗明细与日志</a></li>
-            <li><a href="/topup">额度充值中心</a></li>
+            <li><a href="/console" target="_top">系统控制台</a></li>
+            <li><a href="/pricing" target="_top">模型广场</a></li>
+            <li><a href="/token" target="_top">API 令牌管理</a></li>
+            <li><a href="/log" target="_top">消耗明细与日志</a></li>
+            <li><a href="/topup" target="_top">额度充值中心</a></li>
           </ul>
         </div>
 
         <div class="footer-links-col">
           <h4 class="col-title">热门模型</h4>
           <ul class="col-list">
-            <li><a href="/pricing">DeepSeek-V4.1-Flash (6折)</a></li>
-            <li><a href="/pricing">Claude-Opus-5-5 (4折)</a></li>
-            <li><a href="/pricing">GPT-6-Astra (3折)</a></li>
-            <li><a href="/pricing">GPT-6.1-Sol (3折)</a></li>
+            <li><a href="/pricing" target="_top">DeepSeek-V4.1-Flash (6折)</a></li>
+            <li><a href="/pricing" target="_top">Claude-Opus-5-5 (4折)</a></li>
+            <li><a href="/pricing" target="_top">GPT-6-Astra (3折)</a></li>
+            <li><a href="/pricing" target="_top">GPT-6.1-Sol (3折)</a></li>
           </ul>
         </div>
 
@@ -2360,6 +2379,8 @@ print(res.content)</code></pre>
     <span class="toast-msg" id="toastMsg">已复制到剪贴板</span>
   </div>
 
+  </div><!-- end flystar-standalone-page -->
+
   <script>
 /**
  * FLYSTAR 飞心 - 统一大模型 API 聚合平台
@@ -2373,6 +2394,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // 1. 深色与浅色主题切换
   const themeToggleBtn = document.getElementById('themeToggleBtn');
+  const appRoot = document.getElementById('flystarApp');
   
   function getPreferredTheme() {
     const saved = localStorage.getItem('flystar_theme');
@@ -2382,6 +2404,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function setTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    document.documentElement.classList.toggle('light', theme === 'light');
+    if (appRoot) {
+      appRoot.classList.toggle('theme-light', theme === 'light');
+    }
     localStorage.setItem('flystar_theme', theme);
   }
 
@@ -2396,6 +2423,19 @@ document.addEventListener('DOMContentLoaded', () => {
       showToast(nextTheme === 'light' ? '已切换至浅色模式' : '已切换至深色模式');
     });
   }
+
+  // 锚点链接页面内部平滑滚动支持（支持 iframe 与 Shadow DOM 兼容定位）
+  document.querySelectorAll('a[href^="#"]').forEach(anchor => {
+    anchor.addEventListener('click', (e) => {
+      const targetId = anchor.getAttribute('href').slice(1);
+      if (!targetId) return;
+      const targetEl = document.getElementById(targetId);
+      if (targetEl) {
+        e.preventDefault();
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
+  });
 
   // 2. 移动端抽屉开关
   const mobileMenuBtn = document.getElementById('mobileMenuBtn');
