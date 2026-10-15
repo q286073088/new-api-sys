@@ -1308,52 +1308,56 @@ html[data-theme="light"] .icon-moon {
 
 /* ================== 全局科技动效系统 ================== */
 
-/* 1. 全球骨干航线网络流光动效 (大圆航线穿梭，告别凌乱杂线) */
-.global-arc-flow {
-  stroke: var(--brand-orange);
-  stroke-width: 1.8;
-  stroke-dasharray: 16 220;
-  stroke-linecap: round;
-  animation: globalArcStream 13s linear infinite;
+/* 1. 半圆形地球与高空大圆航线动效系统 (Wireframe Globe Hemisphere & Space Flight Arcs) */
+.globe-rim-arc {
+  filter: drop-shadow(0 0 6px rgba(234, 88, 12, 0.45));
 }
 
-.global-arc-flow-2 {
-  stroke: #f97316;
-  stroke-width: 1.8;
-  stroke-dasharray: 20 260;
+.globe-flight-beam {
   stroke-linecap: round;
-  animation: globalArcStream 17s linear infinite;
-  animation-delay: 2.5s;
+  fill: none;
 }
 
-.global-arc-flow-3 {
+.globe-flight-beam.beam-1 {
   stroke: var(--brand-orange);
   stroke-width: 2.2;
-  stroke-dasharray: 24 300;
-  stroke-linecap: round;
-  animation: globalArcStream 21s linear infinite;
+  stroke-dasharray: 18 240;
+  animation: globeBeamFly 12s linear infinite;
+}
+
+.globe-flight-beam.beam-2 {
+  stroke: #f97316;
+  stroke-width: 2.2;
+  stroke-dasharray: 20 280;
+  animation: globeBeamFly 15s linear infinite;
+  animation-delay: 2s;
+}
+
+.globe-flight-beam.beam-3 {
+  stroke: var(--brand-orange);
+  stroke-width: 2.4;
+  stroke-dasharray: 24 320;
+  animation: globeBeamFly 18s linear infinite;
   animation-delay: 4.5s;
 }
 
-.global-arc-flow-4 {
+.globe-flight-beam.beam-4 {
   stroke: #f97316;
-  stroke-width: 1.6;
-  stroke-dasharray: 14 180;
-  stroke-linecap: round;
-  animation: globalArcStream 15s linear infinite;
+  stroke-width: 1.8;
+  stroke-dasharray: 16 220;
+  animation: globeBeamFly 14s linear infinite;
   animation-delay: 1.5s;
 }
 
-.global-arc-flow-5 {
+.globe-flight-beam.beam-5 {
   stroke: var(--brand-orange);
-  stroke-width: 1.6;
-  stroke-dasharray: 16 210;
-  stroke-linecap: round;
-  animation: globalArcStream 19s linear infinite;
+  stroke-width: 1.8;
+  stroke-dasharray: 16 240;
+  animation: globeBeamFly 16s linear infinite;
   animation-delay: 3s;
 }
 
-@keyframes globalArcStream {
+@keyframes globeBeamFly {
   from {
     stroke-dashoffset: 800;
   }
@@ -1362,15 +1366,15 @@ html[data-theme="light"] .icon-moon {
   }
 }
 
-.hub-label {
+.globe-hub-tag {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.06em;
   fill: var(--text-subtle);
-  opacity: 0.75;
-  pointer-events: none;
+  opacity: 0.85;
   user-select: none;
+  pointer-events: none;
 }
 
 /* 兼容保留 flow-path */

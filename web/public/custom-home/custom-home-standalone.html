@@ -1317,52 +1317,56 @@ html[data-theme="light"] .icon-moon {
 
 /* ================== 全局科技动效系统 ================== */
 
-/* 1. 全球骨干航线网络流光动效 (大圆航线穿梭，告别凌乱杂线) */
-.global-arc-flow {
-  stroke: var(--brand-orange);
-  stroke-width: 1.8;
-  stroke-dasharray: 16 220;
-  stroke-linecap: round;
-  animation: globalArcStream 13s linear infinite;
+/* 1. 半圆形地球与高空大圆航线动效系统 (Wireframe Globe Hemisphere & Space Flight Arcs) */
+.globe-rim-arc {
+  filter: drop-shadow(0 0 6px rgba(234, 88, 12, 0.45));
 }
 
-.global-arc-flow-2 {
-  stroke: #f97316;
-  stroke-width: 1.8;
-  stroke-dasharray: 20 260;
+.globe-flight-beam {
   stroke-linecap: round;
-  animation: globalArcStream 17s linear infinite;
-  animation-delay: 2.5s;
+  fill: none;
 }
 
-.global-arc-flow-3 {
+.globe-flight-beam.beam-1 {
   stroke: var(--brand-orange);
   stroke-width: 2.2;
-  stroke-dasharray: 24 300;
-  stroke-linecap: round;
-  animation: globalArcStream 21s linear infinite;
+  stroke-dasharray: 18 240;
+  animation: globeBeamFly 12s linear infinite;
+}
+
+.globe-flight-beam.beam-2 {
+  stroke: #f97316;
+  stroke-width: 2.2;
+  stroke-dasharray: 20 280;
+  animation: globeBeamFly 15s linear infinite;
+  animation-delay: 2s;
+}
+
+.globe-flight-beam.beam-3 {
+  stroke: var(--brand-orange);
+  stroke-width: 2.4;
+  stroke-dasharray: 24 320;
+  animation: globeBeamFly 18s linear infinite;
   animation-delay: 4.5s;
 }
 
-.global-arc-flow-4 {
+.globe-flight-beam.beam-4 {
   stroke: #f97316;
-  stroke-width: 1.6;
-  stroke-dasharray: 14 180;
-  stroke-linecap: round;
-  animation: globalArcStream 15s linear infinite;
+  stroke-width: 1.8;
+  stroke-dasharray: 16 220;
+  animation: globeBeamFly 14s linear infinite;
   animation-delay: 1.5s;
 }
 
-.global-arc-flow-5 {
+.globe-flight-beam.beam-5 {
   stroke: var(--brand-orange);
-  stroke-width: 1.6;
-  stroke-dasharray: 16 210;
-  stroke-linecap: round;
-  animation: globalArcStream 19s linear infinite;
+  stroke-width: 1.8;
+  stroke-dasharray: 16 240;
+  animation: globeBeamFly 16s linear infinite;
   animation-delay: 3s;
 }
 
-@keyframes globalArcStream {
+@keyframes globeBeamFly {
   from {
     stroke-dashoffset: 800;
   }
@@ -1371,15 +1375,15 @@ html[data-theme="light"] .icon-moon {
   }
 }
 
-.hub-label {
+.globe-hub-tag {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.06em;
   fill: var(--text-subtle);
-  opacity: 0.75;
-  pointer-events: none;
+  opacity: 0.85;
   user-select: none;
+  pointer-events: none;
 }
 
 /* 兼容保留 flow-path */
@@ -1680,70 +1684,125 @@ html[data-theme="light"] .icon-moon {
       <div class="hero-bg-network" aria-hidden="true">
         <svg class="network-svg" viewBox="0 0 1440 760" fill="none" xmlns="http://www.w3.org/2000/svg">
           <defs>
+            <!-- 背景点阵 -->
             <pattern id="dotGrid" x="0" y="0" width="36" height="36" patternUnits="userSpaceOnUse">
-              <circle cx="2" cy="2" r="1.2" class="network-dot" fill="#2d3748" opacity="0.6"/>
+              <circle cx="2" cy="2" r="1.2" class="network-dot" fill="#2d3748" opacity="0.55"/>
             </pattern>
+            <!-- 半圆地球大气层地平线光晕 -->
+            <linearGradient id="globeAtmosphere" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#ea580c" stop-opacity="0.05"/>
+              <stop offset="20%" stop-color="#ea580c" stop-opacity="0.45"/>
+              <stop offset="50%" stop-color="#f97316" stop-opacity="0.85"/>
+              <stop offset="80%" stop-color="#ea580c" stop-opacity="0.45"/>
+              <stop offset="100%" stop-color="#ea580c" stop-opacity="0.05"/>
+            </linearGradient>
           </defs>
+
+          <!-- 底层微点阵 -->
           <rect width="100%" height="100%" fill="url(#dotGrid)"/>
 
-          <!-- 全球地球经纬大圆底弧（微弱透视，构建宏观球体感） -->
-          <g class="global-meridians" stroke="#ea580c" stroke-width="1" opacity="0.14" fill="none">
-            <path d="M 80 500 C 440 340, 1000 340, 1360 500" stroke-dasharray="6 8"/>
-            <path d="M 140 220 C 500 110, 940 110, 1300 220" stroke-dasharray="6 8"/>
-            <ellipse cx="720" cy="380" rx="580" ry="240" stroke-dasharray="4 8" opacity="0.08"/>
+          <!-- ================== 半圆形地球网格 (Wireframe Globe Hemisphere) ================== -->
+          <!-- 1. 地球大气层外缘光晕弧 -->
+          <path d="M 200 740 A 560 560 0 0 1 1320 740" stroke="url(#globeAtmosphere)" stroke-width="3" fill="none" opacity="0.65"/>
+          <path d="M 210 740 A 550 550 0 0 1 1310 740" stroke="#ea580c" stroke-width="1.2" stroke-dasharray="3 5" fill="none" opacity="0.35"/>
+
+          <!-- 2. 地平线半圆形主圆弧 (Main Globe Horizon Arc) -->
+          <path d="M 220 740 A 540 540 0 0 1 1300 740" stroke="#ea580c" stroke-width="2" fill="none" opacity="0.8" class="globe-rim-arc"/>
+
+          <!-- 3. 地球纬线弧 (Latitudes) -->
+          <g class="globe-latitudes" stroke="#ea580c" stroke-width="1" opacity="0.22" fill="none">
+            <!-- 北极圈附近微弧 -->
+            <path d="M 640 216 Q 760 232 880 216"/>
+            <!-- 北纬 60° 纬线弧 -->
+            <path d="M 490 270 Q 760 330 1030 270"/>
+            <!-- 北纬 40° 纬线弧 -->
+            <path d="M 346 395 Q 760 480 1174 395"/>
+            <!-- 北纬 20° 纬线弧 -->
+            <path d="M 253 555 Q 760 670 1267 555"/>
+            <!-- 赤道透视弧 -->
+            <path d="M 220 740 Q 760 880 1300 740" stroke-dasharray="4 6"/>
           </g>
 
-          <!-- 全球跨大洲骨干航线轨道（静态大圆弧线底轨） -->
-          <g class="global-routes-track" stroke="#ea580c" stroke-width="1.2" opacity="0.28" fill="none">
-            <!-- 亚太核心 -> 欧洲核心 航线 -->
-            <path d="M 360 380 C 480 230, 600 180, 740 230"/>
-            <!-- 欧洲核心 -> 北美核心 跨大西洋航线 -->
-            <path d="M 740 230 C 880 160, 1040 180, 1160 250"/>
-            <!-- 跨太平洋大圆超级骨干航线 (亚太 -> 北美) -->
-            <path d="M 360 380 C 560 90, 960 80, 1160 250"/>
-            <!-- 亚太 -> 大洋洲/南向航线 -->
-            <path d="M 360 380 Q 400 480, 460 570"/>
-            <!-- 北美 -> 拉美/南美航线 -->
-            <path d="M 1160 250 Q 1200 380, 1220 500"/>
+          <!-- 4. 地球经线弧 (Longitudes / Meridians) -->
+          <g class="globe-meridians" stroke="#ea580c" stroke-width="1" opacity="0.22" fill="none">
+            <!-- 本初中央子午线 -->
+            <path d="M 760 200 L 760 740"/>
+            <!-- 西经经线 1 -->
+            <path d="M 760 200 C 640 340, 560 520, 560 740"/>
+            <!-- 西经经线 2 -->
+            <path d="M 760 200 C 500 320, 380 500, 380 740"/>
+            <!-- 西经经线 3 (外侧) -->
+            <path d="M 760 200 C 380 300, 260 500, 240 740" stroke-dasharray="3 5" opacity="0.15"/>
+            <!-- 东经经线 1 -->
+            <path d="M 760 200 C 880 340, 960 520, 960 740"/>
+            <!-- 东经经线 2 -->
+            <path d="M 760 200 C 1020 320, 1140 500, 1140 740"/>
+            <!-- 东经经线 3 (外侧) -->
+            <path d="M 760 200 C 1140 300, 1260 500, 1280 740" stroke-dasharray="3 5" opacity="0.15"/>
           </g>
 
-          <!-- 全球航线动态流动光斑/光线（按大圆航线平滑流动，绝不杂乱） -->
-          <g class="global-routes-flow" fill="none">
-            <path d="M 360 380 C 480 230, 600 180, 740 230" class="global-arc-flow"/>
-            <path d="M 740 230 C 880 160, 1040 180, 1160 250" class="global-arc-flow-2"/>
-            <path d="M 360 380 C 560 90, 960 80, 1160 250" class="global-arc-flow-3"/>
-            <path d="M 360 380 Q 400 480, 460 570" class="global-arc-flow-4"/>
-            <path d="M 1160 250 Q 1200 380, 1220 500" class="global-arc-flow-5"/>
+          <!-- ================== 跨越大洋高空航线轨道 (Space Flight Arcs) ================== -->
+          <g class="globe-flight-tracks" stroke="#ea580c" stroke-width="1.2" opacity="0.32" fill="none">
+            <!-- 航线 1: 亚太 -> 欧洲 -->
+            <path d="M 540 420 Q 620 210, 710 320"/>
+            <!-- 航线 2: 欧洲 -> 北美 -->
+            <path d="M 710 320 Q 850 170, 980 350"/>
+            <!-- 航线 3: 亚太 -> 北美 (极高空跨太平洋超级大圆弧) -->
+            <path d="M 540 420 Q 760 90, 980 350"/>
+            <!-- 航线 4: 北美 -> 南美 -->
+            <path d="M 980 350 Q 1060 450, 1060 580"/>
+            <!-- 航线 5: 亚太 -> 大洋洲 -->
+            <path d="M 540 420 Q 570 520, 640 620"/>
           </g>
 
-          <!-- 全球骨干中心节点与脉冲雷达波 -->
-          <g class="global-nodes">
-            <!-- 亚太中心枢纽 (Asia-Pacific) -->
-            <circle cx="360" cy="380" r="5" fill="#ea580c"/>
-            <circle cx="360" cy="380" r="16" stroke="#ea580c" stroke-width="1" class="pulse-ring"/>
-            <circle cx="360" cy="380" r="2.5" fill="#ffffff"/>
-            <text x="360" y="414" text-anchor="middle" class="hub-label">AP-HUB · 东亚</text>
+          <!-- 动态流光穿梭 (沿高空航线飞驰) -->
+          <g class="globe-flight-streams" fill="none">
+            <path d="M 540 420 Q 620 210, 710 320" class="globe-flight-beam beam-1"/>
+            <path d="M 710 320 Q 850 170, 980 350" class="globe-flight-beam beam-2"/>
+            <path d="M 540 420 Q 760 90, 980 350" class="globe-flight-beam beam-3"/>
+            <path d="M 980 350 Q 1060 450, 1060 580" class="globe-flight-beam beam-4"/>
+            <path d="M 540 420 Q 570 520, 640 620" class="globe-flight-beam beam-5"/>
+          </g>
 
-            <!-- 欧洲中心枢纽 (Europe) -->
-            <circle cx="740" cy="230" r="5" fill="#f97316"/>
-            <circle cx="740" cy="230" r="16" stroke="#f97316" stroke-width="1" class="pulse-ring delay-1"/>
-            <circle cx="740" cy="230" r="2.5" fill="#ffffff"/>
-            <text x="740" y="210" text-anchor="middle" class="hub-label">EU-CENTRAL · 欧洲</text>
+          <!-- ================== 地球表面中心枢纽节点 ================== -->
+          <g class="globe-nodes">
+            <!-- 亚太枢纽 (Asia-Pacific) -->
+            <g class="globe-node-group" transform="translate(540, 420)">
+              <circle cx="0" cy="0" r="16" stroke="#ea580c" stroke-width="1" class="pulse-ring"/>
+              <circle cx="0" cy="0" r="5" fill="#ea580c"/>
+              <circle cx="0" cy="0" r="2" fill="#ffffff"/>
+              <text x="-12" y="22" class="globe-hub-tag">亚太 · AP-HUB</text>
+            </g>
 
-            <!-- 北美中心枢纽 (North America) -->
-            <circle cx="1160" cy="250" r="5" fill="#ea580c"/>
-            <circle cx="1160" cy="250" r="16" stroke="#ea580c" stroke-width="1" class="pulse-ring delay-2"/>
-            <circle cx="1160" cy="250" r="2.5" fill="#ffffff"/>
-            <text x="1160" y="230" text-anchor="middle" class="hub-label">US-EAST · 北美</text>
+            <!-- 欧洲枢纽 (Europe) -->
+            <g class="globe-node-group" transform="translate(710, 320)">
+              <circle cx="0" cy="0" r="16" stroke="#f97316" stroke-width="1" class="pulse-ring delay-1"/>
+              <circle cx="0" cy="0" r="5" fill="#f97316"/>
+              <circle cx="0" cy="0" r="2" fill="#ffffff"/>
+              <text x="0" y="-14" text-anchor="middle" class="globe-hub-tag">欧洲 · EU-CENTRAL</text>
+            </g>
 
-            <!-- 边缘中继节点 -->
-            <circle cx="460" cy="570" r="3.5" fill="#f97316" opacity="0.85"/>
-            <circle cx="460" cy="570" r="10" stroke="#f97316" stroke-width="0.8" class="pulse-ring delay-3"/>
-            <text x="460" y="595" text-anchor="middle" class="hub-label">OCEANIA</text>
+            <!-- 北美枢纽 (North America) -->
+            <g class="globe-node-group" transform="translate(980, 350)">
+              <circle cx="0" cy="0" r="16" stroke="#ea580c" stroke-width="1" class="pulse-ring delay-2"/>
+              <circle cx="0" cy="0" r="5" fill="#ea580c"/>
+              <circle cx="0" cy="0" r="2" fill="#ffffff"/>
+              <text x="14" y="20" class="globe-hub-tag">北美 · US-EAST</text>
+            </g>
 
-            <circle cx="1220" cy="500" r="3.5" fill="#f97316" opacity="0.85"/>
-            <circle cx="1220" cy="500" r="10" stroke="#f97316" stroke-width="0.8" class="pulse-ring delay-1"/>
-            <text x="1220" y="525" text-anchor="middle" class="hub-label">LATAM</text>
+            <!-- 南美边缘节点 -->
+            <g class="globe-node-group" transform="translate(1060, 580)">
+              <circle cx="0" cy="0" r="10" stroke="#f97316" stroke-width="0.8" class="pulse-ring delay-3"/>
+              <circle cx="0" cy="0" r="3.5" fill="#f97316" opacity="0.85"/>
+              <text x="12" y="16" class="globe-hub-tag">LATAM</text>
+            </g>
+
+            <!-- 大洋洲边缘节点 -->
+            <g class="globe-node-group" transform="translate(640, 620)">
+              <circle cx="0" cy="0" r="10" stroke="#f97316" stroke-width="0.8" class="pulse-ring delay-1"/>
+              <circle cx="0" cy="0" r="3.5" fill="#f97316" opacity="0.85"/>
+              <text x="0" y="18" text-anchor="middle" class="globe-hub-tag">OCEANIA</text>
+            </g>
           </g>
         </svg>
       </div>
