@@ -20,6 +20,8 @@ import (
 )
 
 func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
+	finishResponse := guardTextResponse(c)
+	defer func() { newAPIError = finishResponse(newAPIError) }()
 
 	info.InitChannelMeta(c)
 

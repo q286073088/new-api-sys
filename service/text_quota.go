@@ -389,10 +389,49 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 	return "openai"
 }
 
+const ErrorCodeEmptyResponse types.ErrorCode = "empty_response"
+
+// ValidateTextOutput rejects input-only text generations before any settlement.
+// Embeddings, moderation, image/audio endpoints and standalone search are not
+// text generations. Completed image tools remain valid non-text output.
+func ValidateTextOutput(ctx *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage) *types.NewAPIError {
+	generation := false
+	switch info.RelayMode {
+	case relayconstant.RelayModeChatCompletions, relayconstant.RelayModeCompletions,
+		relayconstant.RelayModeEdits, relayconstant.RelayModeResponses,
+		relayconstant.RelayModeResponsesCompact, relayconstant.RelayModeGemini:
+		generation = true
+	case relayconstant.RelayModeUnknown:
+		generation = info.RelayFormat == types.RelayFormatClaude || info.RelayFormat == types.RelayFormatGemini
+	}
+	switch info.Request.(type) {
+	case *dto.GeminiEmbeddingRequest, *dto.GeminiBatchEmbeddingRequest:
+		return nil
+	}
+
+	if !generation {
+		return nil
+	}
+	billable := effectiveBillingUsage(usage)
+	if billable != nil && billable.CompletionTokens > 0 {
+		return nil
+	}
+	if info.ResponsesUsageInfo != nil {
+		if image := info.ResponsesUsageInfo.BuiltInTools[dto.BuildInToolImageGeneration]; image != nil && image.CallCount > 0 {
+			return nil
+		}
+	}
+	info.MissingBillableUsage = true
+	return types.NewOpenAIError(fmt.Errorf("上游未返回输出 token，本次未扣费"), ErrorCodeEmptyResponse, http.StatusBadGateway)
+}
+
 // ValidateTextUsage runs after provider usage normalization, before committing a
 // response. A missing usage object alone is not a failure: local estimates,
 // fixed-price expressions and tool surcharges can still supply billing data.
 func ValidateTextUsage(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage) *types.NewAPIError {
+	if err := ValidateTextOutput(ctx, relayInfo, usage); err != nil {
+		return err
+	}
 	billingUsage := effectiveBillingUsage(usage)
 	if billingUsage != nil && (billingUsage.PromptTokens > 0 || billingUsage.CompletionTokens > 0) {
 		return nil
@@ -423,6 +462,9 @@ func missingUsageError(ctx *gin.Context) *types.NewAPIError {
 }
 
 func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string) *types.NewAPIError {
+	if err := ValidateTextOutput(ctx, relayInfo, usage); err != nil {
+		return err
+	}
 	originUsage := usage
 	billingUsage := effectiveBillingUsage(usage)
 	if usage == nil {

@@ -209,6 +209,14 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		usage.CompletionTokens += toolCount * 7
 	}
 
+	if usage.CompletionTokens == 0 && (responseTextBuilder.Len() > 0 || toolCount > 0) {
+		estimated := service.ResponseText2Usage(c, responseTextBuilder.String(), info.UpstreamModelName, usage.PromptTokens)
+		usage.CompletionTokens = estimated.CompletionTokens + toolCount*7
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+		if usage.BillingUsage != nil {
+			usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(usage.BillingUsage, usage.CompletionTokens)
+		}
+	}
 	applyUsagePostProcessing(info, usage, common.StringToByteSlice(usageFrame))
 
 	for _, name := range streamFunctionCallNames {
@@ -333,21 +341,24 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 	}
 
 	usageModified := false
-	if simpleResponse.Usage.PromptTokens == 0 {
-		completionTokens := simpleResponse.Usage.CompletionTokens
-		if completionTokens == 0 {
-			for _, choice := range simpleResponse.Choices {
-				ctkm := service.CountTextToken(choice.Message.StringContent()+choice.Message.GetReasoningContent(), info.UpstreamModelName)
-				completionTokens += ctkm
+	if simpleResponse.Usage.CompletionTokens == 0 {
+		for _, choice := range simpleResponse.Choices {
+			simpleResponse.Usage.CompletionTokens += service.CountTextToken(choice.Message.StringContent()+choice.Message.GetReasoningContent(), info.UpstreamModelName)
+			for _, call := range choice.Message.ParseToolCalls() {
+				simpleResponse.Usage.CompletionTokens += service.CountTextToken(call.Function.Name+call.Function.Arguments, info.UpstreamModelName)
 			}
 		}
-		fallbackUsage := &dto.Usage{
-			PromptTokens:     info.GetEstimatePromptTokens(),
-			CompletionTokens: completionTokens,
-			TotalTokens:      info.GetEstimatePromptTokens() + completionTokens,
-		}
-		simpleResponse.Usage = *fallbackUsage
+		usageModified = simpleResponse.Usage.CompletionTokens > 0
+	}
+	if simpleResponse.Usage.PromptTokens == 0 {
+		simpleResponse.Usage.PromptTokens = info.GetEstimatePromptTokens()
 		usageModified = true
+	}
+	if usageModified {
+		simpleResponse.Usage.TotalTokens = simpleResponse.Usage.PromptTokens + simpleResponse.Usage.CompletionTokens
+		if simpleResponse.Usage.BillingUsage != nil {
+			simpleResponse.Usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(simpleResponse.Usage.BillingUsage, simpleResponse.Usage.CompletionTokens)
+		}
 	}
 
 	applyUsagePostProcessing(info, &simpleResponse.Usage, responseBody)

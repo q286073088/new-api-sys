@@ -92,6 +92,18 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
+			if ws == nil && c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
+				payload := gin.H{"error": newAPIError.ToOpenAIError()}
+				if relayFormat == types.RelayFormatClaude {
+					payload = gin.H{"type": "error", "error": newAPIError.ToClaudeError()}
+				}
+				body, err := common.Marshal(payload)
+				if err == nil {
+					_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", body)
+					c.Writer.Flush()
+				}
+				return
+			}
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
 				helper.WssError(c, ws, newAPIError.ToOpenAIError())
@@ -167,6 +179,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	for ; retryParam.GetRemainingRetries() >= 0; retryParam.IncreaseRetry() {
 		relayInfo.RetryIndex = retryParam.Attempt
 		relayInfo.StreamStatus = nil
+		relayInfo.MissingBillableUsage = false
 		relayInfo.IsStream = requestIsStream
 		common.SetContextKey(c, constant.ContextKeyLocalCountTokens, false)
 		channel, channelErr := getChannel(c, relayInfo, retryParam)

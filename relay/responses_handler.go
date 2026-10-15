@@ -16,6 +16,8 @@ import (
 )
 
 func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
+	finishResponse := guardTextResponse(c)
+	defer func() { newAPIError = finishResponse(newAPIError) }()
 	var responsesReq *dto.OpenAIResponsesRequest
 	switch req := info.Request.(type) {
 	case *dto.OpenAIResponsesRequest:
@@ -89,23 +91,25 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 			info.PriceData = originPriceData
 			return types.NewError(err, types.ErrorCodeModelPriceError, types.ErrOptionWithSkipRetry(), types.ErrOptionWithStatusCode(http.StatusBadRequest))
 		}
-		service.PostTextConsumeQuota(c, info, usageDto, nil)
+		newAPIError = service.PostTextConsumeQuota(c, info, usageDto, nil)
 
 		info.OriginModelName = originModelName
 		info.PriceData = originPriceData
-		return nil
+		return newAPIError
 	}
 
-	ConsumeResponsesQuota(c, info, usageDto)
-	return nil
+	return ConsumeResponsesQuota(c, info, usageDto)
 }
 
 // ConsumeResponsesQuota applies the same settlement dispatch to HTTP and
 // WebSocket Responses usage. Compact requests keep their separate repricing.
-func ConsumeResponsesQuota(c *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage) {
+func ConsumeResponsesQuota(c *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage) *types.NewAPIError {
+	if err := service.ValidateTextOutput(c, info, usage); err != nil {
+		return err
+	}
 	if strings.HasPrefix(info.OriginModelName, "gpt-4o-audio") {
 		service.PostAudioConsumeQuota(c, info, usage, "")
-		return
+		return nil
 	}
-	service.PostTextConsumeQuota(c, info, usage, nil)
+	return service.PostTextConsumeQuota(c, info, usage, nil)
 }

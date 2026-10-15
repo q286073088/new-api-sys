@@ -620,7 +620,7 @@ func TestSubscriptionGroupsTransportsKeepInFlightScopeAndRefreshNextRequest(t *t
 		calls.Add(1)
 		close(received)
 		<-release
-		_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"scope-first","status":"completed","output":[],"usage":{"input_tokens":1000,"output_tokens":0,"total_tokens":1000}}}`))
+		_ = ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.completed","response":{"id":"scope-first","status":"completed","output":[],"usage":{"input_tokens":1000,"output_tokens":1,"total_tokens":1001}}}`))
 		// Wait for the gateway to close the pinned connection after rejection.
 		_, _, _ = ws.ReadMessage()
 	})

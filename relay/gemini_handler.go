@@ -20,6 +20,8 @@ import (
 )
 
 func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
+	finishResponse := guardTextResponse(c)
+	defer func() { newAPIError = finishResponse(newAPIError) }()
 	info.InitChannelMeta(c)
 
 	geminiReq, ok := info.Request.(*dto.GeminiChatRequest)
