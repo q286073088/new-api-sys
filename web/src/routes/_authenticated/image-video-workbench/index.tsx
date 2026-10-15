@@ -18,8 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute } from '@tanstack/react-router'
 
-import { ImageVideoWorkbenchPage } from '@/features/image-video-workbench'
-
 export const Route = createFileRoute('/_authenticated/image-video-workbench/')({
-  component: ImageVideoWorkbenchPage,
+  // The authenticated layout owns the iframe so menu navigation cannot unmount it.
+  component: () => null,
 })
