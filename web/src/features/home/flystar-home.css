@@ -1,0 +1,107 @@
+/* FLYSTAR飞心 独立首页专属工业科技样式体系 */
+
+.flystar-home-root {
+  --fs-bg: #f8fafc;
+  --fs-surface: #ffffff;
+  --fs-surface-subtle: #f1f5f9;
+  --fs-border: #e2e8f0;
+  --fs-border-subtle: #cbd5e1;
+  --fs-text-primary: #0f172a;
+  --fs-text-secondary: #475569;
+  --fs-text-muted: #64748b;
+  --fs-accent: #0f766e;
+  --fs-accent-bg: #f0fdfa;
+  --fs-accent-border: #99f6e4;
+  --fs-code-bg: #090d16;
+  --fs-code-border: #1e293b;
+}
+
+.dark .flystar-home-root {
+  --fs-bg: #0b0f17;
+  --fs-surface: #111827;
+  --fs-surface-subtle: #172033;
+  --fs-border: #1f293d;
+  --fs-border-subtle: #2b3952;
+  --fs-text-primary: #f8fafc;
+  --fs-text-secondary: #cbd5e1;
+  --fs-text-muted: #94a3b8;
+  --fs-accent: #14b8a6;
+  --fs-accent-bg: rgba(20, 184, 166, 0.08);
+  --fs-accent-border: rgba(20, 184, 166, 0.25);
+  --fs-code-bg: #070a10;
+  --fs-code-border: #1e293b;
+}
+
+/* 盒子感容器基础样式 */
+.fs-box {
+  background-color: var(--fs-surface);
+  border: 1px solid var(--fs-border);
+  border-radius: 0.5rem;
+  transition: border-color 0.15s ease;
+}
+
+.fs-box-subtle {
+  background-color: var(--fs-surface-subtle);
+  border: 1px solid var(--fs-border);
+  border-radius: 0.5rem;
+}
+
+.fs-box-interactive:hover {
+  border-color: var(--fs-border-subtle);
+}
+
+/* 状态指示器呼吸灯 */
+@keyframes fs-pulse-dot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(0.85);
+  }
+}
+
+.fs-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background-color: #10b981;
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+  display: inline-block;
+  animation: fs-pulse-dot 2.2s infinite ease-in-out;
+}
+
+/* 数据流连接线与箭头标识 */
+.fs-flow-line {
+  height: 2px;
+  background-color: var(--fs-border);
+  position: relative;
+}
+
+/* 语法与代码块背景 */
+.fs-code-wrapper {
+  background-color: var(--fs-code-bg);
+  border: 1px solid var(--fs-code-border);
+  border-radius: 0.5rem;
+}
+
+/* 单行标签徽章 */
+.fs-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  border-radius: 0.25rem;
+  border: 1px solid var(--fs-border);
+  background-color: var(--fs-surface-subtle);
+  color: var(--fs-text-secondary);
+}
+
+.fs-badge-featured {
+  background-color: var(--fs-accent-bg);
+  border-color: var(--fs-accent-border);
+  color: var(--fs-accent);
+}

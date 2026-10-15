@@ -1,0 +1,1016 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FLYSTAR 飞心 - 统一 AI 模型网关 · 数据主权优先</title>
+  <meta name="description" content="FLYSTAR飞心 是面向全球开发者的高性能 AI 模型网关，提供超低延迟、高稳定的多模型统一 API 接入。42+ 最新主流模型一处调用，透明转发，零数据留存。">
+  <style>
+    :root {
+      --fs-bg: #f8fafc;
+      --fs-surface: #ffffff;
+      --fs-surface-subtle: #f1f5f9;
+      --fs-border: #e2e8f0;
+      --fs-border-subtle: #cbd5e1;
+      --fs-text-primary: #0f172a;
+      --fs-text-secondary: #475569;
+      --fs-text-muted: #64748b;
+      --fs-accent: #0f766e;
+      --fs-accent-bg: #f0fdfa;
+      --fs-accent-border: #99f6e4;
+      --fs-code-bg: #090d16;
+      --fs-code-border: #1e293b;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --fs-bg: #0b0f17;
+        --fs-surface: #111827;
+        --fs-surface-subtle: #172033;
+        --fs-border: #1f293d;
+        --fs-border-subtle: #2b3952;
+        --fs-text-primary: #f8fafc;
+        --fs-text-secondary: #cbd5e1;
+        --fs-text-muted: #94a3b8;
+        --fs-accent: #14b8a6;
+        --fs-accent-bg: rgba(20, 184, 166, 0.08);
+        --fs-accent-border: rgba(20, 184, 166, 0.25);
+        --fs-code-bg: #070a10;
+        --fs-code-border: #1e293b;
+      }
+    }
+
+    html.dark {
+      --fs-bg: #0b0f17;
+      --fs-surface: #111827;
+      --fs-surface-subtle: #172033;
+      --fs-border: #1f293d;
+      --fs-border-subtle: #2b3952;
+      --fs-text-primary: #f8fafc;
+      --fs-text-secondary: #cbd5e1;
+      --fs-text-muted: #94a3b8;
+      --fs-accent: #14b8a6;
+      --fs-accent-bg: rgba(20, 184, 166, 0.08);
+      --fs-accent-border: rgba(20, 184, 166, 0.25);
+      --fs-code-bg: #070a10;
+      --fs-code-border: #1e293b;
+    }
+
+    html.light {
+      --fs-bg: #f8fafc;
+      --fs-surface: #ffffff;
+      --fs-surface-subtle: #f1f5f9;
+      --fs-border: #e2e8f0;
+      --fs-border-subtle: #cbd5e1;
+      --fs-text-primary: #0f172a;
+      --fs-text-secondary: #475569;
+      --fs-text-muted: #64748b;
+      --fs-accent: #0f766e;
+      --fs-accent-bg: #f0fdfa;
+      --fs-accent-border: #99f6e4;
+      --fs-code-bg: #090d16;
+      --fs-code-border: #1e293b;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--fs-bg);
+      color: var(--fs-text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 0 1.25rem;
+    }
+
+    /* 盒子感容器 */
+    .fs-box {
+      background-color: var(--fs-surface);
+      border: 1px solid var(--fs-border);
+      border-radius: 0.5rem;
+      transition: border-color 0.15s ease;
+    }
+
+    .fs-box-subtle {
+      background-color: var(--fs-surface-subtle);
+      border: 1px solid var(--fs-border);
+      border-radius: 0.5rem;
+    }
+
+    /* 徽章 */
+    .fs-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+      padding: 0.15rem 0.5rem;
+      font-size: 0.75rem;
+      font-weight: 500;
+      border-radius: 0.25rem;
+      border: 1px solid var(--fs-border);
+      background-color: var(--fs-surface-subtle);
+      color: var(--fs-text-secondary);
+    }
+
+    .fs-badge-featured {
+      background-color: var(--fs-accent-bg);
+      border-color: var(--fs-accent-border);
+      color: var(--fs-accent);
+    }
+
+    /* 呼吸点 */
+    @keyframes fs-pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.85); }
+    }
+    .fs-status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 9999px;
+      background-color: #10b981;
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+      display: inline-block;
+      animation: fs-pulse-dot 2.2s infinite ease-in-out;
+    }
+
+    /* 顶部导航 */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background-color: var(--fs-surface);
+      border-bottom: 1px solid var(--fs-border);
+    }
+    .header-inner {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+    }
+    .brand-logo {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      font-weight: 700;
+      font-size: 1.1rem;
+    }
+    .logo-icon-wrap {
+      width: 36px;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--fs-border);
+      background-color: var(--fs-surface-subtle);
+      border-radius: 0.5rem;
+      color: var(--fs-accent);
+    }
+    nav.nav-links {
+      display: flex;
+      align-items: center;
+      gap: 1.5rem;
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: var(--fs-text-secondary);
+    }
+    nav.nav-links a:hover {
+      color: var(--fs-text-primary);
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    /* 按钮样式 */
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.5rem 1.1rem;
+      background-color: var(--fs-text-primary);
+      color: var(--fs-surface);
+      border-radius: 0.375rem;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    .btn-primary:hover {
+      opacity: 0.9;
+    }
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.5rem 1rem;
+      background-color: var(--fs-surface);
+      color: var(--fs-text-primary);
+      border: 1px solid var(--fs-border);
+      border-radius: 0.375rem;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 0.15s;
+    }
+    .btn-secondary:hover {
+      background-color: var(--fs-surface-subtle);
+    }
+
+    /* Hero */
+    .hero-section {
+      padding: 4.5rem 0 3.5rem;
+      text-align: center;
+      border-bottom: 1px solid var(--fs-border);
+    }
+    .hero-title {
+      font-size: 2.75rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      margin-top: 1rem;
+      line-height: 1.15;
+    }
+    .hero-sub {
+      font-size: 1.25rem;
+      font-weight: 500;
+      margin-top: 1rem;
+      color: var(--fs-text-primary);
+    }
+    .hero-desc {
+      max-width: 48rem;
+      margin: 1rem auto 0;
+      font-size: 0.9375rem;
+      color: var(--fs-text-secondary);
+      line-height: 1.6;
+    }
+    .hero-btns {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.75rem;
+      margin-top: 2rem;
+    }
+
+    /* 网格系统 */
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1rem;
+      margin-top: 3rem;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 1rem;
+    }
+
+    /* Section 通用 */
+    .section-wrap {
+      padding: 4rem 0;
+      border-bottom: 1px solid var(--fs-border);
+    }
+    .section-header {
+      text-align: center;
+      margin-bottom: 2.5rem;
+    }
+    .section-header h2 {
+      font-size: 1.75rem;
+      font-weight: 700;
+      margin-top: 0.5rem;
+      letter-spacing: -0.02em;
+    }
+    .section-header p {
+      font-size: 0.875rem;
+      color: var(--fs-text-secondary);
+      margin-top: 0.5rem;
+      max-width: 42rem;
+      margin-left: auto;
+      margin-right: auto;
+    }
+
+    /* 架构图盒子 */
+    .arch-grid {
+      display: grid;
+      grid-template-columns: 2fr 1fr 3fr 1fr 2fr;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 1.5rem;
+    }
+    @media (max-width: 900px) {
+      .arch-grid {
+        grid-template-columns: 1fr;
+      }
+      .arch-arrow {
+        display: none !important;
+      }
+      nav.nav-links {
+        display: none;
+      }
+    }
+
+    /* 代码块 */
+    .code-container {
+      background-color: var(--fs-code-bg);
+      border: 1px solid var(--fs-code-border);
+      border-radius: 0.5rem;
+      padding: 1.25rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.75rem;
+      color: #e2e8f0;
+      position: relative;
+    }
+    .code-pre {
+      overflow-x: auto;
+      white-space: pre;
+      line-height: 1.6;
+    }
+
+    /* 搜索与分类 */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+      align-items: center;
+    }
+    .tab-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      background-color: var(--fs-surface-subtle);
+      border: 1px solid var(--fs-border);
+      padding: 0.25rem;
+      border-radius: 0.375rem;
+    }
+    .tab-btn {
+      padding: 0.35rem 0.65rem;
+      font-size: 0.75rem;
+      font-weight: 500;
+      border-radius: 0.25rem;
+      border: 1px solid transparent;
+      background: none;
+      cursor: pointer;
+      color: var(--fs-text-secondary);
+    }
+    .tab-btn.active {
+      background-color: var(--fs-surface);
+      color: var(--fs-text-primary);
+      border-color: var(--fs-border);
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+    }
+    .search-input {
+      padding: 0.4rem 0.75rem;
+      border: 1px solid var(--fs-border);
+      background-color: var(--fs-surface);
+      border-radius: 0.375rem;
+      font-size: 0.75rem;
+      color: var(--fs-text-primary);
+      outline: none;
+      width: 240px;
+    }
+
+    /* FAQ */
+    .faq-item {
+      border: 1px solid var(--fs-border);
+      background-color: var(--fs-surface);
+      border-radius: 0.5rem;
+      margin-bottom: 0.75rem;
+      overflow: hidden;
+    }
+    .faq-q {
+      padding: 1rem 1.25rem;
+      width: 100%;
+      text-align: left;
+      font-weight: 600;
+      font-size: 0.875rem;
+      background: none;
+      border: none;
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      color: var(--fs-text-primary);
+    }
+    .faq-a {
+      padding: 0 1.25rem 1rem;
+      font-size: 0.8125rem;
+      color: var(--fs-text-secondary);
+      line-height: 1.6;
+      border-top: 1px solid var(--fs-border);
+      padding-top: 0.75rem;
+      background-color: var(--fs-surface-subtle);
+    }
+
+    /* 页脚 */
+    footer {
+      background-color: var(--fs-surface);
+      border-top: 1px solid var(--fs-border);
+      padding: 3rem 0 2rem;
+      font-size: 0.75rem;
+      color: var(--fs-text-secondary);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 顶部导航 -->
+  <header>
+    <div class="container header-inner">
+      <div class="brand-group">
+        <a href="#" class="brand-logo">
+          <div class="logo-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 2L19.5 12.5L30 16L19.5 19.5L16 30L12.5 19.5L2 16L12.5 12.5L16 2Z" />
+              <circle cx="16" cy="16" r="3.5" stroke-width="1.5" />
+            </svg>
+          </div>
+          <span style="letter-spacing: -0.02em;">FLYSTAR</span>
+          <span class="fs-badge fs-badge-featured" style="font-size: 0.65rem; padding: 0.1rem 0.35rem;">飞心</span>
+        </a>
+
+        <div class="fs-badge" style="gap: 0.4rem; padding: 0.25rem 0.6rem;">
+          <span class="fs-status-dot"></span>
+          <span style="font-family: monospace; font-size: 0.7rem;">99.99% 节点在线</span>
+          <span style="color: var(--fs-border-subtle);">|</span>
+          <span style="font-size: 0.7rem;">逐字节透传</span>
+        </div>
+      </div>
+
+      <nav class="nav-links">
+        <a href="#models">模型广场</a>
+        <a href="#advantages">五大承诺</a>
+        <a href="#architecture">透明架构</a>
+        <a href="#quickstart">极速接入</a>
+        <a href="#billing">透明计费</a>
+        <a href="#faq">常见问题</a>
+      </nav>
+
+      <div class="header-actions">
+        <a href="/sign-in" class="btn-secondary" style="font-size: 0.75rem; padding: 0.35rem 0.75rem;">登录</a>
+        <a href="/dashboard" class="btn-primary" style="font-size: 0.75rem; padding: 0.35rem 0.85rem;">
+          <span>进入控制台</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Hero 首屏 -->
+  <section class="hero-section">
+    <div class="container">
+      <div class="fs-badge" style="gap: 0.4rem; padding: 0.25rem 0.75rem;">
+        <span class="fs-status-dot"></span>
+        <span style="font-family: monospace; font-weight: 600;">FLYSTAR AI GATEWAY</span>
+        <span style="color: var(--fs-border-subtle);">/</span>
+        <span>数据主权优先 · 端到端原生透传</span>
+      </div>
+
+      <h1 class="hero-title">
+        多元模型，<span style="color: var(--fs-accent);">一处调用</span>
+      </h1>
+
+      <p class="hero-sub">数据属于用户，模型忠于选择。</p>
+
+      <p class="hero-desc">
+        <strong>FLYSTAR飞心</strong> 默认不保存聊天记录，不替换你选择的模型。所有调用链路均自主建设与维护——不让你的数据流经任何我们无法负责的环节，也不让你的请求在你看不见的地方被一次次转发。<br>
+        <strong>透明，不是承诺，而是我们的默认方式。</strong>
+      </p>
+
+      <div class="hero-btns">
+        <a href="/dashboard" class="btn-primary">
+          <span>进入控制台</span>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+        </a>
+        <a href="#quickstart" class="btn-secondary">查看接入指南</a>
+        <a href="#models" class="btn-secondary">浏览 42+ 最新模型</a>
+      </div>
+
+      <!-- 4 大核心安全基石盒子 -->
+      <div class="grid-4" style="text-align: left;">
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div style="font-weight: 700; font-size: 0.875rem;">请求只过内存</div>
+          <div style="font-size: 0.75rem; color: var(--fs-text-muted); margin-top: 0.2rem;">不落盘 · 不留存</div>
+          <div style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.5rem; line-height: 1.5;">
+            请求体在内存转发完成后即时销毁，数据库与磁盘中不落任何业务 Prompt 与对话文本。
+          </div>
+        </div>
+
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div style="font-weight: 700; font-size: 0.875rem;">不进模型训练</div>
+          <div style="font-size: 0.75rem; color: var(--fs-text-muted); margin-top: 0.2rem;">Prompt 绝对零训练</div>
+          <div style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.5rem; line-height: 1.5;">
+            上游采用官方商业企业协议通道，保障用户输入不被任何大模型作为预训练或微调语料。
+          </div>
+        </div>
+
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div style="font-weight: 700; font-size: 0.875rem;">原样逐字节透传</div>
+          <div style="font-size: 0.75rem; color: var(--fs-text-muted); margin-top: 0.2rem;">不裁剪 · 不注入</div>
+          <div style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.5rem; line-height: 1.5;">
+            绝不静默注入任何系统前缀提示词，不私自截断上下文，上游输出字节逐帧原样传递给你的客户端。
+          </div>
+        </div>
+
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div style="font-weight: 700; font-size: 0.875rem;">全程传输加密</div>
+          <div style="font-size: 0.75rem; color: var(--fs-text-muted); margin-top: 0.2rem;">TLS 1.3 端到端</div>
+          <div style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.5rem; line-height: 1.5;">
+            客户端到网关、网关到上游均运行于高强度 TLS 加密通道，杜绝中间人劫持与明文窃听风险。
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 核心优势：五大不妥协承诺 -->
+  <section id="advantages" class="section-wrap">
+    <div class="container">
+      <div class="section-header">
+        <span class="fs-badge">CORE COMMITMENTS</span>
+        <h2>为什么选择 FLYSTAR飞心</h2>
+        <p>不妥协的技术底线：不替换模型、不裁剪上下文、不注入隐藏 Prompt，模型忠于选择。</p>
+      </div>
+
+      <div class="grid-3">
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div class="fs-badge" style="font-size: 0.65rem;">保真度 100%</div>
+          <h3 style="margin-top: 0.75rem; font-size: 1rem; font-weight: 700;">模型不替换</h3>
+          <p style="font-size: 0.75rem; color: var(--fs-accent); font-weight: 500; margin-top: 0.2rem;">点名哪个模型，就由哪个模型回答</p>
+          <p style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.5rem; line-height: 1.5;">
+            绝不在高峰期或请求量暴增时悄悄把 Opus 降级为 Haiku，把 GPT-6 降级为轻量模型。发什么模型，上游真实执行的就是什么模型。
+          </p>
+        </div>
+
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div class="fs-badge" style="font-size: 0.65rem;">完整上下文</div>
+          <h3 style="margin-top: 0.75rem; font-size: 1rem; font-weight: 700;">上下文不裁剪</h3>
+          <p style="font-size: 0.75rem; color: var(--fs-accent); font-weight: 500; margin-top: 0.2rem;">长对话完整送达，不做静默切除</p>
+          <p style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.5rem; line-height: 1.5;">
+            支持 128K、200K 乃至 1M 的超长上下文完整送达官方上游。不做自动截断，不做模糊摘要压缩，不丢弃用户的历史长消息。
+          </p>
+        </div>
+
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div class="fs-badge" style="font-size: 0.65rem;">原样透传</div>
+          <h3 style="margin-top: 0.75rem; font-size: 1rem; font-weight: 700;">参数不篡改</h3>
+          <p style="font-size: 0.75rem; color: var(--fs-accent); font-weight: 500; margin-top: 0.2rem;">高级控制参数原汁原味透传</p>
+          <p style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.5rem; line-height: 1.5;">
+            客户端指定的 temperature、top_p、tools、tool_choice、extended_thinking 等高级字段原样透传，网关绝不做任何覆盖或静默改写。
+          </p>
+        </div>
+
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div class="fs-badge" style="font-size: 0.65rem;">零缓存抖动</div>
+          <h3 style="margin-top: 0.75rem; font-size: 1rem; font-weight: 700;">流式不重组</h3>
+          <p style="font-size: 0.75rem; color: var(--fs-accent); font-weight: 500; margin-top: 0.2rem;">SSE 事件逐帧直推，首包即达</p>
+          <p style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.5rem; line-height: 1.5;">
+            收到官方返回的每一个 SSE 帧立即推给客户端，不缓冲整段、不整词合包，首包延迟（TTFT）就是官方机房的首包延迟。
+          </p>
+        </div>
+
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div class="fs-badge" style="font-size: 0.65rem;">真实链路</div>
+          <h3 style="margin-top: 0.75rem; font-size: 1rem; font-weight: 700;">错误不美化</h3>
+          <p style="font-size: 0.75rem; color: var(--fs-accent); font-weight: 500; margin-top: 0.2rem;">排查问题时你看到的就是真相</p>
+          <p style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.5rem; line-height: 1.5;">
+            上游报错原样返回，HTTP 状态码、官方错误代码与详情体完整保留，绝不掩饰、绝不伪造虚假的 200 成功响应。
+          </p>
+        </div>
+
+        <div class="fs-box fs-box-subtle" style="padding: 1.25rem;">
+          <div class="fs-badge fs-badge-featured" style="font-size: 0.65rem;">数据主权绝对优先</div>
+          <h3 style="margin-top: 0.75rem; font-size: 1rem; font-weight: 700;">零留存与归属</h3>
+          <p style="font-size: 0.75rem; color: var(--fs-accent); font-weight: 500; margin-top: 0.2rem;">对话数据属于用户，绝不上云归档</p>
+          <p style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.5rem; line-height: 1.5;">
+            FLYSTAR飞心 坚守极客开发者敬畏之心。我们只负责高可用转发与记账，对话数据绝不进入训练池，也不向任何第三方转售或分享。
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 透明链路架构 -->
+  <section id="architecture" class="section-wrap">
+    <div class="container">
+      <div class="section-header">
+        <span class="fs-badge">TRANSPARENT ARCHITECTURE</span>
+        <h2>一跳直达 · 中间没有转售方</h2>
+        <p>一个字节都不改动。你发送的请求，上游收到的请求，完全一致。</p>
+      </div>
+
+      <div class="fs-box arch-grid">
+        <div class="fs-box-subtle" style="padding: 1rem;">
+          <span style="font-family: monospace; font-size: 0.65rem; color: var(--fs-text-muted);">CLIENT APP</span>
+          <h4 style="font-size: 0.875rem; margin-top: 0.25rem;">你的应用 / 客户端</h4>
+          <p style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.25rem;">Python / Node / cURL / Claude Code</p>
+          <span class="fs-badge" style="margin-top: 0.5rem; font-size: 0.65rem;">BaseURL 改为 FLYSTAR</span>
+        </div>
+
+        <div class="arch-arrow" style="text-align: center; color: var(--fs-accent); font-size: 0.75rem;">
+          <div>TLS 1.3</div>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin: 0.2rem auto;"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+          <div style="font-size: 0.65rem; color: var(--fs-text-muted);">一跳直达</div>
+        </div>
+
+        <div class="fs-box" style="padding: 1.25rem; border-color: var(--fs-accent-border); background-color: var(--fs-accent-bg);">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <div style="display: flex; align-items: center; gap: 0.4rem; font-weight: 700; font-size: 0.8125rem;">
+              <span class="fs-status-dot"></span>
+              FLYSTAR 智能网关
+            </div>
+            <span class="fs-badge fs-badge-featured" style="font-size: 0.65rem;">0 字节持久化</span>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 0.75rem; font-size: 0.7rem;">
+            <div class="fs-box" style="padding: 0.4rem; background: var(--fs-surface);">内存直传销毁</div>
+            <div class="fs-box" style="padding: 0.4rem; background: var(--fs-surface);">模型 100% 保真</div>
+            <div class="fs-box" style="padding: 0.4rem; background: var(--fs-surface);">参数原样透传</div>
+            <div class="fs-box" style="padding: 0.4rem; background: var(--fs-surface);">SSE 逐帧直推</div>
+          </div>
+        </div>
+
+        <div class="arch-arrow" style="text-align: center; color: var(--fs-accent); font-size: 0.75rem;">
+          <div>原厂通道</div>
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin: 0.2rem auto;"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+          <div style="font-size: 0.65rem; color: var(--fs-text-muted);">0 转售层</div>
+        </div>
+
+        <div class="fs-box-subtle" style="padding: 1rem;">
+          <span style="font-family: monospace; font-size: 0.65rem; color: var(--fs-text-muted);">UPSTREAM INFRA</span>
+          <h4 style="font-size: 0.875rem; margin-top: 0.25rem;">官方模型集群</h4>
+          <p style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.25rem;">Anthropic / OpenAI / Google / DeepSeek</p>
+          <span class="fs-badge" style="margin-top: 0.5rem; font-size: 0.65rem; color: #10b981;">企业商业协议</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 42+ 最新模型广场 -->
+  <section id="models" class="section-wrap">
+    <div class="container">
+      <div class="section-header">
+        <span class="fs-badge">MODELS DIRECTORY (42+ MODELS)</span>
+        <h2>FLYSTAR 最新模型广场</h2>
+        <p>实时同步 <strong style="font-family: monospace;">api.flystarglobal.com</strong> 官方模型目录，支持全量官方参数与极速透传。</p>
+      </div>
+
+      <div class="filter-bar">
+        <div class="tab-group" id="vendorTabs">
+          <button class="tab-btn active" onclick="filterVendor('All', this)">全部模型 (42)</button>
+          <button class="tab-btn" onclick="filterVendor('Anthropic', this)">Anthropic Claude</button>
+          <button class="tab-btn" onclick="filterVendor('OpenAI', this)">OpenAI GPT</button>
+          <button class="tab-btn" onclick="filterVendor('xAI', this)">xAI Grok</button>
+          <button class="tab-btn" onclick="filterVendor('Google', this)">Google Gemini</button>
+          <button class="tab-btn" onclick="filterVendor('DeepSeek', this)">DeepSeek</button>
+          <button class="tab-btn" onclick="filterVendor('Domestic', this)">国产精选</button>
+        </div>
+
+        <input
+          type="text"
+          id="modelSearch"
+          class="search-input"
+          placeholder="搜索模型名称或厂商..."
+          oninput="searchModels(this.value)"
+        >
+      </div>
+
+      <div id="modelGrid" class="grid-3">
+        <!-- JS 动态渲染模型卡片 -->
+      </div>
+    </div>
+  </section>
+
+  <!-- 两分钟极速接入 -->
+  <section id="quickstart" class="section-wrap">
+    <div class="container">
+      <div class="section-header">
+        <span class="fs-badge">DEVELOPER QUICKSTART</span>
+        <h2>两分钟极速接入 · 改一行 base_url 就行</h2>
+        <p>其它代码原样保留。全面兼容 OpenAI SDK、Anthropic SDK、Claude Code 及各类主流客户端。</p>
+      </div>
+
+      <div class="fs-box" style="overflow: hidden;">
+        <div style="background-color: var(--fs-surface-subtle); padding: 0.75rem 1rem; border-bottom: 1px solid var(--fs-border); display: flex; justify-content: space-between; align-items: center; flex-wrap: gap;">
+          <div class="tab-group">
+            <button class="tab-btn active" onclick="switchCodeTab('claude', this)">Claude Code</button>
+            <button class="tab-btn" onclick="switchCodeTab('python', this)">OpenAI / Python SDK</button>
+            <button class="tab-btn" onclick="switchCodeTab('curl', this)">cURL / REST API</button>
+          </div>
+          <button class="btn-secondary" onclick="copyCurrentCode()" style="font-size: 0.7rem; padding: 0.25rem 0.6rem;">
+            <span id="copyFeedback">复制代码</span>
+          </button>
+        </div>
+
+        <div class="code-container" style="border: none; border-radius: 0;">
+          <pre id="codeDisplay" class="code-pre"></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 透明计费 -->
+  <section id="billing" class="section-wrap">
+    <div class="container">
+      <div class="section-header">
+        <span class="fs-badge">TRANSPARENT BILLING</span>
+        <h2>透明计费 · 用多少，付多少</h2>
+        <p>按 Token 实时扣费，无月费、无强制套餐、无最低消费。价格随官方上游原样透传，不叠加任何倒卖层加价。</p>
+      </div>
+
+      <div class="grid-4">
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div class="fs-badge" style="font-size: 0.65rem;">实报实销</div>
+          <h4 style="margin-top: 0.5rem; font-size: 0.875rem;">输入 / 输出 分开计价</h4>
+          <p style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.4rem; line-height: 1.5;">
+            不按“次”含糊收费。输入与输出各自按实际 Token 数精准结算，短 Prompt 不会被迫承担过高单次固定费用。
+          </p>
+        </div>
+
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div class="fs-badge" style="font-size: 0.65rem;">降本优化</div>
+          <h4 style="margin-top: 0.5rem; font-size: 0.875rem;">缓存读写单独定价</h4>
+          <p style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.4rem; line-height: 1.5;">
+            原生支持 Prompt Cache 特性。缓存写入与命中读取分别计费，高频重复前缀调用可节省高达 90% 的上下文成本。
+          </p>
+        </div>
+
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div class="fs-badge" style="font-size: 0.65rem;">透明倍率</div>
+          <h4 style="margin-top: 0.5rem; font-size: 0.875rem;">分组倍率全公开</h4>
+          <p style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.4rem; line-height: 1.5;">
+            模型所属分组与倍率透明标注，无隐藏加价系数，不存在任何暗地里拔高倍率的潜规则。
+          </p>
+        </div>
+
+        <div class="fs-box" style="padding: 1.25rem;">
+          <div class="fs-badge" style="font-size: 0.65rem;">隐私安全</div>
+          <h4 style="margin-top: 0.5rem; font-size: 0.875rem;">账单只含必要元数据</h4>
+          <p style="font-size: 0.75rem; color: var(--fs-text-secondary); margin-top: 0.4rem; line-height: 1.5;">
+            消费日志仅记录 Token 消耗数、模型名与调用耗时，绝不记录请求体与响应正文，账单本身杜绝任何数据泄露风险。
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 常见问题 FAQ -->
+  <section id="faq" class="section-wrap">
+    <div class="container" style="max-width: 800px;">
+      <div class="section-header">
+        <span class="fs-badge">FREQUENTLY ASKED QUESTIONS</span>
+        <h2>常见问题解答</h2>
+        <p>了解关于接口协议、计费机制、数据主权与客户端接入的常见解答。</p>
+      </div>
+
+      <div class="faq-list">
+        <div class="faq-item">
+          <button class="faq-q" onclick="toggleFaq(this)">
+            <span>什么是 FLYSTAR飞心？</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="faq-a">
+            FLYSTAR飞心 是面向全球开发者与企业的高性能 AI 模型网关，提供高可用、超低延迟的多模型统一 API 接入服务。通过单个 API Key 与规范化协议，即可无缝调用全球 42+ 款顶尖主流大语言模型与多模态模型。
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button class="faq-q" onclick="toggleFaq(this)">
+            <span>FLYSTAR飞心 支持哪些大模型？</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="faq-a" style="display: none;">
+            全面覆盖 Anthropic Claude（Opus 5.5、Sonnet 5.5、Haiku 4.5、Fable）、OpenAI（GPT-6.1-sol、GPT-6、GPT-5.6、DALL-E 图像生成、向量嵌入）、xAI Grok（Grok-4.7、Grok-4.6）、Google Gemini（Gemini 4 Argon、Gemini 3.8 Flash 百万上下文）、DeepSeek（V4 Pro、V4.1 Flash）、智谱 GLM 与字节豆包 SeaDance。所有模型均提供原生能力支持。
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button class="faq-q" onclick="toggleFaq(this)">
+            <span>价格是如何计算的？有月租或固定订阅吗？</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="faq-a" style="display: none;">
+            完全按量计费，无月费、无定期订阅费、无强制最低消费门槛。输入与输出 Token 实报实销，原生支持 Prompt Cache 降本。充值余额永久有效，每一笔请求明细均可在控制台可溯可查。
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button class="faq-q" onclick="toggleFaq(this)">
+            <span>如何将我的应用接入 FLYSTAR飞心？</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="faq-a" style="display: none;">
+            仅需三步：1) 注册并登录 FLYSTAR飞心；2) 在控制台的“令牌管理”中创建 API Key；3) 将代码或客户端中的 base_url 改为 https://api.flystarglobal.com/v1。原生兼容官方 OpenAI SDK 与 Anthropic SDK，无需重写任何业务代码。
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button class="faq-q" onclick="toggleFaq(this)">
+            <span>支持 Claude Code、Cursor、Cline 等代码助手吗？</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="faq-a" style="display: none;">
+            完全支持。FLYSTAR飞心 针对代码助手进行了专门优化，完美兼容 Claude Code 的 Extended Thinking（深度思考推理）、Tool Use（工具调用）与系统级 Prompt Cache。配置对应环境变量后即可一键启动。
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button class="faq-q" onclick="toggleFaq(this)">
+            <span>我的业务数据和代码安全吗？会不会被截留或训练？</span>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div class="faq-a" style="display: none;">
+            绝对安全。FLYSTAR飞心 严格遵守零日志留存策略。请求内容与回复流仅在内存中逐帧透传，处理完毕即刻释放，绝不写入任何数据库或磁盘文件。上游采用商业级企业通道，承诺用户输入绝不被用于任何模型训练或微调。
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CTA 横幅 -->
+  <section class="section-wrap" style="background-color: var(--fs-surface-subtle); text-align: center;">
+    <div class="container" style="max-width: 700px;">
+      <div class="fs-box" style="padding: 2.5rem 1.5rem;">
+        <span class="fs-badge fs-badge-featured" style="margin-bottom: 0.75rem;">极速起步 · 开箱即用</span>
+        <h2 style="font-size: 1.75rem; font-weight: 800;">准备好开始构建你的 AI 应用了吗？</h2>
+        <p style="font-size: 0.8125rem; color: var(--fs-text-secondary); margin-top: 0.75rem;">
+          注册即可创建 API 令牌 · 一行代码切换 Base URL · 按 Token 计费，无月费无门槛。<br>
+          数据主权优先，模型忠于选择。
+        </p>
+
+        <div class="hero-btns" style="margin-top: 1.5rem;">
+          <a href="/dashboard" class="btn-primary">进入控制台</a>
+          <a href="/sign-up" class="btn-secondary">免费注册账号</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 页脚 -->
+  <footer>
+    <div class="container">
+      <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 1.5rem; margin-bottom: 2rem;">
+        <div>
+          <div style="font-weight: 700; font-size: 1rem; color: var(--fs-text-primary);">FLYSTAR 飞心</div>
+          <div style="margin-top: 0.4rem; max-width: 360px; line-height: 1.6;">
+            统一 AI 模型网关 · 透明转发 · 按 Token 计费。<br>
+            自主建设与维护全链路网关，坚守零留存与数据主权底线。
+          </div>
+        </div>
+
+        <div>
+          <div style="font-weight: 700; color: var(--fs-text-primary); margin-bottom: 0.5rem;">快速链接</div>
+          <div style="display: flex; flex-direction: column; gap: 0.35rem;">
+            <a href="/dashboard">进入控制台</a>
+            <a href="#models">42+ 最新模型广场</a>
+            <a href="#quickstart">极速接入指南</a>
+            <a href="#faq">常见问题解答</a>
+          </div>
+        </div>
+      </div>
+
+      <div style="border-top: 1px solid var(--fs-border); padding-top: 1.5rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; font-size: 0.7rem; color: var(--fs-text-muted);">
+        <div>免责声明：FLYSTAR飞心 与 OpenAI、Anthropic、Google 等任何大模型厂商均无隶属或代理关系，商标归各自所有者所有。</div>
+        <div>© 2026 FLYSTAR飞心 (flystarglobal.com) · 保留所有权利</div>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    const modelsData = [{"name":"claude-opus-5-5","vendor":"Anthropic","vendorLabel":"Anthropic","tags":["顶尖推理","复杂代码","200K"],"pricingDesc":"分级计费 · 原生 Prompt Cache 优惠","endpoints":["anthropic","openai"],"groups":["claude","default"],"contextWindow":"200K"},{"name":"claude-opus-5","vendor":"Anthropic","vendorLabel":"Anthropic","tags":["深度思考","长文创作","200K"],"pricingDesc":"分级计费 · 原生 Prompt Cache 优惠","endpoints":["anthropic","openai"],"groups":["claude","default"],"contextWindow":"200K"},{"name":"claude-sonnet-5-5","vendor":"Anthropic","vendorLabel":"Anthropic","tags":["全能主力","极速编程","200K"],"pricingDesc":"输入 $3.00 / 输出 $15.00 (每M)","endpoints":["anthropic","openai"],"groups":["claude","default"],"contextWindow":"200K"},{"name":"claude-sonnet-5","vendor":"Anthropic","vendorLabel":"Anthropic","tags":["高性价比","多模态视觉","200K"],"pricingDesc":"分级计费 · 支持 Tool Use","endpoints":["anthropic","openai"],"groups":["claude","default"],"contextWindow":"200K"},{"name":"claude-haiku-4-5","vendor":"Anthropic","vendorLabel":"Anthropic","tags":["毫秒级响应","轻量高频","200K"],"pricingDesc":"输入 $0.50 / 输出 $2.50 (每M)","endpoints":["anthropic","openai"],"groups":["claude","claude特惠","default"],"contextWindow":"200K"},{"name":"claude-fable-5-1","vendor":"Anthropic","vendorLabel":"Anthropic","tags":["拟真多轮","长程记忆","200K"],"pricingDesc":"分级计费 · 原生透传","endpoints":["anthropic","openai"],"groups":["claude","default"],"contextWindow":"200K"},{"name":"claude-fable-5","vendor":"Anthropic","vendorLabel":"Anthropic","tags":["情感交互","角色模拟","200K"],"pricingDesc":"分级计费 · 原生透传","endpoints":["anthropic","openai"],"groups":["claude","default"],"contextWindow":"200K"},{"name":"gpt-6.1-sol","vendor":"OpenAI","vendorLabel":"OpenAI","tags":["新一代顶尖","数学代码推理","128K"],"pricingDesc":"按 Token 实报实销 · 官方直连","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"gpt-6-sol","vendor":"OpenAI","vendorLabel":"OpenAI","tags":["高级推理","多步骤规划","128K"],"pricingDesc":"按 Token 实报实销 · 官方直连","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"gpt-6-luna","vendor":"OpenAI","vendorLabel":"OpenAI","tags":["敏捷对话","高吞吐","128K"],"pricingDesc":"按 Token 实报实销 · 极低延迟","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"gpt-6-astra","vendor":"OpenAI","vendorLabel":"OpenAI","tags":["多模态融合","图文音解析","128K"],"pricingDesc":"按 Token 实报实销 · 多模态直连","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"gpt-5.6-sol","vendor":"OpenAI","vendorLabel":"OpenAI","tags":["成熟稳定","复杂业务链路","128K"],"pricingDesc":"基准倍率 37.5 · 实报实销","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"gpt-5.6-luna","vendor":"OpenAI","vendorLabel":"OpenAI","tags":["高性价比","日常问答开发","128K"],"pricingDesc":"基准倍率 37.5 · 实报实销","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"gpt-5.6-terra","vendor":"OpenAI","vendorLabel":"OpenAI","tags":["超长文分析","知识库检索","128K"],"pricingDesc":"基准倍率 37.5 · 实报实销","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"gpt-5.5","vendor":"OpenAI","vendorLabel":"OpenAI","tags":["标准通用","兼容生态","128K"],"pricingDesc":"基准倍率 37.5 · 实报实销","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"gpt-image-2.5-sunburst","vendor":"OpenAI","vendorLabel":"OpenAI","tags":["图像生成","高保真渲染","DALL-E"],"pricingDesc":"按张计价 · 原生透传","endpoints":["openai"],"groups":["default"],"contextWindow":"N/A"},{"name":"gpt-image-2.5-flare","vendor":"OpenAI","vendorLabel":"OpenAI","tags":["快速出图","概念设计","DALL-E"],"pricingDesc":"按张计价 · 原生透传","endpoints":["openai"],"groups":["default"],"contextWindow":"N/A"},{"name":"gpt-image-2","vendor":"OpenAI","vendorLabel":"OpenAI","tags":["经典绘画","通用绘图","DALL-E"],"pricingDesc":"按张计价 · 原生透传","endpoints":["openai"],"groups":["default"],"contextWindow":"N/A"},{"name":"text-embedding-3-large","vendor":"OpenAI","vendorLabel":"OpenAI","tags":["文本向量","高精度语义","RAG首选"],"pricingDesc":"超低 Token 费率 · 向量直连","endpoints":["openai"],"groups":["default"],"contextWindow":"8K"},{"name":"grok-4.7","vendor":"xAI","vendorLabel":"xAI","tags":["旗舰推理","实时互联网知识","128K"],"pricingDesc":"阶梯表达式计费 · 官方直达","endpoints":["openai"],"groups":["grok","default"],"contextWindow":"128K"},{"name":"grok-4.6","vendor":"xAI","vendorLabel":"xAI","tags":["深度分析","无审查真实回答","128K"],"pricingDesc":"阶梯表达式计费 · 官方直达","endpoints":["openai"],"groups":["grok","default"],"contextWindow":"128K"},{"name":"grok-4.5","vendor":"xAI","vendorLabel":"xAI","tags":["敏捷通用","幽默敏锐","128K"],"pricingDesc":"阶梯表达式计费 · 官方直达","endpoints":["openai"],"groups":["grok","default"],"contextWindow":"128K"},{"name":"grok-4.3","vendor":"xAI","vendorLabel":"xAI","tags":["标准版","长文本支持","200K"],"pricingDesc":"输入 $1.25 / 输出 $2.5 (<=200K)","endpoints":["openai"],"groups":["default","grok"],"contextWindow":"200K"},{"name":"grok-4.3-search","vendor":"xAI","vendorLabel":"xAI","tags":["实时联网","新闻溯源","200K"],"pricingDesc":"输入 $1.25 / 输出 $2.5 (<=200K)","endpoints":["openai"],"groups":["grok","default"],"contextWindow":"200K"},{"name":"gemini-4-argon","vendor":"Google","vendorLabel":"Google","tags":["次世代推理","1M超大上下文","超长音频视频"],"pricingDesc":"百万上下文 · 分段阶梯计费","endpoints":["openai"],"groups":["default"],"contextWindow":"1M"},{"name":"gemini-3.8-flash","vendor":"Google","vendorLabel":"Google","tags":["极速响应","海量并发","1M"],"pricingDesc":"极致性价比 · 极低 Token 单价","endpoints":["openai"],"groups":["default"],"contextWindow":"1M"},{"name":"gemini-nano-banana-2.1","vendor":"Google","vendorLabel":"Google","tags":["超轻量级","边缘部署适配","32K"],"pricingDesc":"极低成本 · 高吞吐首选","endpoints":["openai"],"groups":["default"],"contextWindow":"32K"},{"name":"deepseek-v4-pro","vendor":"DeepSeek","vendorLabel":"DeepSeek","tags":["深度思维链","代码攻坚","64K"],"pricingDesc":"国货之光 · 极高性价比","endpoints":["openai"],"groups":["default"],"contextWindow":"64K"},{"name":"deepseek-v4.1-flash","vendor":"DeepSeek","vendorLabel":"DeepSeek","tags":["毫秒吐字","高并发吞吐","64K"],"pricingDesc":"极速推理 · 超低延迟透传","endpoints":["openai"],"groups":["default"],"contextWindow":"64K"},{"name":"deepseek-v4-flash","vendor":"DeepSeek","vendorLabel":"DeepSeek","tags":["极速轻量","知识问答","64K"],"pricingDesc":"超低成本 · 原生接口","endpoints":["default"],"groups":["default"],"contextWindow":"64K"},{"name":"glm-5.3","vendor":"Zhipu","vendorLabel":"智谱 AI","tags":["国产旗舰","复杂中文语境","128K"],"pricingDesc":"官方原生链路 · 实报实销","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"glm-5.3-flash","vendor":"Zhipu","vendorLabel":"智谱 AI","tags":["免费/低成本","高速并发","128K"],"pricingDesc":"超低成本 · 高速透传","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"doubao-seed-2-1-pro","vendor":"ByteDance","vendorLabel":"火山引擎","tags":["豆包旗舰","商业场景深耕","128K"],"pricingDesc":"火山引擎原厂通道 · 极速直达","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"doubao-seed-2-1-turbo","vendor":"ByteDance","vendorLabel":"火山引擎","tags":["加速吞吐","大规模文本处理","128K"],"pricingDesc":"高并发低单价 · 稳定可用","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"doubao-seedance-2-5-260628","vendor":"ByteDance","vendorLabel":"火山引擎","tags":["SeaDance","视频理解与生成","多模态"],"pricingDesc":"多模态专用费率 · 按规结算","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"doubao-seedance-2-0-260128","vendor":"ByteDance","vendorLabel":"火山引擎","tags":["SeaDance","视听多模态交互","多模态"],"pricingDesc":"多模态专用费率 · 按规结算","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"doubao-seedance-2-0-fast-260128","vendor":"ByteDance","vendorLabel":"火山引擎","tags":["SeaDance极速","流式实时视听","多模态"],"pricingDesc":"低延迟通道 · 原生直连","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"doubao-seedance-2-0-mini-260615","vendor":"ByteDance","vendorLabel":"火山引擎","tags":["SeaDance轻量","高频短视频处理","多模态"],"pricingDesc":"极低成本 · 原生直连","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"},{"name":"kimi-k3","vendor":"Other","vendorLabel":"月之暗面","tags":["超长文解读","金融法律分析","200K"],"pricingDesc":"官方直达链路 · 逐字计费","endpoints":["openai"],"groups":["default"],"contextWindow":"200K"},{"name":"mimo-v2.6-pro","vendor":"Other","vendorLabel":"小米 MIMO","tags":["端侧指令","智能硬件互联","64K"],"pricingDesc":"官方原生通道 · 实报实销","endpoints":["openai"],"groups":["default"],"contextWindow":"64K"},{"name":"mimo-v2.6-flash","vendor":"Other","vendorLabel":"小米 MIMO","tags":["轻快响应","IoT 敏捷交互","64K"],"pricingDesc":"超低延迟通道 · 原生透传","endpoints":["openai"],"groups":["default"],"contextWindow":"64K"},{"name":"codex-auto-review","vendor":"Other","vendorLabel":"开发者工具","tags":["自动化代码审查","Diff 检测","DevOps"],"pricingDesc":"专有审查模型 · 实报实销","endpoints":["openai"],"groups":["default"],"contextWindow":"128K"}];
+
+    let currentVendor = 'All';
+    let currentSearch = '';
+
+    function renderModels() {
+      const grid = document.getElementById('modelGrid');
+      grid.innerHTML = '';
+
+      const filtered = modelsData.filter(m => {
+        if (currentVendor === 'Domestic') {
+          if (!['Zhipu', 'ByteDance', 'Other'].includes(m.vendor)) return false;
+        } else if (currentVendor !== 'All' && m.vendor !== currentVendor) {
+          return false;
+        }
+
+        if (currentSearch.trim()) {
+          const q = currentSearch.toLowerCase().trim();
+          return m.name.toLowerCase().includes(q) ||
+                 m.vendorLabel.toLowerCase().includes(q) ||
+                 m.tags.some(t => t.toLowerCase().includes(q));
+        }
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        grid.innerHTML = '<div class="fs-box" style="grid-column: 1/-1; padding: 2rem; text-align: center; color: var(--fs-text-muted);">未找到匹配的模型</div>';
+        return;
+      }
+
+      filtered.forEach(m => {
+        const card = document.createElement('div');
+        card.className = 'fs-box';
+        card.style.padding = '1rem';
+        card.style.display = 'flex';
+        card.style.flexDirection = 'column';
+        card.style.justifyContent = 'space-between';
+
+        const tagsHtml = m.tags.map(t => '<span class="fs-badge" style="font-size: 0.65rem;">' + t + '</span>').join(' ');
+
+        card.innerHTML = `
+          <div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span style="font-size: 0.7rem; font-family: monospace; color: var(--fs-text-muted); text-transform: uppercase;">${m.vendorLabel}</span>
+              <button onclick="copyModel('${m.name}', this)" style="border: 1px solid var(--fs-border); background: var(--fs-surface-subtle); border-radius: 0.25rem; font-size: 0.65rem; padding: 0.15rem 0.4rem; cursor: pointer; color: var(--fs-text-secondary);">复制名称</button>
+            </div>
+            <div style="font-weight: 700; font-family: monospace; font-size: 0.875rem; margin-top: 0.4rem; word-break: break-all;">${m.name}</div>
+            <div style="margin-top: 0.5rem; display: flex; flex-wrap: wrap; gap: 0.25rem;">${tagsHtml}</div>
+          </div>
+          <div style="margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--fs-border); display: flex; justify-content: space-between; font-size: 0.7rem;">
+            <span style="color: var(--fs-text-secondary); max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${m.pricingDesc}</span>
+            <span style="color: var(--fs-accent); font-family: monospace; font-weight: 600;">${m.endpoints.join('/')}</span>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    function filterVendor(vendor, btn) {
+      currentVendor = vendor;
+      document.querySelectorAll('#vendorTabs .tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderModels();
+    }
+
+    function searchModels(val) {
+      currentSearch = val;
+      renderModels();
+    }
+
+    function copyModel(name, btn) {
+      navigator.clipboard.writeText(name);
+      const original = btn.innerText;
+      btn.innerText = '已复制';
+      btn.style.color = '#10b981';
+      setTimeout(() => {
+        btn.innerText = original;
+        btn.style.color = '';
+      }, 1500);
+    }
+
+    // 代码高亮与切换
+    const snippets = {
+      claude: 'export ANTHROPIC_BASE_URL="https://api.flystarglobal.com"\nexport ANTHROPIC_API_KEY="sk-your-flystar-key"\n\n# 启动 Claude Code\nclaude',
+      python: 'from openai import OpenAI\n\nclient = OpenAI(\n    base_url="https://api.flystarglobal.com/v1",\n    api_key="sk-your-flystar-key",\n)\n\nresponse = client.chat.completions.create(\n    model="claude-sonnet-5-5",\n    messages=[{"role": "user", "content": "你好"}],\n    stream=True,\n)\nfor chunk in response:\n    print(chunk.choices[0].delta.content or "", end="")',
+      curl: 'curl https://api.flystarglobal.com/v1/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer sk-your-flystar-key" \\\n  -d \'{\n    "model": "claude-opus-5-5",\n    "messages": [{"role": "user", "content": "你好"}],\n    "stream": false\n  }\''
+    };
+    let currentCodeKey = 'claude';
+
+    function switchCodeTab(key, btn) {
+      currentCodeKey = key;
+      document.querySelectorAll('#quickstart .tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('codeDisplay').innerText = snippets[key];
+    }
+
+    function copyCurrentCode() {
+      navigator.clipboard.writeText(snippets[currentCodeKey]);
+      const fb = document.getElementById('copyFeedback');
+      fb.innerText = '已复制成功！';
+      setTimeout(() => { fb.innerText = '复制代码'; }, 1500);
+    }
+
+    function toggleFaq(btn) {
+      const ans = btn.nextElementSibling;
+      const isHidden = ans.style.display === 'none';
+      ans.style.display = isHidden ? 'block' : 'none';
+      const icon = btn.querySelector('svg');
+      if (icon) {
+        icon.style.transform = isHidden ? 'rotate(180deg)' : '';
+      }
+    }
+
+    // 初始化
+    renderModels();
+    document.getElementById('codeDisplay').innerText = snippets.claude;
+  </script>
+</body>
+</html>

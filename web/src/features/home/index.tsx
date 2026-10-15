@@ -1,40 +1,28 @@
-/*
-Copyright (C) 2023-2026 QuantumNous
-
-This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as
-published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-GNU Affero General Public License for more details.
-
-You should have received a copy of the GNU Affero General Public License
-along with this program. If not, see <https://www.gnu.org/licenses/>.
-
-For commercial licensing, please contact support@quantumnous.com
-*/
-import { useCallback, useEffect, useRef } from 'react'
+import React, { useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { PublicLayout } from '@/components/layout'
-import { Footer } from '@/components/layout/components/footer'
 import { RichContent } from '@/components/rich-content'
 import { useTheme } from '@/context/theme-provider'
 import { isLikelyHtml } from '@/lib/content-format'
-import { useAuthStore } from '@/stores/auth-store'
 
-import { CTA, Features, Hero, HowItWorks, Stats } from './components'
+import { FlystarHeader } from './components/flystar-header'
+import { FlystarHero } from './components/flystar-hero'
+import { FlystarArchitecture } from './components/flystar-architecture'
+import { FlystarAdvantages } from './components/flystar-advantages'
+import { FlystarModelCatalog } from './components/flystar-model-catalog'
+import { FlystarQuickstart } from './components/flystar-quickstart'
+import { FlystarBilling } from './components/flystar-billing'
+import { FlystarFAQ } from './components/flystar-faq'
+import { FlystarCTA } from './components/flystar-cta'
+import { FlystarFooter } from './components/flystar-footer'
 import { useHomePageContent } from './hooks'
+
+import './flystar-home.css'
 
 export function Home() {
   const { i18n, t } = useTranslation()
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const { resolvedTheme } = useTheme()
-  const { auth } = useAuthStore()
-  const isAuthenticated = !!auth.user
   const { content, isLoaded, isUrl } = useHomePageContent()
 
   const syncIframePreferences = useCallback(() => {
@@ -60,26 +48,17 @@ export function Home() {
 
   if (!isLoaded) {
     return (
-      <PublicLayout showMainContainer={false}>
-        <main className='flex min-h-screen items-center justify-center'>
-          <div className='text-muted-foreground'>{t('Loading...')}</div>
-        </main>
-      </PublicLayout>
+      <div className='flystar-home-root min-h-screen bg-[var(--fs-bg)] flex items-center justify-center text-sm text-[var(--fs-text-muted)]'>
+        {t('Loading...')}
+      </div>
     )
   }
 
+  // 若管理员在系统后台明确配置了自定义外部 URL 或 HTML，则保持兼容
   if (content) {
     if (isUrl) {
       return (
-        <PublicLayout showMainContainer={false}>
-          {/*
-            allow-top-navigation-by-user-activation: the custom home page URL is
-            admin-configured (trusted); this lets its target="_top" nav/menu links
-            navigate the top-level window on user click. The default sandbox blocks
-            this on desktop, while some mobile browsers allow it via allow-popups,
-            causing inconsistent behavior. This token only permits user-activated
-            top-level navigation and does NOT grant same-origin access.
-          */}
+        <div className='flystar-home-root min-h-screen bg-[var(--fs-bg)]'>
           <iframe
             ref={iframeRef}
             src={content}
@@ -88,7 +67,7 @@ export function Home() {
             sandbox='allow-forms allow-popups allow-popups-to-escape-sandbox allow-scripts allow-top-navigation-by-user-activation'
             onLoad={syncIframePreferences}
           />
-        </PublicLayout>
+        </div>
       )
     }
 
@@ -96,19 +75,19 @@ export function Home() {
 
     if (contentIsHtml) {
       return (
-        <PublicLayout showMainContainer={false}>
+        <div className='flystar-home-root min-h-screen bg-[var(--fs-bg)]'>
           <RichContent
             mode='html'
             htmlVariant='isolated'
             content={content}
             className='custom-home-content'
           />
-        </PublicLayout>
+        </div>
       )
     }
 
     return (
-      <PublicLayout>
+      <div className='flystar-home-root min-h-screen bg-[var(--fs-bg)]'>
         <div className='mx-auto max-w-6xl px-4 py-8'>
           <RichContent
             mode='markdown'
@@ -116,18 +95,25 @@ export function Home() {
             className='custom-home-content'
           />
         </div>
-      </PublicLayout>
+      </div>
     )
   }
 
+  // 默认渲染全新的 FLYSTAR 飞心 独立首页
   return (
-    <PublicLayout showMainContainer={false}>
-      <Hero isAuthenticated={isAuthenticated} />
-      <Stats />
-      <Features />
-      <HowItWorks />
-      <CTA isAuthenticated={isAuthenticated} />
-      <Footer />
-    </PublicLayout>
+    <div className='flystar-home-root min-h-screen bg-[var(--fs-bg)] text-[var(--fs-text-primary)] flex flex-col font-sans selection:bg-[var(--fs-accent-bg)] selection:text-[var(--fs-accent)]'>
+      <FlystarHeader />
+      <main className='flex-1'>
+        <FlystarHero />
+        <FlystarAdvantages />
+        <FlystarArchitecture />
+        <FlystarModelCatalog />
+        <FlystarQuickstart />
+        <FlystarBilling />
+        <FlystarFAQ />
+        <FlystarCTA />
+      </main>
+      <FlystarFooter />
+    </div>
   )
 }
