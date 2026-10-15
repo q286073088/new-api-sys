@@ -357,11 +357,11 @@ print(res.content)</code></pre>
             <label class="calc-label" for="calcModelSelect">选择目标大模型</label>
             <div class="select-wrapper">
               <select class="calc-select" id="calcModelSelect">
-                <!-- 真实官方模型价格系数与折扣：模型名称纯净显示，折扣在结果价格中核算 -->
+                <!-- 真实线上模型价格系数与折扣：直接按人民币结算，无汇率折算 -->
                 <option value="deepseek-v4.1-flash" data-discount="0.6" data-label="6折特惠" data-hit="0.024" data-miss="0.60" data-out="2.40" data-orighit="0.04" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
-                <option value="claude-opus-5-5" data-discount="0.4" data-label="4折特惠" data-hit="0.584" data-miss="11.68" data-out="58.40" data-orighit="1.46" data-origmiss="29.20" data-origout="146.00">claude-opus-5-5</option>
-                <option value="gpt-6-astra" data-discount="0.3" data-label="3折特惠" data-hit="2.19" data-miss="21.90" data-out="109.50" data-orighit="7.30" data-origmiss="73.00" data-origout="365.00">gpt-6-astra</option>
-                <option value="gpt-6.1-sol" data-discount="0.3" data-label="3折特惠" data-hit="0.219" data-miss="4.38" data-out="21.90" data-orighit="0.73" data-origmiss="14.60" data-origout="73.00">gpt-6.1-sol</option>
+                <option value="claude-opus-5-5" data-discount="0.4" data-label="4折特惠" data-hit="0.08" data-miss="1.60" data-out="8.00" data-orighit="0.20" data-origmiss="4.00" data-origout="20.00">claude-opus-5-5</option>
+                <option value="gpt-6-astra" data-discount="0.3" data-label="3折特惠" data-hit="0.30" data-miss="3.00" data-out="15.00" data-orighit="1.00" data-origmiss="10.00" data-origout="50.00">gpt-6-astra</option>
+                <option value="gpt-6.1-sol" data-discount="0.3" data-label="3折特惠" data-hit="0.03" data-miss="0.60" data-out="3.00" data-orighit="0.10" data-origmiss="2.00" data-origout="10.00">gpt-6.1-sol</option>
               </select>
             </div>
           </div>
