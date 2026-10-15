@@ -354,15 +354,14 @@ print(res.content)</code></pre>
       <div class="calculator-box">
         <div class="calc-inputs-col">
           <div class="calc-field">
-            <label class="calc-label" for="calcModelSelect">选择目标大模型</label>
+            <label class="calc-label" for="calcModelSelect">选择目标大模型与专属折扣</label>
             <div class="select-wrapper">
               <select class="calc-select" id="calcModelSelect">
-                <!-- 预置实测主流模型与实际缓存费率 -->
-                <option value="deepseek-v4-flash" data-hit="0.08" data-miss="0.80" data-out="3.20" selected>deepseek-v4.1-flash（低谷特惠，极速爆款）</option>
-                <option value="claude-haiku-4-5" data-hit="0.25" data-miss="1.80" data-out="8.00">claude-haiku-4-5（极速高智商主力）</option>
-                <option value="claude-sonnet-5" data-hit="1.20" data-miss="12.00" data-out="48.00">claude-sonnet-5（代码与全能旗舰）</option>
-                <option value="gpt-6-luna" data-hit="0.60" data-miss="6.00" data-out="24.00">gpt-6-luna（长文本深度思考）</option>
-                <option value="gemini-3.8-flash" data-hit="0.10" data-miss="1.00" data-out="4.00">gemini-3.8-flash（超低延迟多模态）</option>
+                <!-- 用户指定四大主力模型与折扣 -->
+                <option value="deepseek-v4.1-flash" data-discount="0.6" data-label="6折特惠" data-hit="0.08" data-miss="0.80" data-out="3.20" data-orighit="0.133" data-origmiss="1.33" data-origout="5.33" selected>deepseek-v4.1-flash（飞心 6折特惠 · 极速高通量）</option>
+                <option value="claude-opus-5-5" data-discount="0.4" data-label="4折特惠" data-hit="4.32" data-miss="43.20" data-out="21.60" data-orighit="10.80" data-origmiss="108.00" data-origout="54.00">claude-opus-5-5（飞心 4折特惠 · 顶尖智力超大模型）</option>
+                <option value="gpt-6-astra" data-discount="0.3" data-label="3折特惠" data-hit="2.70" data-miss="5.40" data-out="2.10" data-orighit="9.00" data-origmiss="18.00" data-origout="7.00">gpt-6-astra（飞心 3折特惠 · 新一代全能主力）</option>
+                <option value="gpt-6.1-sol" data-discount="0.3" data-label="3折特惠" data-hit="5.40" data-miss="10.80" data-out="4.20" data-orighit="18.00" data-origmiss="36.00" data-origout="14.00">gpt-6.1-sol（飞心 3折特惠 · 深度推理旗舰）</option>
               </select>
             </div>
           </div>
@@ -370,16 +369,16 @@ print(res.content)</code></pre>
           <div class="calc-field">
             <div class="slider-label-row">
               <label class="calc-label" for="calcTokensSlider">预计 Token 消耗总量</label>
-              <span class="slider-display" id="tokenDisplay">60,000,000 Tokens (60M)</span>
+              <span class="slider-display" id="tokenDisplay">100,000,000 Tokens (1 亿 / 100M)</span>
             </div>
-            <!-- 默认 60M Token，正好对应 10 块钱跑 6000 万的实测区间 -->
-            <input type="range" class="calc-slider" id="calcTokensSlider" min="10" max="200" value="60" step="5">
+            <!-- 按 1 亿 Token (100M) 为基准测算 -->
+            <input type="range" class="calc-slider" id="calcTokensSlider" min="10" max="500" value="100" step="10">
             <div class="slider-ticks">
               <span>10M</span>
-              <span>60M (高频实测)</span>
-              <span>100M</span>
-              <span>150M</span>
-              <span>200M</span>
+              <span>50M</span>
+              <span>100M (1 亿基准)</span>
+              <span>300M</span>
+              <span>500M</span>
             </div>
           </div>
 
@@ -406,31 +405,31 @@ print(res.content)</code></pre>
           <div class="result-card">
             <div class="result-card-header">
               <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag" id="saveTag">立省 78%</span>
+              <span class="save-tag" id="saveTag">6折特惠 · 叠加缓存立省 85%</span>
             </div>
 
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val" id="calcResultPrice">10.60</span>
-              <span class="price-sub">实际预估</span>
+              <span class="price-val" id="calcResultPrice">17.72</span>
+              <span class="price-sub">折后实付</span>
             </div>
 
             <div class="result-breakdown">
               <div class="breakdown-row">
                 <span>缓存命中输入 (76.5% Hit):</span>
-                <span id="breakdownHit">¥3.67 (45.9M Tokens)</span>
+                <span id="breakdownHit">¥6.12 (76.5M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>未命中首次输入 (8.5% Miss):</span>
-                <span id="breakdownMiss">¥4.08 (5.1M Tokens)</span>
+                <span id="breakdownMiss">¥6.80 (8.5M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>模型输出回复 (15.0% Out):</span>
-                <span id="breakdownOut">¥2.88 (9.0M Tokens)</span>
+                <span id="breakdownOut">¥4.80 (15.0M Tokens)</span>
               </div>
               <div class="breakdown-row highlight">
-                <span>无缓存原价对照：</span>
-                <span id="breakdownOriginal" class="strikethrough">约 ¥49.20</span>
+                <span>无缓存无折扣原价：</span>
+                <span id="breakdownOriginal" class="strikethrough">约 ¥121.00</span>
               </div>
             </div>
 
@@ -640,11 +639,10 @@ print(res.content)</code></pre>
         <div class="footer-links-col">
           <h4 class="col-title">热门模型</h4>
           <ul class="col-list">
-            <li><a href="/pricing">Claude-Sonnet-5</a></li>
-            <li><a href="/pricing">DeepSeek-V4.1-Flash</a></li>
-            <li><a href="/pricing">GPT-6-Luna</a></li>
-            <li><a href="/pricing">Gemini-3.8-Flash</a></li>
-            <li><a href="/pricing">Grok-4.3</a></li>
+            <li><a href="/pricing">DeepSeek-V4.1-Flash (6折)</a></li>
+            <li><a href="/pricing">Claude-Opus-5-5 (4折)</a></li>
+            <li><a href="/pricing">GPT-6-Astra (3折)</a></li>
+            <li><a href="/pricing">GPT-6.1-Sol (3折)</a></li>
           </ul>
         </div>
 

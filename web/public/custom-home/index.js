@@ -90,7 +90,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // 5. 生产级 90% 缓存费用测算器 (输入 85%, 输出 15%, 90% 缓存命中)
+  // 5. 生产级 90% 缓存费用测算器 (按 1 亿 Token 换算，输入 85%, 输出 15%, 90% 缓存命中，含模型特惠折扣)
   const calcSelect = document.getElementById('calcModelSelect');
   const calcTokensSlider = document.getElementById('calcTokensSlider');
   const tokenDisplay = document.getElementById('tokenDisplay');
@@ -105,34 +105,49 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!calcSelect || !calcTokensSlider || !calcSelect.selectedOptions[0]) return;
 
     const opt = calcSelect.selectedOptions[0];
-    // 每 100 万 Token (1M) 单价 (元)
+    const discountLabel = opt.getAttribute('data-label') || '特惠折扣';
+    
+    // 折后单价 (每 1M Token, 单位: 元)
     const priceHitPer1M = parseFloat(opt.getAttribute('data-hit')) || 0.08;
     const priceMissPer1M = parseFloat(opt.getAttribute('data-miss')) || 0.80;
     const priceOutPer1M = parseFloat(opt.getAttribute('data-out')) || 3.20;
 
-    const sliderValMillion = parseInt(calcTokensSlider.value, 10) || 60;
-    const totalTokensMillion = sliderValMillion; // 单位: M
+    // 官方原厂无折扣无缓存基准单价 (每 1M Token, 单位: 元)
+    const origMissPer1M = parseFloat(opt.getAttribute('data-origmiss')) || 1.33;
+    const origOutPer1M = parseFloat(opt.getAttribute('data-origout')) || 5.33;
+
+    // 滑块值 (单位: M Tokens, 默认 100M = 1 亿)
+    const sliderValMillion = parseInt(calcTokensSlider.value, 10) || 100;
+    const totalTokensMillion = sliderValMillion;
 
     // 流量分布模型：输入 85%，输出 15%
     const totalInputMillion = totalTokensMillion * 0.85;
     const totalOutputMillion = totalTokensMillion * 0.15;
 
-    // 智能缓存率 90% 命中
+    // 智能 Prompt Cache 命中率 90%
     const hitInputMillion = totalInputMillion * 0.90; // 占总流量 76.5%
     const missInputMillion = totalInputMillion * 0.10; // 占总流量 8.5%
 
-    // 实际开销计算
+    // 实际折后费用测算
     const costHit = hitInputMillion * priceHitPer1M;
     const costMiss = missInputMillion * priceMissPer1M;
-    const costOut = totalOutputMillion * (priceOutPer1M * 0.1); // 按低谷与实际折算比率
+    const costOut = totalOutputMillion * priceOutPer1M;
     const totalActualCost = costHit + costMiss + costOut;
 
-    // 原价对照 (假设没有缓存命中，全部输入按首次未命中计费)
-    const costOriginal = (totalInputMillion * priceMissPer1M) + costOut;
-    const savePercent = costOriginal > 0 ? Math.round(((costOriginal - totalActualCost) / costOriginal) * 100) : 75;
+    // 官方原厂无折扣、无缓存原价对比
+    const costOriginal = (totalInputMillion * origMissPer1M) + (totalOutputMillion * origOutPer1M);
+    const savePercent = costOriginal > 0 ? Math.round(((costOriginal - totalActualCost) / costOriginal) * 100) : 80;
+
+    // Token 显示文案格式化
+    let tokenText = `${(totalTokensMillion * 1_000_000).toLocaleString()} Tokens (${totalTokensMillion}M)`;
+    if (totalTokensMillion === 100) {
+      tokenText = `100,000,000 Tokens (1 亿 / 100M 基准)`;
+    } else if (totalTokensMillion > 100) {
+      tokenText = `${(totalTokensMillion * 1_000_000).toLocaleString()} Tokens (${(totalTokensMillion / 100).toFixed(1)} 亿 / ${totalTokensMillion}M)`;
+    }
 
     if (tokenDisplay) {
-      tokenDisplay.textContent = `${(totalTokensMillion * 1_000_000).toLocaleString()} Tokens (${totalTokensMillion}M)`;
+      tokenDisplay.textContent = tokenText;
     }
     if (calcResultPrice) {
       calcResultPrice.textContent = totalActualCost.toFixed(2);
@@ -150,7 +165,7 @@ document.addEventListener('DOMContentLoaded', () => {
       breakdownOriginal.textContent = `约 ¥${costOriginal.toFixed(2)}`;
     }
     if (saveTag) {
-      saveTag.textContent = `立省 ${savePercent}%`;
+      saveTag.textContent = `${discountLabel} · 叠加缓存立省 ${savePercent}%`;
     }
   }
 
