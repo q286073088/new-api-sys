@@ -1423,45 +1423,22 @@ html[data-theme="light"] .icon-moon {
   }
 }
 
-/* 2. 元素平滑渐进式入场（默认可见，若 JS 就绪则提供精细入场动效，杜绝无脚本环境白屏） */
+/* 2. 元素展示与动效规范：保证所有文字、标题、卡片和统计数据 100% 默认清晰可见，绝不设为 opacity: 0 */
 .anim-fade-up {
-  opacity: 1;
-  transform: translateY(0);
-  transition: opacity 0.65s cubic-bezier(0.16, 1, 0.3, 1), transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: opacity, transform;
-}
-
-.js-anim-ready .anim-fade-up:not(.is-visible) {
-  opacity: 0;
-  transform: translateY(20px);
-}
-
-.anim-fade-up.is-visible {
-  opacity: 1;
-  transform: translateY(0);
+  opacity: 1 !important;
+  transform: none !important;
+  will-change: auto;
 }
 
 .anim-pop {
-  opacity: 1;
-  transform: scale(1);
-  transition: opacity 0.45s ease, transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
-  will-change: opacity, transform;
+  opacity: 1 !important;
+  transform: none !important;
+  will-change: auto;
 }
 
-.js-anim-ready .anim-pop:not(.is-visible) {
-  opacity: 0;
-  transform: scale(0.92);
+.delay-1, .delay-2, .delay-3, .delay-4 {
+  transition: none;
 }
-
-.anim-pop.is-visible {
-  opacity: 1;
-  transform: scale(1);
-}
-
-.delay-1 { transition-delay: 0.08s; }
-.delay-2 { transition-delay: 0.16s; }
-.delay-3 { transition-delay: 0.24s; }
-.delay-4 { transition-delay: 0.32s; }
 
 /* 3. 交互按钮动效与触感反馈 */
 .btn-interactive {
@@ -2460,16 +2437,38 @@ print(res.content)</code></pre>
       } catch (e) {}
     });
 
-    // 2. 页面内锚点链接平滑滚动
+    // 2. 页面内锚点链接平滑滚动（精确计算吸顶导航高度，杜绝遮盖与失效）
+    function smoothScrollToId(targetId) {
+      if (!targetId) return;
+      var targetEl = document.getElementById(targetId);
+      if (!targetEl) return;
+      var header = document.getElementById('siteHeader');
+      var headerHeight = header ? header.offsetHeight : 64;
+      var elementPos = targetEl.getBoundingClientRect().top;
+      var currentScroll = window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
+      var offsetPosition = elementPos + currentScroll - headerHeight - 12;
+
+      try {
+        window.scrollTo({
+          top: offsetPosition,
+          behavior: 'smooth'
+        });
+      } catch (err) {
+        window.scrollTo(0, offsetPosition);
+      }
+    }
+
     document.querySelectorAll('a[href^="#"]').forEach(function(anchor) {
       anchor.addEventListener('click', function(e) {
         var href = anchor.getAttribute('href');
         if (!href || href === '#') return;
         var targetId = href.slice(1);
-        var targetEl = document.getElementById(targetId);
-        if (targetEl) {
+        if (targetId) {
           e.preventDefault();
-          targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          smoothScrollToId(targetId);
+          // 移动端菜单打开时点击自动关闭
+          var mobileMenu = document.getElementById('mobileMenu');
+          if (mobileMenu) mobileMenu.classList.remove('open');
         }
       });
     });
