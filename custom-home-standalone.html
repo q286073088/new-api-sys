@@ -2384,271 +2384,307 @@ print(res.content)</code></pre>
   <script>
 /**
  * FLYSTAR 飞心 - 统一大模型 API 聚合平台
- * 首页专属交互脚本 (index.js)
- * 包含：深色/浅色主题切换、真实 90% 缓存成本测算、代码复制与 FAQ
+ * 首页专属交互脚本 (极度健壮版，零外部依赖，安全沙箱隔离防护)
  */
+(function() {
+  function initFlystarApp() {
+    try {
+      // 标记 JS 运行环境已就绪，激活平滑滚动动效
+      document.documentElement.classList.add('js-anim-ready');
+    } catch (e) {}
 
-document.addEventListener('DOMContentLoaded', () => {
-  // 标记 JS 运行环境已就绪，激活平滑滚动动效
-  document.documentElement.classList.add('js-anim-ready');
-
-  // 1. 深色与浅色主题切换
-  const themeToggleBtn = document.getElementById('themeToggleBtn');
-  const appRoot = document.getElementById('flystarApp');
-  
-  function getPreferredTheme() {
-    const saved = localStorage.getItem('flystar_theme');
-    if (saved) return saved;
-    return window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-  }
-
-  function setTheme(theme) {
-    document.documentElement.setAttribute('data-theme', theme);
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    document.documentElement.classList.toggle('light', theme === 'light');
-    if (appRoot) {
-      appRoot.classList.toggle('theme-light', theme === 'light');
+    // 0. 安全存储工具函数（防范 iframe sandbox 拦截 localStorage 导致脚本异常中断）
+    function safeGet(key, defaultVal) {
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          var val = window.localStorage.getItem(key);
+          if (val) return val;
+        }
+      } catch (e) {}
+      return defaultVal;
     }
-    localStorage.setItem('flystar_theme', theme);
-  }
 
-  // 初始化主题状态
-  setTheme(getPreferredTheme());
+    function safeSet(key, val) {
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(key, val);
+        }
+      } catch (e) {}
+    }
 
-  if (themeToggleBtn) {
-    themeToggleBtn.addEventListener('click', () => {
-      const current = document.documentElement.getAttribute('data-theme') || 'dark';
-      const nextTheme = current === 'dark' ? 'light' : 'dark';
-      setTheme(nextTheme);
-      showToast(nextTheme === 'light' ? '已切换至浅色模式' : '已切换至深色模式');
-    });
-  }
+    // 1. 深色与浅色主题切换
+    var themeToggleBtn = document.getElementById('themeToggleBtn');
+    var appRoot = document.getElementById('flystarApp');
 
-  // 锚点链接页面内部平滑滚动支持（支持 iframe 与 Shadow DOM 兼容定位）
-  document.querySelectorAll('a[href^="#"]').forEach(anchor => {
-    anchor.addEventListener('click', (e) => {
-      const targetId = anchor.getAttribute('href').slice(1);
-      if (!targetId) return;
-      const targetEl = document.getElementById(targetId);
-      if (targetEl) {
+    function getPreferredTheme() {
+      var saved = safeGet('flystar_theme', '');
+      if (saved) return saved;
+      try {
+        if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+          return 'light';
+        }
+      } catch (e) {}
+      return 'dark';
+    }
+
+    function setTheme(theme) {
+      try {
+        document.documentElement.setAttribute('data-theme', theme);
+        document.documentElement.classList.toggle('dark', theme === 'dark');
+        document.documentElement.classList.toggle('light', theme === 'light');
+        if (appRoot) {
+          appRoot.classList.toggle('theme-light', theme === 'light');
+        }
+        safeSet('flystar_theme', theme);
+      } catch (e) {}
+    }
+
+    setTheme(getPreferredTheme());
+
+    if (themeToggleBtn) {
+      themeToggleBtn.addEventListener('click', function(e) {
         e.preventDefault();
-        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        var current = document.documentElement.getAttribute('data-theme') || 'dark';
+        var nextTheme = current === 'dark' ? 'light' : 'dark';
+        setTheme(nextTheme);
+        showToast(nextTheme === 'light' ? '已切换至浅色模式' : '已切换至深色模式');
+      });
+    }
+
+    // 监听父级 iframe 传来的主题同步消息 (适用于 new-api 嵌入场景)
+    window.addEventListener('message', function(event) {
+      try {
+        if (event && event.data && event.data.themeMode) {
+          setTheme(event.data.themeMode);
+        }
+      } catch (e) {}
+    });
+
+    // 2. 页面内锚点链接平滑滚动
+    document.querySelectorAll('a[href^="#"]').forEach(function(anchor) {
+      anchor.addEventListener('click', function(e) {
+        var href = anchor.getAttribute('href');
+        if (!href || href === '#') return;
+        var targetId = href.slice(1);
+        var targetEl = document.getElementById(targetId);
+        if (targetEl) {
+          e.preventDefault();
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    });
+
+    // 3. 移动端抽屉开关
+    var mobileMenuBtn = document.getElementById('mobileMenuBtn');
+    var mobileMenu = document.getElementById('mobileMenu');
+    if (mobileMenuBtn && mobileMenu) {
+      mobileMenuBtn.addEventListener('click', function(e) {
+        e.preventDefault();
+        mobileMenu.classList.toggle('open');
+      });
+      mobileMenu.querySelectorAll('a').forEach(function(link) {
+        link.addEventListener('click', function() {
+          mobileMenu.classList.remove('open');
+        });
+      });
+    }
+
+    // 4. Toast 提示
+    var toastBox = document.getElementById('toastBox');
+    var toastMsg = document.getElementById('toastMsg');
+    var toastTimer = null;
+
+    function showToast(message) {
+      if (!toastBox || !toastMsg) return;
+      toastMsg.textContent = message;
+      toastBox.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(function() {
+        toastBox.classList.remove('show');
+      }, 2200);
+    }
+
+    // 5. 开发者代码 Tab 切换与一键复制
+    var codeTabs = document.querySelectorAll('#codeLangTabs .code-tab');
+    var codePres = document.querySelectorAll('.code-body .code-pre');
+    var btnCopyCode = document.getElementById('btnCopyCode');
+
+    codeTabs.forEach(function(tab) {
+      tab.addEventListener('click', function(e) {
+        e.preventDefault();
+        codeTabs.forEach(function(t) { t.classList.remove('active'); });
+        tab.classList.add('active');
+        var lang = tab.getAttribute('data-lang');
+        codePres.forEach(function(pre) {
+          if (pre.id === 'code-' + lang) pre.classList.add('active');
+          else pre.classList.remove('active');
+        });
+      });
+    });
+
+    if (btnCopyCode) {
+      btnCopyCode.addEventListener('click', function(e) {
+        e.preventDefault();
+        var activePre = document.querySelector('.code-body .code-pre.active');
+        if (activePre) {
+          try {
+            if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+              navigator.clipboard.writeText(activePre.innerText).then(function() {
+                showToast('代码已成功复制到剪贴板');
+              }).catch(function() {
+                showToast('请手动选中文本进行复制');
+              });
+            } else {
+              showToast('请手动选中文本进行复制');
+            }
+          } catch (err) {
+            showToast('请手动选中文本进行复制');
+          }
+        }
+      });
+    }
+
+    // 6. 真实生产级费用测算器 (输入96%, 输出4%, 90%缓存命中, 纯人民币结算, 1 亿 Token 基准)
+    var calcSelect = document.getElementById('calcModelSelect');
+    var calcTokensSlider = document.getElementById('calcTokensSlider');
+    var tokenDisplay = document.getElementById('tokenDisplay');
+    var calcResultPrice = document.getElementById('calcResultPrice');
+    var breakdownDiscount = document.getElementById('breakdownDiscount');
+    var breakdownHit = document.getElementById('breakdownHit');
+    var breakdownMiss = document.getElementById('breakdownMiss');
+    var breakdownOut = document.getElementById('breakdownOut');
+    var breakdownOriginal = document.getElementById('breakdownOriginal');
+    var saveTag = document.getElementById('saveTag');
+
+    var TOKEN_STEPS = [10, 50, 100, 300, 500];
+
+    function updateCalculator() {
+      if (!calcSelect || !calcTokensSlider || !calcSelect.selectedOptions[0]) return;
+
+      var opt = calcSelect.selectedOptions[0];
+      var discountLabel = opt.getAttribute('data-label') || '特惠折扣';
+      var discountFactor = parseFloat(opt.getAttribute('data-discount')) || 0.6;
+      
+      var priceHitPer1M = parseFloat(opt.getAttribute('data-hit')) || 0.024;
+      var priceMissPer1M = parseFloat(opt.getAttribute('data-miss')) || 0.60;
+      var priceOutPer1M = parseFloat(opt.getAttribute('data-out')) || 2.40;
+
+      var origMissPer1M = parseFloat(opt.getAttribute('data-origmiss')) || 1.00;
+      var origOutPer1M = parseFloat(opt.getAttribute('data-origout')) || 4.00;
+
+      var stepIndex = parseInt(calcTokensSlider.value, 10) || 0;
+      var totalTokensMillion = TOKEN_STEPS[stepIndex] !== undefined ? TOKEN_STEPS[stepIndex] : 100;
+
+      var totalInputMillion = totalTokensMillion * 0.96;
+      var totalOutputMillion = totalTokensMillion * 0.04;
+
+      var hitInputMillion = totalInputMillion * 0.90;
+      var missInputMillion = totalInputMillion * 0.10;
+
+      var costHit = hitInputMillion * priceHitPer1M;
+      var costMiss = missInputMillion * priceMissPer1M;
+      var costOut = totalOutputMillion * priceOutPer1M;
+      var totalActualCost = costHit + costMiss + costOut;
+
+      var costOriginal = (totalInputMillion * origMissPer1M) + (totalOutputMillion * origOutPer1M);
+      var savePercent = costOriginal > 0 ? Math.round(((costOriginal - totalActualCost) / costOriginal) * 100) : 84;
+
+      var tokenText = (totalTokensMillion * 1000000).toLocaleString() + ' Tokens (' + totalTokensMillion + 'M)';
+      if (totalTokensMillion === 100) {
+        tokenText = '100,000,000 Tokens (1 亿 / 100M 基准)';
+      } else if (totalTokensMillion >= 100) {
+        tokenText = (totalTokensMillion * 1000000).toLocaleString() + ' Tokens (' + (totalTokensMillion / 100).toFixed(0) + ' 亿 / ' + totalTokensMillion + 'M)';
       }
-    });
-  });
 
-  // 2. 移动端抽屉开关
-  const mobileMenuBtn = document.getElementById('mobileMenuBtn');
-  const mobileMenu = document.getElementById('mobileMenu');
-  if (mobileMenuBtn && mobileMenu) {
-    mobileMenuBtn.addEventListener('click', () => {
-      mobileMenu.classList.toggle('open');
-    });
-    mobileMenu.querySelectorAll('a').forEach(link => {
-      link.addEventListener('click', () => {
-        mobileMenu.classList.remove('open');
-      });
-    });
-  }
+      if (tokenDisplay) tokenDisplay.textContent = tokenText;
+      if (calcResultPrice) {
+        calcResultPrice.textContent = totalActualCost.toFixed(2);
+        calcResultPrice.classList.remove('anim-bump');
+        void calcResultPrice.offsetWidth;
+        calcResultPrice.classList.add('anim-bump');
+      }
+      if (breakdownDiscount) breakdownDiscount.textContent = discountLabel + ' (原厂价 × ' + discountFactor + ')';
+      if (breakdownHit) breakdownHit.textContent = '¥' + costHit.toFixed(2) + ' (' + hitInputMillion.toFixed(1) + 'M Tokens)';
+      if (breakdownMiss) breakdownMiss.textContent = '¥' + costMiss.toFixed(2) + ' (' + missInputMillion.toFixed(1) + 'M Tokens)';
+      if (breakdownOut) breakdownOut.textContent = '¥' + costOut.toFixed(2) + ' (' + totalOutputMillion.toFixed(1) + 'M Tokens)';
+      if (breakdownOriginal) breakdownOriginal.textContent = '约 ¥' + costOriginal.toFixed(2);
+      if (saveTag) saveTag.textContent = '平台专属 ' + discountLabel + ' · 叠加缓存立省 ' + savePercent + '%';
+    }
 
-  // 3. Toast 提示
-  const toastBox = document.getElementById('toastBox');
-  const toastMsg = document.getElementById('toastMsg');
-  let toastTimer = null;
+    if (calcSelect && calcTokensSlider) {
+      calcSelect.addEventListener('change', updateCalculator);
+      calcTokensSlider.addEventListener('input', updateCalculator);
+      updateCalculator();
+    }
 
-  function showToast(message) {
-    if (!toastBox || !toastMsg) return;
-    toastMsg.textContent = message;
-    toastBox.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      toastBox.classList.remove('show');
-    }, 2200);
-  }
-
-  // 4. 开发者代码 Tab 切换与一键复制
-  const codeTabs = document.querySelectorAll('#codeLangTabs .code-tab');
-  const codePres = document.querySelectorAll('.code-body .code-pre');
-  const btnCopyCode = document.getElementById('btnCopyCode');
-
-  codeTabs.forEach(tab => {
-    tab.addEventListener('click', () => {
-      codeTabs.forEach(t => t.classList.remove('active'));
-      tab.classList.add('active');
-      const lang = tab.getAttribute('data-lang');
-      codePres.forEach(pre => {
-        if (pre.id === `code-${lang}`) pre.classList.add('active');
-        else pre.classList.remove('active');
-      });
-    });
-  });
-
-  if (btnCopyCode) {
-    btnCopyCode.addEventListener('click', () => {
-      const activePre = document.querySelector('.code-body .code-pre.active');
-      if (activePre) {
-        navigator.clipboard.writeText(activePre.innerText).then(() => {
-          showToast('代码已成功复制到剪贴板');
-        }).catch(() => {
-          showToast('请手动选中文本进行复制');
+    // 7. FAQ 手风琴展开与收起
+    var faqItems = document.querySelectorAll('.faq-item');
+    faqItems.forEach(function(item) {
+      var questionBtn = item.querySelector('.faq-question');
+      if (questionBtn) {
+        questionBtn.addEventListener('click', function(e) {
+          e.preventDefault();
+          var isOpen = item.classList.contains('open');
+          faqItems.forEach(function(other) { other.classList.remove('open'); });
+          if (!isOpen) item.classList.add('open');
         });
       }
     });
-  }
 
-  // 5. 真实生产级费用测算器 (输入96%, 输出4%, 90%缓存命中, 真实官方单价 + 平台专属折扣)
-  const calcSelect = document.getElementById('calcModelSelect');
-  const calcTokensSlider = document.getElementById('calcTokensSlider');
-  const tokenDisplay = document.getElementById('tokenDisplay');
-  const calcResultPrice = document.getElementById('calcResultPrice');
-  const breakdownDiscount = document.getElementById('breakdownDiscount');
-  const breakdownHit = document.getElementById('breakdownHit');
-  const breakdownMiss = document.getElementById('breakdownMiss');
-  const breakdownOut = document.getElementById('breakdownOut');
-  const breakdownOriginal = document.getElementById('breakdownOriginal');
-  const saveTag = document.getElementById('saveTag');
+    // 8. 渐进式入场动效
+    var animElements = document.querySelectorAll('.anim-fade-up, .anim-pop');
+    var heroAnimElements = document.querySelectorAll('#hero .anim-fade-up, #hero .anim-pop');
+    heroAnimElements.forEach(function(el) { el.classList.add('is-visible'); });
 
-  // 5 个离散档位 (单位: M Tokens)，分别对应 0%, 25%, 50%, 75%, 100%
-  const TOKEN_STEPS = [10, 50, 100, 300, 500];
+    try {
+      if ('IntersectionObserver' in window) {
+        var observer = new IntersectionObserver(function(entries) {
+          entries.forEach(function(entry) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('is-visible');
+              observer.unobserve(entry.target);
+            }
+          });
+        }, {
+          rootMargin: '0px 0px -40px 0px',
+          threshold: 0.1
+        });
 
-  function updateCalculator() {
-    if (!calcSelect || !calcTokensSlider || !calcSelect.selectedOptions[0]) return;
-
-    const opt = calcSelect.selectedOptions[0];
-    const discountLabel = opt.getAttribute('data-label') || '特惠折扣';
-    const discountFactor = parseFloat(opt.getAttribute('data-discount')) || 0.6;
-    
-    // 真实折后单价 (每 1M Token, 单位: 人民币元)
-    const priceHitPer1M = parseFloat(opt.getAttribute('data-hit')) || 0.024;
-    const priceMissPer1M = parseFloat(opt.getAttribute('data-miss')) || 0.60;
-    const priceOutPer1M = parseFloat(opt.getAttribute('data-out')) || 2.40;
-
-    // 官方原厂无折扣无缓存基准单价 (每 1M Token, 单位: 人民币元)
-    const origMissPer1M = parseFloat(opt.getAttribute('data-origmiss')) || 1.00;
-    const origOutPer1M = parseFloat(opt.getAttribute('data-origout')) || 4.00;
-
-    // 离散滑块档位索引 (0-4，默认 2 即 100M / 1 亿基准)
-    const stepIndex = parseInt(calcTokensSlider.value, 10) || 0;
-    const totalTokensMillion = TOKEN_STEPS[stepIndex] !== undefined ? TOKEN_STEPS[stepIndex] : 100;
-
-    // 真实生产环境长上下文/Agent 流量分布模型：输入远大于输出（输入 96%，输出 4%）
-    const totalInputMillion = totalTokensMillion * 0.96;
-    const totalOutputMillion = totalTokensMillion * 0.04;
-
-    // 智能 Prompt Cache 命中率 90%
-    const hitInputMillion = totalInputMillion * 0.90;  // 占总流量 86.4%
-    const missInputMillion = totalInputMillion * 0.10; // 占总流量 9.6%
-
-    // 实际折后总费用测算
-    const costHit = hitInputMillion * priceHitPer1M;
-    const costMiss = missInputMillion * priceMissPer1M;
-    const costOut = totalOutputMillion * priceOutPer1M;
-    const totalActualCost = costHit + costMiss + costOut;
-
-    // 官方原厂无折扣、无缓存原价对比
-    const costOriginal = (totalInputMillion * origMissPer1M) + (totalOutputMillion * origOutPer1M);
-    const savePercent = costOriginal > 0 ? Math.round(((costOriginal - totalActualCost) / costOriginal) * 100) : 84;
-
-    // Token 显示文案格式化
-    let tokenText = `${(totalTokensMillion * 1_000_000).toLocaleString()} Tokens (${totalTokensMillion}M)`;
-    if (totalTokensMillion === 100) {
-      tokenText = `100,000,000 Tokens (1 亿 / 100M 基准)`;
-    } else if (totalTokensMillion >= 100) {
-      tokenText = `${(totalTokensMillion * 1_000_000).toLocaleString()} Tokens (${(totalTokensMillion / 100).toFixed(0)} 亿 / ${totalTokensMillion}M)`;
-    }
-
-    if (tokenDisplay) {
-      tokenDisplay.textContent = tokenText;
-    }
-    if (calcResultPrice) {
-      calcResultPrice.textContent = totalActualCost.toFixed(2);
-      calcResultPrice.classList.remove('anim-bump');
-      void calcResultPrice.offsetWidth; // 触发 reflow 重启动画
-      calcResultPrice.classList.add('anim-bump');
-    }
-    if (breakdownDiscount) {
-      breakdownDiscount.textContent = `${discountLabel} (原厂价 × ${discountFactor})`;
-    }
-    if (breakdownHit) {
-      breakdownHit.textContent = `¥${costHit.toFixed(2)} (${hitInputMillion.toFixed(1)}M Tokens)`;
-    }
-    if (breakdownMiss) {
-      breakdownMiss.textContent = `¥${costMiss.toFixed(2)} (${missInputMillion.toFixed(1)}M Tokens)`;
-    }
-    if (breakdownOut) {
-      breakdownOut.textContent = `¥${costOut.toFixed(2)} (${totalOutputMillion.toFixed(1)}M Tokens)`;
-    }
-    if (breakdownOriginal) {
-      breakdownOriginal.textContent = `约 ¥${costOriginal.toFixed(2)}`;
-    }
-    if (saveTag) {
-      saveTag.textContent = `平台专属 ${discountLabel} · 叠加缓存立省 ${savePercent}%`;
-    }
-  }
-
-  if (calcSelect && calcTokensSlider) {
-    calcSelect.addEventListener('change', updateCalculator);
-    calcTokensSlider.addEventListener('input', updateCalculator);
-    updateCalculator();
-  }
-
-  // 6. FAQ 手风琴展开与收起
-  const faqItems = document.querySelectorAll('.faq-item');
-  faqItems.forEach(item => {
-    const questionBtn = item.querySelector('.faq-question');
-    if (questionBtn) {
-      questionBtn.addEventListener('click', () => {
-        const isOpen = item.classList.contains('open');
-        faqItems.forEach(other => other.classList.remove('open'));
-        if (!isOpen) item.classList.add('open');
-      });
-    }
-  });
-
-  // 7. 页面元素渐进式平滑入场动效 (Scroll Entrance Observer)
-  const animElements = document.querySelectorAll('.anim-fade-up, .anim-pop');
-  
-  // 页面加载完成后立即激活首屏 Hero 区域，确保首屏无需等待滚动
-  const heroAnimElements = document.querySelectorAll('#hero .anim-fade-up, #hero .anim-pop');
-  heroAnimElements.forEach(el => el.classList.add('is-visible'));
-
-  if ('IntersectionObserver' in window) {
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add('is-visible');
-          observer.unobserve(entry.target);
-        }
-      });
-    }, {
-      rootMargin: '0px 0px -40px 0px',
-      threshold: 0.1
-    });
-
-    animElements.forEach(el => {
-      if (!el.classList.contains('is-visible')) {
-        observer.observe(el);
+        animElements.forEach(function(el) {
+          if (!el.classList.contains('is-visible')) {
+            observer.observe(el);
+          }
+        });
+      } else {
+        animElements.forEach(function(el) { el.classList.add('is-visible'); });
       }
-    });
-  } else {
-    // 降级兜底直接激活
-    animElements.forEach(el => el.classList.add('is-visible'));
-  }
+    } catch (e) {
+      animElements.forEach(function(el) { el.classList.add('is-visible'); });
+    }
 
-  // 8. 嵌入 iframe 场景下，确保链接跳转到顶级窗口而不是在 iframe 内部套娃
-  if (window.self !== window.top) {
-    document.addEventListener('click', (e) => {
-      const anchor = e.target.closest('a');
-      if (anchor && anchor.href && !anchor.getAttribute('target')) {
-        const href = anchor.getAttribute('href');
-        if (href && !href.startsWith('#') && !href.startsWith('javascript:')) {
-          anchor.target = '_top';
+    // 9. 站内链接穿透 iframe 跳到顶层窗口
+    document.addEventListener('click', function(e) {
+      try {
+        var anchor = e.target.closest('a');
+        if (anchor && anchor.href) {
+          var href = anchor.getAttribute('href');
+          if (href && !href.startsWith('#') && !href.startsWith('javascript:')) {
+            if (window.self !== window.top) {
+              anchor.target = '_top';
+            }
+          }
         }
-      }
+      } catch (err) {}
     }, true);
   }
-});
 
+  // 关键防御：若文档已加载完成则立即执行，若还在加载则监听 DOMContentLoaded
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initFlystarApp);
+  } else {
+    initFlystarApp();
+  }
+})();
   </script>
 </body>
 </html>
