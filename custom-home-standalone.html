@@ -244,6 +244,8 @@ html[data-theme="light"] .brand-logo-bg {
   font-size: 0.92rem;
   color: var(--text-muted);
   font-weight: 500;
+  cursor: pointer;
+  user-select: none;
   transition: color 0.15s ease;
 }
 
@@ -254,6 +256,21 @@ html[data-theme="light"] .brand-logo-bg {
 .nav-link.active {
   color: var(--brand-orange);
   font-weight: 600;
+}
+
+/* 隐形焦点滚动锚点（用于在 Shadow DOM / 无 JS 环境下利用浏览器原生 focus 机制平滑滚动页面） */
+.scroll-anchor {
+  position: absolute;
+  top: -76px;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0.001;
+  pointer-events: none;
+  border: none;
+  outline: none;
+  margin: 0;
+  padding: 0;
 }
 
 .header-right {
@@ -330,6 +347,8 @@ html[data-theme="light"] .icon-moon {
   padding: 8px 0;
   color: var(--text-muted);
   border-bottom: 1px solid var(--border-subtle);
+  cursor: pointer;
+  user-select: none;
 }
 
 .mobile-nav-link.active {
@@ -632,6 +651,7 @@ html[data-theme="light"] .icon-moon {
   margin: 0 auto;
   padding: 80px 24px;
   width: 100%;
+  position: relative;
 }
 
 .section-header {
@@ -1751,13 +1771,13 @@ details.faq-item[open] .faq-answer {
         </div>
       </div>
 
-      <!-- 主导航链接 -->
+      <!-- 主导航链接（采用 label+原生表单控件驱动，彻底突破 Shadow DOM 隔离限制，无脚本环境下 100% 触发视口原生平滑滚动） -->
       <nav class="nav-links">
-        <a href="#hero" class="nav-link active">首页</a>
-        <a href="#quickstart" class="nav-link">快速接入</a>
-        <a href="#pricing-calculator" class="nav-link">费用测算</a>
-        <a href="#features" class="nav-link">平台优势</a>
-        <a href="#faq" class="nav-link">常见问题</a>
+        <label for="anchor-hero" class="nav-link active">首页</label>
+        <label for="anchor-quickstart" class="nav-link">快速接入</label>
+        <label for="anchor-pricing-calculator" class="nav-link">费用测算</label>
+        <label for="anchor-features" class="nav-link">平台优势</label>
+        <label for="anchor-faq" class="nav-link">常见问题</label>
       </nav>
 
       <!-- 右侧操作区：主题切换、控制台、模型广场（已去除登录按钮，未登录自动跳转） -->
@@ -1795,11 +1815,11 @@ details.faq-item[open] .faq-answer {
 
     <!-- 移动端导航菜单 -->
     <div class="mobile-menu" id="mobileMenu">
-      <a href="#hero" class="mobile-nav-link active">首页</a>
-      <a href="#quickstart" class="mobile-nav-link">快速接入</a>
-      <a href="#pricing-calculator" class="mobile-nav-link">费用测算</a>
-      <a href="#features" class="mobile-nav-link">平台优势</a>
-      <a href="#faq" class="mobile-nav-link">常见问题</a>
+      <label for="anchor-hero" class="mobile-nav-link active">首页</label>
+      <label for="anchor-quickstart" class="mobile-nav-link">快速接入</label>
+      <label for="anchor-pricing-calculator" class="mobile-nav-link">费用测算</label>
+      <label for="anchor-features" class="mobile-nav-link">平台优势</label>
+      <label for="anchor-faq" class="mobile-nav-link">常见问题</label>
       <div class="mobile-auth-actions">
         <a href="/console" class="btn btn-primary btn-block" target="_top">进入系统控制台</a>
         <a href="/pricing" class="btn btn-outline btn-block" target="_top">访问模型广场</a>
@@ -1810,6 +1830,7 @@ details.faq-item[open] .faq-answer {
   <main>
     <!-- Hero 首屏区域 -->
     <section class="hero-section" id="hero">
+      <input type="text" id="anchor-hero" class="scroll-anchor" readonly tabindex="-1" aria-hidden="true">
       <div class="hero-bg-network" aria-hidden="true">
         <svg class="network-svg" viewBox="0 0 1440 760" fill="none" xmlns="http://www.w3.org/2000/svg">
           <defs>
@@ -2042,6 +2063,7 @@ details.faq-item[open] .faq-answer {
 
     <!-- 开发者 30 秒极速接入演示区 -->
     <section class="section-container code-showcase-section" id="quickstart">
+      <input type="text" id="anchor-quickstart" class="scroll-anchor" readonly tabindex="-1" aria-hidden="true">
       <div class="section-header anim-fade-up">
         <div class="section-title-wrap">
           <span class="section-tag">极速接入指南</span>
@@ -2150,6 +2172,7 @@ print(res.content)</code></pre>
 
     <!-- 交互式成本与费用测算器（90% 缓存率，真实场景输入远大于输出） -->
     <section class="section-container" id="pricing-calculator">
+      <input type="text" id="anchor-pricing-calculator" class="scroll-anchor" readonly tabindex="-1" aria-hidden="true">
       <div class="section-header">
         <div class="section-title-wrap">
           <span class="section-tag">真实生产用量测算</span>
@@ -2387,6 +2410,7 @@ print(res.content)</code></pre>
 
     <!-- 平台四大架构与安全保障 -->
     <section class="section-container" id="features">
+      <input type="text" id="anchor-features" class="scroll-anchor" readonly tabindex="-1" aria-hidden="true">
       <div class="section-header anim-fade-up">
         <div class="section-title-wrap">
           <span class="section-tag">企业级基础设施保障</span>
@@ -2471,6 +2495,7 @@ print(res.content)</code></pre>
 
     <!-- 常见问题 FAQ 展开与收起 -->
     <section class="section-container" id="faq">
+      <input type="text" id="anchor-faq" class="scroll-anchor" readonly tabindex="-1" aria-hidden="true">
       <div class="section-header anim-fade-up">
         <div class="section-title-wrap">
           <span class="section-tag">常见疑问速查</span>
@@ -2588,10 +2613,10 @@ print(res.content)</code></pre>
         <div class="footer-links-col">
           <h4 class="col-title">开发支持</h4>
           <ul class="col-list">
-            <li><a href="#quickstart">快速接入指南</a></li>
-            <li><a href="#quickstart">Python / Node.js 接入</a></li>
-            <li><a href="#pricing-calculator">真实成本测算器</a></li>
-            <li><a href="#faq">常见问题与排障</a></li>
+            <li><label for="anchor-quickstart" style="cursor: pointer;">快速接入指南</label></li>
+            <li><label for="anchor-quickstart" style="cursor: pointer;">Python / Node.js 接入</label></li>
+            <li><label for="anchor-pricing-calculator" style="cursor: pointer;">真实成本测算器</label></li>
+            <li><label for="anchor-faq" style="cursor: pointer;">常见问题与排障</label></li>
           </ul>
         </div>
       </div>
@@ -2717,18 +2742,17 @@ print(res.content)</code></pre>
       }
     }
 
-    document.querySelectorAll('a[href^="#"]').forEach(function(anchor) {
-      anchor.addEventListener('click', function(e) {
-        var href = anchor.getAttribute('href');
-        if (!href || href === '#') return;
-        var targetId = href.slice(1);
-        if (targetId) {
-          e.preventDefault();
+    document.querySelectorAll('.nav-link, .mobile-nav-link').forEach(function(item) {
+      item.addEventListener('click', function(e) {
+        document.querySelectorAll('.nav-link, .mobile-nav-link').forEach(function(l) { l.classList.remove('active'); });
+        item.classList.add('active');
+        var forId = item.getAttribute('for');
+        if (forId) {
+          var targetId = forId.replace('anchor-', '');
           smoothScrollToId(targetId);
-          // 移动端菜单打开时点击自动关闭
-          var mobileMenu = document.getElementById('mobileMenu');
-          if (mobileMenu) mobileMenu.classList.remove('open');
         }
+        var mobileMenu = document.getElementById('mobileMenu');
+        if (mobileMenu) mobileMenu.classList.remove('open');
       });
     });
 
