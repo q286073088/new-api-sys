@@ -90,45 +90,50 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // 5. 生产级 90% 缓存费用测算器 (按 1 亿 Token 换算，输入 85%, 输出 15%, 90% 缓存命中，含模型特惠折扣)
+  // 5. 真实生产级费用测算器 (输入96%, 输出4%, 90%缓存命中, 真实官方单价 + 平台专属折扣)
   const calcSelect = document.getElementById('calcModelSelect');
   const calcTokensSlider = document.getElementById('calcTokensSlider');
   const tokenDisplay = document.getElementById('tokenDisplay');
   const calcResultPrice = document.getElementById('calcResultPrice');
+  const breakdownDiscount = document.getElementById('breakdownDiscount');
   const breakdownHit = document.getElementById('breakdownHit');
   const breakdownMiss = document.getElementById('breakdownMiss');
   const breakdownOut = document.getElementById('breakdownOut');
   const breakdownOriginal = document.getElementById('breakdownOriginal');
   const saveTag = document.getElementById('saveTag');
 
+  // 5 个离散档位 (单位: M Tokens)，分别对应 0%, 25%, 50%, 75%, 100%
+  const TOKEN_STEPS = [10, 50, 100, 300, 500];
+
   function updateCalculator() {
     if (!calcSelect || !calcTokensSlider || !calcSelect.selectedOptions[0]) return;
 
     const opt = calcSelect.selectedOptions[0];
     const discountLabel = opt.getAttribute('data-label') || '特惠折扣';
+    const discountFactor = parseFloat(opt.getAttribute('data-discount')) || 0.6;
     
-    // 折后单价 (每 1M Token, 单位: 元)
-    const priceHitPer1M = parseFloat(opt.getAttribute('data-hit')) || 0.08;
-    const priceMissPer1M = parseFloat(opt.getAttribute('data-miss')) || 0.80;
-    const priceOutPer1M = parseFloat(opt.getAttribute('data-out')) || 3.20;
+    // 真实折后单价 (每 1M Token, 单位: 人民币元)
+    const priceHitPer1M = parseFloat(opt.getAttribute('data-hit')) || 0.024;
+    const priceMissPer1M = parseFloat(opt.getAttribute('data-miss')) || 0.60;
+    const priceOutPer1M = parseFloat(opt.getAttribute('data-out')) || 2.40;
 
-    // 官方原厂无折扣无缓存基准单价 (每 1M Token, 单位: 元)
-    const origMissPer1M = parseFloat(opt.getAttribute('data-origmiss')) || 1.33;
-    const origOutPer1M = parseFloat(opt.getAttribute('data-origout')) || 5.33;
+    // 官方原厂无折扣无缓存基准单价 (每 1M Token, 单位: 人民币元)
+    const origMissPer1M = parseFloat(opt.getAttribute('data-origmiss')) || 1.00;
+    const origOutPer1M = parseFloat(opt.getAttribute('data-origout')) || 4.00;
 
-    // 滑块值 (单位: M Tokens, 默认 100M = 1 亿)
-    const sliderValMillion = parseInt(calcTokensSlider.value, 10) || 100;
-    const totalTokensMillion = sliderValMillion;
+    // 离散滑块档位索引 (0-4，默认 2 即 100M / 1 亿基准)
+    const stepIndex = parseInt(calcTokensSlider.value, 10) || 0;
+    const totalTokensMillion = TOKEN_STEPS[stepIndex] !== undefined ? TOKEN_STEPS[stepIndex] : 100;
 
-    // 流量分布模型：输入 85%，输出 15%
-    const totalInputMillion = totalTokensMillion * 0.85;
-    const totalOutputMillion = totalTokensMillion * 0.15;
+    // 真实生产环境长上下文/Agent 流量分布模型：输入远大于输出（输入 96%，输出 4%）
+    const totalInputMillion = totalTokensMillion * 0.96;
+    const totalOutputMillion = totalTokensMillion * 0.04;
 
     // 智能 Prompt Cache 命中率 90%
-    const hitInputMillion = totalInputMillion * 0.90; // 占总流量 76.5%
-    const missInputMillion = totalInputMillion * 0.10; // 占总流量 8.5%
+    const hitInputMillion = totalInputMillion * 0.90;  // 占总流量 86.4%
+    const missInputMillion = totalInputMillion * 0.10; // 占总流量 9.6%
 
-    // 实际折后费用测算
+    // 实际折后总费用测算
     const costHit = hitInputMillion * priceHitPer1M;
     const costMiss = missInputMillion * priceMissPer1M;
     const costOut = totalOutputMillion * priceOutPer1M;
@@ -136,14 +141,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 官方原厂无折扣、无缓存原价对比
     const costOriginal = (totalInputMillion * origMissPer1M) + (totalOutputMillion * origOutPer1M);
-    const savePercent = costOriginal > 0 ? Math.round(((costOriginal - totalActualCost) / costOriginal) * 100) : 80;
+    const savePercent = costOriginal > 0 ? Math.round(((costOriginal - totalActualCost) / costOriginal) * 100) : 84;
 
     // Token 显示文案格式化
     let tokenText = `${(totalTokensMillion * 1_000_000).toLocaleString()} Tokens (${totalTokensMillion}M)`;
     if (totalTokensMillion === 100) {
       tokenText = `100,000,000 Tokens (1 亿 / 100M 基准)`;
-    } else if (totalTokensMillion > 100) {
-      tokenText = `${(totalTokensMillion * 1_000_000).toLocaleString()} Tokens (${(totalTokensMillion / 100).toFixed(1)} 亿 / ${totalTokensMillion}M)`;
+    } else if (totalTokensMillion >= 100) {
+      tokenText = `${(totalTokensMillion * 1_000_000).toLocaleString()} Tokens (${(totalTokensMillion / 100).toFixed(0)} 亿 / ${totalTokensMillion}M)`;
     }
 
     if (tokenDisplay) {
@@ -154,6 +159,9 @@ document.addEventListener('DOMContentLoaded', () => {
       calcResultPrice.classList.remove('anim-bump');
       void calcResultPrice.offsetWidth; // 触发 reflow 重启动画
       calcResultPrice.classList.add('anim-bump');
+    }
+    if (breakdownDiscount) {
+      breakdownDiscount.textContent = `${discountLabel} (原厂价 × ${discountFactor})`;
     }
     if (breakdownHit) {
       breakdownHit.textContent = `¥${costHit.toFixed(2)} (${hitInputMillion.toFixed(1)}M Tokens)`;
@@ -168,7 +176,7 @@ document.addEventListener('DOMContentLoaded', () => {
       breakdownOriginal.textContent = `约 ¥${costOriginal.toFixed(2)}`;
     }
     if (saveTag) {
-      saveTag.textContent = `${discountLabel} · 叠加缓存立省 ${savePercent}%`;
+      saveTag.textContent = `平台专属 ${discountLabel} · 叠加缓存立省 ${savePercent}%`;
     }
   }
 

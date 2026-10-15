@@ -1863,14 +1863,14 @@ print(res.content)</code></pre>
       <div class="calculator-box anim-fade-up">
         <div class="calc-inputs-col">
           <div class="calc-field">
-            <label class="calc-label" for="calcModelSelect">选择目标大模型与专属折扣</label>
+            <label class="calc-label" for="calcModelSelect">选择目标大模型</label>
             <div class="select-wrapper">
               <select class="calc-select" id="calcModelSelect">
-                <!-- 用户指定四大主力模型与折扣 -->
-                <option value="deepseek-v4.1-flash" data-discount="0.6" data-label="6折特惠" data-hit="0.08" data-miss="0.80" data-out="3.20" data-orighit="0.133" data-origmiss="1.33" data-origout="5.33" selected>deepseek-v4.1-flash（飞心 6折特惠 · 极速高通量）</option>
-                <option value="claude-opus-5-5" data-discount="0.4" data-label="4折特惠" data-hit="4.32" data-miss="43.20" data-out="21.60" data-orighit="10.80" data-origmiss="108.00" data-origout="54.00">claude-opus-5-5（飞心 4折特惠 · 顶尖智力超大模型）</option>
-                <option value="gpt-6-astra" data-discount="0.3" data-label="3折特惠" data-hit="2.70" data-miss="5.40" data-out="2.10" data-orighit="9.00" data-origmiss="18.00" data-origout="7.00">gpt-6-astra（飞心 3折特惠 · 新一代全能主力）</option>
-                <option value="gpt-6.1-sol" data-discount="0.3" data-label="3折特惠" data-hit="5.40" data-miss="10.80" data-out="4.20" data-orighit="18.00" data-origmiss="36.00" data-origout="14.00">gpt-6.1-sol（飞心 3折特惠 · 深度推理旗舰）</option>
+                <!-- 真实官方模型价格系数与折扣：模型名称纯净显示，折扣在结果价格中核算 -->
+                <option value="deepseek-v4.1-flash" data-discount="0.6" data-label="6折特惠" data-hit="0.024" data-miss="0.60" data-out="2.40" data-orighit="0.04" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
+                <option value="claude-opus-5-5" data-discount="0.4" data-label="4折特惠" data-hit="0.584" data-miss="11.68" data-out="58.40" data-orighit="1.46" data-origmiss="29.20" data-origout="146.00">claude-opus-5-5</option>
+                <option value="gpt-6-astra" data-discount="0.3" data-label="3折特惠" data-hit="2.19" data-miss="21.90" data-out="109.50" data-orighit="7.30" data-origmiss="73.00" data-origout="365.00">gpt-6-astra</option>
+                <option value="gpt-6.1-sol" data-discount="0.3" data-label="3折特惠" data-hit="0.219" data-miss="4.38" data-out="21.90" data-orighit="0.73" data-origmiss="14.60" data-origout="73.00">gpt-6.1-sol</option>
               </select>
             </div>
           </div>
@@ -1878,10 +1878,10 @@ print(res.content)</code></pre>
           <div class="calc-field">
             <div class="slider-label-row">
               <label class="calc-label" for="calcTokensSlider">预计 Token 消耗总量</label>
-              <span class="slider-display" id="tokenDisplay">100,000,000 Tokens (1 亿 / 100M)</span>
+              <span class="slider-display" id="tokenDisplay">100,000,000 Tokens (1 亿 / 100M 基准)</span>
             </div>
-            <!-- 按 1 亿 Token (100M) 为基准测算 -->
-            <input type="range" class="calc-slider" id="calcTokensSlider" min="10" max="500" value="100" step="10">
+            <!-- 5 个离散档位 (10M, 50M, 100M, 300M, 500M)，索引 0-4，默认 2 即 100M 正中 50% 位置，滑块与刻度物理绝对对齐 -->
+            <input type="range" class="calc-slider" id="calcTokensSlider" min="0" max="4" value="2" step="1">
             <div class="slider-ticks">
               <span>10M</span>
               <span>50M</span>
@@ -1891,21 +1891,21 @@ print(res.content)</code></pre>
             </div>
           </div>
 
-          <!-- 真实场景分布标签与比例条 -->
+          <!-- 真实场景分布标签与比例条：输入远大于输出（输入 96% : 输出 4%），结合 90% 智能缓存 -->
           <div class="calc-field">
             <div class="slider-label-row">
               <label class="calc-label">真实生产环境流量分布模型</label>
               <span class="cache-hit-tag">✓ 智能上下文缓存命中率: 90%</span>
             </div>
             <div class="ratio-bar-box">
-              <div class="ratio-segment hit" style="width: 76.5%;">缓存命中输入: 76.5%</div>
-              <div class="ratio-segment miss" style="width: 8.5%;">首次未缓存输入: 8.5%</div>
-              <div class="ratio-segment out" style="width: 15%;">模型回复输出: 15%</div>
+              <div class="ratio-segment hit" style="width: 86.4%;">缓存命中输入: 86.4%</div>
+              <div class="ratio-segment miss" style="width: 9.6%;">首次未缓存: 9.6%</div>
+              <div class="ratio-segment out" style="width: 4.0%;">输出: 4%</div>
             </div>
             <div class="ratio-legend-row">
-              <span class="legend-item"><span class="legend-dot hit"></span> 命中缓存输入 (90% 缓存命中)</span>
-              <span class="legend-item"><span class="legend-dot miss"></span> 首次未缓存输入 (10% 未命中)</span>
-              <span class="legend-item"><span class="legend-dot out"></span> 模型生成输出 (15%)</span>
+              <span class="legend-item"><span class="legend-dot hit"></span> 命中缓存输入 (86.4%)</span>
+              <span class="legend-item"><span class="legend-dot miss"></span> 首次未缓存输入 (9.6%)</span>
+              <span class="legend-item"><span class="legend-dot out"></span> 模型生成输出 (4.0%)</span>
             </div>
           </div>
         </div>
@@ -1914,31 +1914,35 @@ print(res.content)</code></pre>
           <div class="result-card">
             <div class="result-card-header">
               <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag" id="saveTag">6折特惠 · 叠加缓存立省 85%</span>
+              <span class="save-tag" id="saveTag">平台专属 6折 · 叠加缓存立省 84%</span>
             </div>
 
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val" id="calcResultPrice">17.72</span>
+              <span class="price-val" id="calcResultPrice">17.43</span>
               <span class="price-sub">折后实付</span>
             </div>
 
             <div class="result-breakdown">
-              <div class="breakdown-row">
-                <span>缓存命中输入 (76.5% 命中):</span>
-                <span id="breakdownHit">¥6.12 (76.5M Tokens)</span>
+              <div class="breakdown-row highlight" id="discountRow">
+                <span>平台专属特惠折扣：</span>
+                <span id="breakdownDiscount" style="color: var(--brand-orange); font-weight: 700;">6折特惠 (原厂价 × 0.6)</span>
               </div>
               <div class="breakdown-row">
-                <span>首次未缓存输入 (8.5% 首次未命中):</span>
-                <span id="breakdownMiss">¥6.80 (8.5M Tokens)</span>
+                <span>缓存命中输入 (86.4% 命中):</span>
+                <span id="breakdownHit">¥2.07 (86.4M Tokens)</span>
               </div>
               <div class="breakdown-row">
-                <span>模型输出回复 (15.0% 输出):</span>
-                <span id="breakdownOut">¥4.80 (15.0M Tokens)</span>
+                <span>首次未缓存输入 (9.6% 首次未命中):</span>
+                <span id="breakdownMiss">¥5.76 (9.6M Tokens)</span>
               </div>
-              <div class="breakdown-row highlight">
-                <span>无缓存无折扣原价：</span>
-                <span id="breakdownOriginal" class="strikethrough">约 ¥121.00</span>
+              <div class="breakdown-row">
+                <span>模型输出回复 (4.0% 输出):</span>
+                <span id="breakdownOut">¥9.60 (4.0M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>官方原厂无折扣无缓存原价：</span>
+                <span id="breakdownOriginal" class="strikethrough">约 ¥112.00</span>
               </div>
             </div>
 
@@ -2278,45 +2282,50 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  // 5. 生产级 90% 缓存费用测算器 (按 1 亿 Token 换算，输入 85%, 输出 15%, 90% 缓存命中，含模型特惠折扣)
+  // 5. 真实生产级费用测算器 (输入96%, 输出4%, 90%缓存命中, 真实官方单价 + 平台专属折扣)
   const calcSelect = document.getElementById('calcModelSelect');
   const calcTokensSlider = document.getElementById('calcTokensSlider');
   const tokenDisplay = document.getElementById('tokenDisplay');
   const calcResultPrice = document.getElementById('calcResultPrice');
+  const breakdownDiscount = document.getElementById('breakdownDiscount');
   const breakdownHit = document.getElementById('breakdownHit');
   const breakdownMiss = document.getElementById('breakdownMiss');
   const breakdownOut = document.getElementById('breakdownOut');
   const breakdownOriginal = document.getElementById('breakdownOriginal');
   const saveTag = document.getElementById('saveTag');
 
+  // 5 个离散档位 (单位: M Tokens)，分别对应 0%, 25%, 50%, 75%, 100%
+  const TOKEN_STEPS = [10, 50, 100, 300, 500];
+
   function updateCalculator() {
     if (!calcSelect || !calcTokensSlider || !calcSelect.selectedOptions[0]) return;
 
     const opt = calcSelect.selectedOptions[0];
     const discountLabel = opt.getAttribute('data-label') || '特惠折扣';
+    const discountFactor = parseFloat(opt.getAttribute('data-discount')) || 0.6;
     
-    // 折后单价 (每 1M Token, 单位: 元)
-    const priceHitPer1M = parseFloat(opt.getAttribute('data-hit')) || 0.08;
-    const priceMissPer1M = parseFloat(opt.getAttribute('data-miss')) || 0.80;
-    const priceOutPer1M = parseFloat(opt.getAttribute('data-out')) || 3.20;
+    // 真实折后单价 (每 1M Token, 单位: 人民币元)
+    const priceHitPer1M = parseFloat(opt.getAttribute('data-hit')) || 0.024;
+    const priceMissPer1M = parseFloat(opt.getAttribute('data-miss')) || 0.60;
+    const priceOutPer1M = parseFloat(opt.getAttribute('data-out')) || 2.40;
 
-    // 官方原厂无折扣无缓存基准单价 (每 1M Token, 单位: 元)
-    const origMissPer1M = parseFloat(opt.getAttribute('data-origmiss')) || 1.33;
-    const origOutPer1M = parseFloat(opt.getAttribute('data-origout')) || 5.33;
+    // 官方原厂无折扣无缓存基准单价 (每 1M Token, 单位: 人民币元)
+    const origMissPer1M = parseFloat(opt.getAttribute('data-origmiss')) || 1.00;
+    const origOutPer1M = parseFloat(opt.getAttribute('data-origout')) || 4.00;
 
-    // 滑块值 (单位: M Tokens, 默认 100M = 1 亿)
-    const sliderValMillion = parseInt(calcTokensSlider.value, 10) || 100;
-    const totalTokensMillion = sliderValMillion;
+    // 离散滑块档位索引 (0-4，默认 2 即 100M / 1 亿基准)
+    const stepIndex = parseInt(calcTokensSlider.value, 10) || 0;
+    const totalTokensMillion = TOKEN_STEPS[stepIndex] !== undefined ? TOKEN_STEPS[stepIndex] : 100;
 
-    // 流量分布模型：输入 85%，输出 15%
-    const totalInputMillion = totalTokensMillion * 0.85;
-    const totalOutputMillion = totalTokensMillion * 0.15;
+    // 真实生产环境长上下文/Agent 流量分布模型：输入远大于输出（输入 96%，输出 4%）
+    const totalInputMillion = totalTokensMillion * 0.96;
+    const totalOutputMillion = totalTokensMillion * 0.04;
 
     // 智能 Prompt Cache 命中率 90%
-    const hitInputMillion = totalInputMillion * 0.90; // 占总流量 76.5%
-    const missInputMillion = totalInputMillion * 0.10; // 占总流量 8.5%
+    const hitInputMillion = totalInputMillion * 0.90;  // 占总流量 86.4%
+    const missInputMillion = totalInputMillion * 0.10; // 占总流量 9.6%
 
-    // 实际折后费用测算
+    // 实际折后总费用测算
     const costHit = hitInputMillion * priceHitPer1M;
     const costMiss = missInputMillion * priceMissPer1M;
     const costOut = totalOutputMillion * priceOutPer1M;
@@ -2324,14 +2333,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 官方原厂无折扣、无缓存原价对比
     const costOriginal = (totalInputMillion * origMissPer1M) + (totalOutputMillion * origOutPer1M);
-    const savePercent = costOriginal > 0 ? Math.round(((costOriginal - totalActualCost) / costOriginal) * 100) : 80;
+    const savePercent = costOriginal > 0 ? Math.round(((costOriginal - totalActualCost) / costOriginal) * 100) : 84;
 
     // Token 显示文案格式化
     let tokenText = `${(totalTokensMillion * 1_000_000).toLocaleString()} Tokens (${totalTokensMillion}M)`;
     if (totalTokensMillion === 100) {
       tokenText = `100,000,000 Tokens (1 亿 / 100M 基准)`;
-    } else if (totalTokensMillion > 100) {
-      tokenText = `${(totalTokensMillion * 1_000_000).toLocaleString()} Tokens (${(totalTokensMillion / 100).toFixed(1)} 亿 / ${totalTokensMillion}M)`;
+    } else if (totalTokensMillion >= 100) {
+      tokenText = `${(totalTokensMillion * 1_000_000).toLocaleString()} Tokens (${(totalTokensMillion / 100).toFixed(0)} 亿 / ${totalTokensMillion}M)`;
     }
 
     if (tokenDisplay) {
@@ -2342,6 +2351,9 @@ document.addEventListener('DOMContentLoaded', () => {
       calcResultPrice.classList.remove('anim-bump');
       void calcResultPrice.offsetWidth; // 触发 reflow 重启动画
       calcResultPrice.classList.add('anim-bump');
+    }
+    if (breakdownDiscount) {
+      breakdownDiscount.textContent = `${discountLabel} (原厂价 × ${discountFactor})`;
     }
     if (breakdownHit) {
       breakdownHit.textContent = `¥${costHit.toFixed(2)} (${hitInputMillion.toFixed(1)}M Tokens)`;
@@ -2356,7 +2368,7 @@ document.addEventListener('DOMContentLoaded', () => {
       breakdownOriginal.textContent = `约 ¥${costOriginal.toFixed(2)}`;
     }
     if (saveTag) {
-      saveTag.textContent = `${discountLabel} · 叠加缓存立省 ${savePercent}%`;
+      saveTag.textContent = `平台专属 ${discountLabel} · 叠加缓存立省 ${savePercent}%`;
     }
   }
 
