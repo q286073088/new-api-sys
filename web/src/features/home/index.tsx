@@ -1,6 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { Link } from '@tanstack/react-router'
+import { useTranslation } from 'react-i18next'
+import { RichContent } from '@/components/rich-content'
 import { useTheme } from '@/context/theme-provider'
+import { isHttpUrl, isLikelyHtml } from '@/lib/content-format'
+import { useHomePageContent } from './hooks'
 import './flystar-home.css'
 
 interface ModelPricing {
@@ -160,6 +164,103 @@ const FAQS = [
 ]
 
 export function Home() {
+  const { t, i18n } = useTranslation()
+  const { resolvedTheme } = useTheme()
+  const iframeRef = useRef<HTMLIFrameElement>(null)
+  const { content, isLoaded } = useHomePageContent()
+
+  const syncIframePreferences = useCallback(() => {
+    try {
+      iframeRef.current?.contentWindow?.postMessage(
+        { themeMode: resolvedTheme, lang: i18n.language },
+        '*'
+      )
+    } catch {
+      // 跨域或未就绪时静默处理
+    }
+  }, [i18n.language, resolvedTheme])
+
+  useEffect(() => {
+    syncIframePreferences()
+  }, [syncIframePreferences])
+
+  if (!isLoaded) {
+    return (
+      <div className="flystar-home-root min-h-screen bg-[var(--fs-bg)] flex items-center justify-center text-sm text-[var(--fs-text-muted)]">
+        {t('Loading...')}
+      </div>
+    )
+  }
+
+  // 1. 若管理员在系统设置中配置了自定义首页内容
+  if (content && content.trim()) {
+    const trimmed = content.trim()
+    const isUrl = isHttpUrl(trimmed) || (trimmed.startsWith('/') && !trimmed.includes('\n'))
+
+    if (isUrl) {
+      return (
+        <div className="flystar-home-root min-h-screen bg-[var(--fs-bg)]">
+          <iframe
+            ref={iframeRef}
+            src={trimmed}
+            className="h-screen w-full border-none"
+            title={t('Custom Home Page')}
+            sandbox="allow-forms allow-popups allow-popups-to-escape-sandbox allow-scripts allow-same-origin allow-top-navigation-by-user-activation"
+            onLoad={syncIframePreferences}
+          />
+        </div>
+      )
+    }
+
+    const contentIsHtml = isLikelyHtml(trimmed)
+    if (contentIsHtml) {
+      // 若包含完整的文档结构或脚本/样式，直接通过 srcDoc iframe 渲染，彻底杜绝 DOMPurify 剥离脚本导致白屏和交互失效
+      const isDocumentOrScripted = /<!doctype html|<html|<head|<script|<style/i.test(trimmed)
+      if (isDocumentOrScripted) {
+        return (
+          <div className="flystar-home-root min-h-screen bg-[var(--fs-bg)]">
+            <iframe
+              ref={iframeRef}
+              srcDoc={trimmed}
+              className="min-h-screen w-full border-none"
+              title={t('Custom Home Page')}
+              sandbox="allow-forms allow-popups allow-popups-to-escape-sandbox allow-scripts allow-same-origin allow-top-navigation-by-user-activation"
+              onLoad={syncIframePreferences}
+            />
+          </div>
+        )
+      }
+
+      return (
+        <div className="flystar-home-root min-h-screen bg-[var(--fs-bg)]">
+          <RichContent
+            mode="html"
+            htmlVariant="isolated"
+            content={trimmed}
+            className="custom-home-content"
+          />
+        </div>
+      )
+    }
+
+    return (
+      <div className="flystar-home-root min-h-screen bg-[var(--fs-bg)]">
+        <div className="mx-auto max-w-6xl px-4 py-8">
+          <RichContent
+            mode="markdown"
+            content={trimmed}
+            className="custom-home-content"
+          />
+        </div>
+      </div>
+    )
+  }
+
+  // 2. 默认未配置时：渲染开箱即用的 FLYSTAR 飞心原生 React 首页
+  return <FlystarNativeHome />
+}
+
+function FlystarNativeHome() {
   const { resolvedTheme, setTheme } = useTheme()
   const [selectedModel, setSelectedModel] = useState<string>('deepseek-v4.1-flash')
   const [sliderStepIndex, setSliderStepIndex] = useState<number>(2) // 默认 100M

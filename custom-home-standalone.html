@@ -1406,12 +1406,17 @@ html[data-theme="light"] .icon-moon {
   }
 }
 
-/* 2. 元素平滑渐进式入场（配合 JS IntersectionObserver 动态激活） */
+/* 2. 元素平滑渐进式入场（默认可见，若 JS 就绪则提供精细入场动效，杜绝无脚本环境白屏） */
 .anim-fade-up {
-  opacity: 0;
-  transform: translateY(20px);
+  opacity: 1;
+  transform: translateY(0);
   transition: opacity 0.65s cubic-bezier(0.16, 1, 0.3, 1), transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
   will-change: opacity, transform;
+}
+
+.js-anim-ready .anim-fade-up:not(.is-visible) {
+  opacity: 0;
+  transform: translateY(20px);
 }
 
 .anim-fade-up.is-visible {
@@ -1420,10 +1425,15 @@ html[data-theme="light"] .icon-moon {
 }
 
 .anim-pop {
-  opacity: 0;
-  transform: scale(0.92);
+  opacity: 1;
+  transform: scale(1);
   transition: opacity 0.45s ease, transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
   will-change: opacity, transform;
+}
+
+.js-anim-ready .anim-pop:not(.is-visible) {
+  opacity: 0;
+  transform: scale(0.92);
 }
 
 .anim-pop.is-visible {
@@ -2358,6 +2368,9 @@ print(res.content)</code></pre>
  */
 
 document.addEventListener('DOMContentLoaded', () => {
+  // 标记 JS 运行环境已就绪，激活平滑滚动动效
+  document.documentElement.classList.add('js-anim-ready');
+
   // 1. 深色与浅色主题切换
   const themeToggleBtn = document.getElementById('themeToggleBtn');
   
@@ -2580,6 +2593,19 @@ document.addEventListener('DOMContentLoaded', () => {
   } else {
     // 降级兜底直接激活
     animElements.forEach(el => el.classList.add('is-visible'));
+  }
+
+  // 8. 嵌入 iframe 场景下，确保链接跳转到顶级窗口而不是在 iframe 内部套娃
+  if (window.self !== window.top) {
+    document.addEventListener('click', (e) => {
+      const anchor = e.target.closest('a');
+      if (anchor && anchor.href && !anchor.getAttribute('target')) {
+        const href = anchor.getAttribute('href');
+        if (href && !href.startsWith('#') && !href.startsWith('javascript:')) {
+          anchor.target = '_top';
+        }
+      }
+    }, true);
   }
 });
 
