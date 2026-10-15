@@ -126,6 +126,15 @@ button {
   gap: 12px;
 }
 
+.brand-logo-img {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
+}
+
 .brand-icon {
   width: 34px;
   height: 34px;
@@ -1299,7 +1308,72 @@ html[data-theme="light"] .icon-moon {
 
 /* ================== 全局科技动效系统 ================== */
 
-/* 1. SVG 拓扑网络连线流动光效 */
+/* 1. 全球骨干航线网络流光动效 (大圆航线穿梭，告别凌乱杂线) */
+.global-arc-flow {
+  stroke: var(--brand-orange);
+  stroke-width: 1.8;
+  stroke-dasharray: 16 220;
+  stroke-linecap: round;
+  animation: globalArcStream 13s linear infinite;
+}
+
+.global-arc-flow-2 {
+  stroke: #f97316;
+  stroke-width: 1.8;
+  stroke-dasharray: 20 260;
+  stroke-linecap: round;
+  animation: globalArcStream 17s linear infinite;
+  animation-delay: 2.5s;
+}
+
+.global-arc-flow-3 {
+  stroke: var(--brand-orange);
+  stroke-width: 2.2;
+  stroke-dasharray: 24 300;
+  stroke-linecap: round;
+  animation: globalArcStream 21s linear infinite;
+  animation-delay: 4.5s;
+}
+
+.global-arc-flow-4 {
+  stroke: #f97316;
+  stroke-width: 1.6;
+  stroke-dasharray: 14 180;
+  stroke-linecap: round;
+  animation: globalArcStream 15s linear infinite;
+  animation-delay: 1.5s;
+}
+
+.global-arc-flow-5 {
+  stroke: var(--brand-orange);
+  stroke-width: 1.6;
+  stroke-dasharray: 16 210;
+  stroke-linecap: round;
+  animation: globalArcStream 19s linear infinite;
+  animation-delay: 3s;
+}
+
+@keyframes globalArcStream {
+  from {
+    stroke-dashoffset: 800;
+  }
+  to {
+    stroke-dashoffset: -800;
+  }
+}
+
+.hub-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  fill: var(--text-subtle);
+  opacity: 0.75;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* 兼容保留 flow-path */
 .flow-path {
   stroke-dasharray: 8 8;
   animation: flowNetwork 18s linear infinite;

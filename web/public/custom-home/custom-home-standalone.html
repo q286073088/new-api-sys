@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FLYSTAR 飞心 - 统一大模型聚合 API 平台 | 一站式接入全球主流大模型</title>
-  <meta name="description" content="FLYSTAR 飞心致力于提供稳定、高速、开箱即用的大模型统一聚合 API 服务。完全兼容 OpenAI 接口规范，覆盖 DeepSeek、Claude-5、GPT-6、Gemini、Grok 等全网最新顶尖模型。">
+  <meta name="description" content="FLYSTAR 飞心致力于提供稳定、高速、开箱即用的大模型统一聚合 API 服务。完全兼容 OpenAI 接口规范，全面接入 DeepSeek、Claude、GPT、Gemini、Grok、字节豆包等全球前沿大模型。">
   <link rel="icon" href="/favicon.ico">
   <style>
 /*
@@ -133,6 +133,15 @@ button {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.brand-logo-img {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
 }
 
 .brand-icon {
@@ -1308,7 +1317,72 @@ html[data-theme="light"] .icon-moon {
 
 /* ================== 全局科技动效系统 ================== */
 
-/* 1. SVG 拓扑网络连线流动光效 */
+/* 1. 全球骨干航线网络流光动效 (大圆航线穿梭，告别凌乱杂线) */
+.global-arc-flow {
+  stroke: var(--brand-orange);
+  stroke-width: 1.8;
+  stroke-dasharray: 16 220;
+  stroke-linecap: round;
+  animation: globalArcStream 13s linear infinite;
+}
+
+.global-arc-flow-2 {
+  stroke: #f97316;
+  stroke-width: 1.8;
+  stroke-dasharray: 20 260;
+  stroke-linecap: round;
+  animation: globalArcStream 17s linear infinite;
+  animation-delay: 2.5s;
+}
+
+.global-arc-flow-3 {
+  stroke: var(--brand-orange);
+  stroke-width: 2.2;
+  stroke-dasharray: 24 300;
+  stroke-linecap: round;
+  animation: globalArcStream 21s linear infinite;
+  animation-delay: 4.5s;
+}
+
+.global-arc-flow-4 {
+  stroke: #f97316;
+  stroke-width: 1.6;
+  stroke-dasharray: 14 180;
+  stroke-linecap: round;
+  animation: globalArcStream 15s linear infinite;
+  animation-delay: 1.5s;
+}
+
+.global-arc-flow-5 {
+  stroke: var(--brand-orange);
+  stroke-width: 1.6;
+  stroke-dasharray: 16 210;
+  stroke-linecap: round;
+  animation: globalArcStream 19s linear infinite;
+  animation-delay: 3s;
+}
+
+@keyframes globalArcStream {
+  from {
+    stroke-dashoffset: 800;
+  }
+  to {
+    stroke-dashoffset: -800;
+  }
+}
+
+.hub-label {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  fill: var(--text-subtle);
+  opacity: 0.75;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* 兼容保留 flow-path */
 .flow-path {
   stroke-dasharray: 8 8;
   animation: flowNetwork 18s linear infinite;
@@ -1532,12 +1606,7 @@ html[data-theme="light"] .icon-moon {
     <div class="header-container">
       <div class="header-left">
         <a href="/" class="brand-logo" aria-label="FLYSTAR 飞心">
-          <svg class="brand-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect width="32" height="32" rx="8" class="brand-logo-bg" fill="#181e29" stroke="#2d3748" stroke-width="1.5"/>
-            <path d="M16 6L19 13L26 16L19 19L16 26L13 19L6 16L13 13L16 6Z" fill="#ea580c"/>
-            <circle cx="16" cy="16" r="2.5" fill="#ffffff"/>
-            <path d="M25 7L26 10L29 11L26 12L25 15L24 12L21 11L24 10L25 7Z" fill="#f97316" opacity="0.85"/>
-          </svg>
+          <img src="https://flystarglobal-1409427155.cos.eu-frankfurt.myqcloud.com/flystar-ai-logo.png" alt="FLYSTAR 飞心" class="brand-logo-img">
           <div class="brand-text-group">
             <span class="brand-name">FLYSTAR</span>
             <span class="brand-sub">飞心 API</span>
@@ -1558,7 +1627,7 @@ html[data-theme="light"] .icon-moon {
         <a href="#faq" class="nav-link">常见问题</a>
       </nav>
 
-      <!-- 右侧操作区：主题切换、登录、控制台、模型广场（排在控制台后面） -->
+      <!-- 右侧操作区：主题切换、控制台、模型广场（已去除登录按钮，未登录自动跳转） -->
       <div class="header-right">
         <!-- 主题切换按钮（深色/浅色） -->
         <button class="theme-toggle-btn" id="themeToggleBtn" aria-label="切换浅色/深色主题" title="切换浅色/深色主题">
@@ -1578,7 +1647,6 @@ html[data-theme="light"] .icon-moon {
           </svg>
         </button>
 
-        <a href="/login" class="btn btn-secondary">登录</a>
         <a href="/console" class="btn btn-primary" title="进入系统控制台">控制台</a>
         <a href="/pricing" class="btn btn-outline" title="跳转到自带模型广场">模型广场</a>
 
@@ -1602,7 +1670,6 @@ html[data-theme="light"] .icon-moon {
       <div class="mobile-auth-actions">
         <a href="/console" class="btn btn-primary btn-block">进入系统控制台</a>
         <a href="/pricing" class="btn btn-outline btn-block">访问模型广场</a>
-        <a href="/login" class="btn btn-secondary btn-block">用户登录</a>
       </div>
     </div>
   </header>
@@ -1618,26 +1685,65 @@ html[data-theme="light"] .icon-moon {
             </pattern>
           </defs>
           <rect width="100%" height="100%" fill="url(#dotGrid)"/>
-          <g class="network-routes" stroke="#ea580c" stroke-width="1.2" opacity="0.45" stroke-dasharray="4 4">
-            <path d="M 220 220 Q 420 120 680 280 T 1140 240" class="flow-path"/>
-            <path d="M 180 480 Q 480 380 820 490 T 1280 400" class="flow-path-2"/>
-            <path d="M 320 220 L 480 380"/>
-            <path d="M 680 280 L 820 490"/>
-            <path d="M 960 260 L 1140 240"/>
+
+          <!-- 全球地球经纬大圆底弧（微弱透视，构建宏观球体感） -->
+          <g class="global-meridians" stroke="#ea580c" stroke-width="1" opacity="0.14" fill="none">
+            <path d="M 80 500 C 440 340, 1000 340, 1360 500" stroke-dasharray="6 8"/>
+            <path d="M 140 220 C 500 110, 940 110, 1300 220" stroke-dasharray="6 8"/>
+            <ellipse cx="720" cy="380" rx="580" ry="240" stroke-dasharray="4 8" opacity="0.08"/>
           </g>
-          <g class="network-nodes">
-            <circle cx="220" cy="220" r="4" fill="#ea580c"/>
-            <circle cx="220" cy="220" r="12" stroke="#ea580c" stroke-width="1" class="pulse-ring"/>
 
-            <circle cx="680" cy="280" r="5" fill="#f97316"/>
-            <circle cx="680" cy="280" r="16" stroke="#f97316" stroke-width="1" class="pulse-ring delay-1"/>
+          <!-- 全球跨大洲骨干航线轨道（静态大圆弧线底轨） -->
+          <g class="global-routes-track" stroke="#ea580c" stroke-width="1.2" opacity="0.28" fill="none">
+            <!-- 亚太核心 -> 欧洲核心 航线 -->
+            <path d="M 360 380 C 480 230, 600 180, 740 230"/>
+            <!-- 欧洲核心 -> 北美核心 跨大西洋航线 -->
+            <path d="M 740 230 C 880 160, 1040 180, 1160 250"/>
+            <!-- 跨太平洋大圆超级骨干航线 (亚太 -> 北美) -->
+            <path d="M 360 380 C 560 90, 960 80, 1160 250"/>
+            <!-- 亚太 -> 大洋洲/南向航线 -->
+            <path d="M 360 380 Q 400 480, 460 570"/>
+            <!-- 北美 -> 拉美/南美航线 -->
+            <path d="M 1160 250 Q 1200 380, 1220 500"/>
+          </g>
 
-            <circle cx="1140" cy="240" r="4.5" fill="#ea580c"/>
-            <circle cx="1140" cy="240" r="14" stroke="#ea580c" stroke-width="1" class="pulse-ring delay-2"/>
+          <!-- 全球航线动态流动光斑/光线（按大圆航线平滑流动，绝不杂乱） -->
+          <g class="global-routes-flow" fill="none">
+            <path d="M 360 380 C 480 230, 600 180, 740 230" class="global-arc-flow"/>
+            <path d="M 740 230 C 880 160, 1040 180, 1160 250" class="global-arc-flow-2"/>
+            <path d="M 360 380 C 560 90, 960 80, 1160 250" class="global-arc-flow-3"/>
+            <path d="M 360 380 Q 400 480, 460 570" class="global-arc-flow-4"/>
+            <path d="M 1160 250 Q 1200 380, 1220 500" class="global-arc-flow-5"/>
+          </g>
 
-            <circle cx="480" cy="380" r="4" fill="#f97316"/>
-            <circle cx="820" cy="490" r="5" fill="#ea580c"/>
-            <circle cx="1280" cy="400" r="4" fill="#f97316"/>
+          <!-- 全球骨干中心节点与脉冲雷达波 -->
+          <g class="global-nodes">
+            <!-- 亚太中心枢纽 (Asia-Pacific) -->
+            <circle cx="360" cy="380" r="5" fill="#ea580c"/>
+            <circle cx="360" cy="380" r="16" stroke="#ea580c" stroke-width="1" class="pulse-ring"/>
+            <circle cx="360" cy="380" r="2.5" fill="#ffffff"/>
+            <text x="360" y="414" text-anchor="middle" class="hub-label">AP-HUB · 东亚</text>
+
+            <!-- 欧洲中心枢纽 (Europe) -->
+            <circle cx="740" cy="230" r="5" fill="#f97316"/>
+            <circle cx="740" cy="230" r="16" stroke="#f97316" stroke-width="1" class="pulse-ring delay-1"/>
+            <circle cx="740" cy="230" r="2.5" fill="#ffffff"/>
+            <text x="740" y="210" text-anchor="middle" class="hub-label">EU-CENTRAL · 欧洲</text>
+
+            <!-- 北美中心枢纽 (North America) -->
+            <circle cx="1160" cy="250" r="5" fill="#ea580c"/>
+            <circle cx="1160" cy="250" r="16" stroke="#ea580c" stroke-width="1" class="pulse-ring delay-2"/>
+            <circle cx="1160" cy="250" r="2.5" fill="#ffffff"/>
+            <text x="1160" y="230" text-anchor="middle" class="hub-label">US-EAST · 北美</text>
+
+            <!-- 边缘中继节点 -->
+            <circle cx="460" cy="570" r="3.5" fill="#f97316" opacity="0.85"/>
+            <circle cx="460" cy="570" r="10" stroke="#f97316" stroke-width="0.8" class="pulse-ring delay-3"/>
+            <text x="460" y="595" text-anchor="middle" class="hub-label">OCEANIA</text>
+
+            <circle cx="1220" cy="500" r="3.5" fill="#f97316" opacity="0.85"/>
+            <circle cx="1220" cy="500" r="10" stroke="#f97316" stroke-width="0.8" class="pulse-ring delay-1"/>
+            <text x="1220" y="525" text-anchor="middle" class="hub-label">LATAM</text>
           </g>
         </svg>
       </div>
@@ -1656,7 +1762,7 @@ html[data-theme="light"] .icon-moon {
             </h1>
 
             <p class="hero-subtitle">
-              全面接入 DeepSeek、Claude-5、GPT-6、Gemini、Grok、字节豆包等全球前沿大模型。一个接口全聚合，原生智能缓存支持，按量透明计费。
+              全面接入 DeepSeek、Claude、GPT、Gemini、Grok、字节豆包等全球前沿大模型。一个接口全聚合，原生智能缓存支持，按量透明计费。
             </p>
 
             <div class="feature-pills-row">
@@ -1703,7 +1809,7 @@ html[data-theme="light"] .icon-moon {
                 <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
               </svg>
             </div>
-            <div class="stat-value">42+ <span class="stat-unit">款</span></div>
+            <div class="stat-value">100+ <span class="stat-unit">款</span></div>
             <div class="stat-desc">涵盖推理、文本、视觉、视频与多模态最新旗舰</div>
           </div>
 
@@ -2122,11 +2228,7 @@ print(res.content)</code></pre>
     <div class="footer-container">
       <div class="footer-brand-col">
         <div class="brand-logo">
-          <svg class="brand-icon" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect width="32" height="32" rx="8" class="brand-logo-bg" fill="#181e29" stroke="#2d3748" stroke-width="1.5"/>
-            <path d="M16 6L19 13L26 16L19 19L16 26L13 19L6 16L13 13L16 6Z" fill="#ea580c"/>
-            <circle cx="16" cy="16" r="2.5" fill="#ffffff"/>
-          </svg>
+          <img src="https://flystarglobal-1409427155.cos.eu-frankfurt.myqcloud.com/flystar-ai-logo.png" alt="FLYSTAR 飞心" class="brand-logo-img">
           <span class="brand-name">FLYSTAR 飞心</span>
         </div>
         <p class="footer-brand-desc">
