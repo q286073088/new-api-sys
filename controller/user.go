@@ -273,7 +273,11 @@ func Register(c *gin.Context) {
 		return
 	}
 	affCode := user.AffCode // this code is the inviter's code, not the user's own code
-	inviterId, _ := model.GetUserIdByAffCode(affCode)
+	inviterId, err := model.GetUserIdByAffCode(affCode)
+	if err != nil {
+		common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+		return
+	}
 	cleanUser := model.User{
 		Username:    user.Username,
 		Password:    user.Password,
@@ -337,7 +341,8 @@ func Register(c *gin.Context) {
 
 type userWithRoles struct {
 	*model.User
-	Roles []authz.RoleSummary `json:"roles"`
+	Roles         []authz.RoleSummary             `json:"roles"`
+	OAuthBindings []model.UserOAuthBindingSummary `json:"oauth_bindings"`
 }
 
 func usersWithRoles(users []*model.User) ([]userWithRoles, error) {
@@ -345,9 +350,17 @@ func usersWithRoles(users []*model.User) ([]userWithRoles, error) {
 	if err != nil {
 		return nil, err
 	}
+	userIds := make([]int, 0, len(users))
+	for _, user := range users {
+		userIds = append(userIds, user.Id)
+	}
+	bindings, err := model.GetUserOAuthBindingSummariesByUserIds(userIds)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]userWithRoles, 0, len(users))
 	for _, user := range users {
-		items = append(items, userWithRoles{User: user, Roles: roles[user.Id]})
+		items = append(items, userWithRoles{User: user, Roles: roles[user.Id], OAuthBindings: bindings[user.Id]})
 	}
 	return items, nil
 }

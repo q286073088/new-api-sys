@@ -817,7 +817,7 @@ func TestAuthorizationUserListsIncludeAssignedRoles(t *testing.T) {
 	db := model.DB
 	require.NoError(t, db.Model(root).Update("role", common.RoleRootUser).Error)
 	require.NoError(t, model.PublishUserAuthCache(root.Id))
-	require.NoError(t, db.AutoMigrate(&model.CasbinRule{}, &model.AuthzRole{}, &model.AuthzUserRole{}, &model.AuthzState{}))
+	require.NoError(t, db.AutoMigrate(&model.CasbinRule{}, &model.AuthzRole{}, &model.AuthzUserRole{}, &model.AuthzState{}, &model.UserOAuthBinding{}, &model.CustomOAuthProvider{}))
 	require.NoError(t, authz.Init(db))
 	rootToken, _, err := service.IssueAccessToken(identity)
 	require.NoError(t, err)

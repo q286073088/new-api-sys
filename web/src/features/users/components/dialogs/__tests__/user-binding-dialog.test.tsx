@@ -24,6 +24,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import {
   afterAll,
@@ -38,8 +39,11 @@ import {
 
 import { api } from '@/lib/api'
 import { STATUS_QUERY_KEY } from '@/lib/status-query'
+import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
+import { UserBindingsCell } from '../../user-bindings-cell'
+import { UsersProvider } from '../../users-provider'
 import { UserBindingDialog } from '../user-binding-dialog'
 
 /**
@@ -132,6 +136,7 @@ afterEach(() => {
   queryClients.splice(0).forEach((client) => client.clear())
   window.localStorage.clear()
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
+  useAuthStore.getState().auth.reset()
   apiClient.get = originalGet
   apiClient.delete = originalDelete
 })
@@ -329,4 +334,95 @@ describe('UserBindingDialog shared status updates', () => {
       expect(get).not.toHaveBeenCalled()
     }
   )
+})
+
+test('opens the existing dialog from the list and retains disabled built-in and custom bindings', async () => {
+  const get = vi.fn(async (url: string) => {
+    switch (url) {
+      case '/api/status':
+        return {
+          data: {
+            success: true,
+            data: { github_oauth: false, custom_oauth_providers: [] },
+          },
+        }
+      case '/api/user/7':
+        return { data: { success: true, data: user } }
+      case '/api/user/7/oauth/bindings':
+        return {
+          data: {
+            success: true,
+            data: [
+              {
+                provider_id: 9,
+                provider_name: 'Disabled provider',
+                provider_slug: 'disabled',
+                provider_icon: '',
+                provider_user_id: 'custom-user',
+              },
+            ],
+          },
+        }
+      default:
+        throw new Error(`Unexpected GET ${url}`)
+    }
+  })
+  apiClient.get = get
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'operator',
+    role: 10,
+    permissions: {
+      admin_permissions: { user: { read: true, security: true } },
+    },
+  })
+  renderWithQueryClient(
+    <UsersProvider>
+      <UserBindingsCell
+        user={{
+          ...user,
+          display_name: '',
+          quota: 0,
+          used_quota: 0,
+          request_count: 0,
+          group: 'default',
+          status: 1,
+          role: 1,
+          oauth_bindings: [
+            {
+              provider_id: 9,
+              provider_name: 'Disabled provider',
+              provider_user_id: 'custom-user',
+            },
+          ],
+        }}
+      />
+    </UsersProvider>
+  )
+  expect(get).not.toHaveBeenCalled()
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Manage Bindings: bound-user' })
+  )
+  const dialog = await screen.findByRole('dialog', {
+    name: 'Account Binding Management',
+  })
+  await screen.findByText('bound-user (ID: 7)')
+  for (const id of [
+    'github-user',
+    'discord-user',
+    'wechat-user',
+    'oidc-user',
+    'telegram-user',
+    'linuxdo-user',
+    'custom-user',
+  ]) {
+    expect(dialog).toHaveTextContent(id)
+  }
+  expect(within(dialog).getByText('GitHub').parentElement).toHaveTextContent(
+    'Disabled'
+  )
+  expect(
+    within(dialog).getByText('Disabled provider').parentElement
+  ).toHaveTextContent('Disabled')
+  expect(get).toHaveBeenCalledTimes(3)
 })

@@ -32,12 +32,23 @@ export type UserStatus = z.infer<typeof userStatusSchema>
 export const userRoleSchema = z.number()
 export type UserRole = z.infer<typeof userRoleSchema>
 
+export const userOAuthBindingSummarySchema = z.object({
+  provider_id: z.number(),
+  provider_name: z.string(),
+  provider_user_id: z.string(),
+})
+export type UserOAuthBindingSummary = z.infer<
+  typeof userOAuthBindingSummarySchema
+>
+
 export const userSchema = z.object({
   id: z.number(),
   username: z.string(),
   display_name: z.string(),
   password: z.string().optional(),
   github_id: z.string().optional(),
+  discord_id: z.string().optional(),
+  oauth_bindings: z.array(userOAuthBindingSummarySchema).optional(),
   oidc_id: z.string().optional(),
   wechat_id: z.string().optional(),
   telegram_id: z.string().optional(),

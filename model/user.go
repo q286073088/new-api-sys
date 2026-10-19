@@ -559,10 +559,13 @@ func GetSelfUserById(id int) (*User, error) {
 
 func GetUserIdByAffCode(affCode string) (int, error) {
 	if affCode == "" {
-		return 0, errors.New("affCode 为空！")
+		return 0, nil
 	}
 	var user User
 	err := DB.Select("id").First(&user, "aff_code = ?", affCode).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
 	return user.Id, err
 }
 
@@ -694,6 +697,7 @@ func (user *User) Insert(inviterId int) error {
 			if err := user.prepareForInsert(tx); err != nil {
 				return err
 			}
+			user.InviterId = inviterId
 			user.Quota = common.QuotaForNewUser
 			user.AffCode = common.GetRandomString(4)
 
@@ -758,6 +762,7 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 		if err := user.prepareForInsert(tx); err != nil {
 			return err
 		}
+		user.InviterId = inviterId
 		user.Quota = common.QuotaForNewUser
 		user.AffCode = common.GetRandomString(4)
 

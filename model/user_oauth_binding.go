@@ -27,6 +27,42 @@ func GetUserOAuthBindingsByUserId(userId int) ([]*UserOAuthBinding, error) {
 	return bindings, err
 }
 
+// UserOAuthBindingSummary contains only the account identifiers needed by user lists.
+type UserOAuthBindingSummary struct {
+	ProviderId     int    `json:"provider_id"`
+	ProviderName   string `json:"provider_name"`
+	ProviderUserId string `json:"provider_user_id"`
+}
+
+// GetUserOAuthBindingSummariesByUserIds fetches a page of bindings in one query,
+// including bindings for disabled or missing providers.
+func GetUserOAuthBindingSummariesByUserIds(userIds []int) (map[int][]UserOAuthBindingSummary, error) {
+	summaries := make(map[int][]UserOAuthBindingSummary, len(userIds))
+	if len(userIds) == 0 {
+		return summaries, nil
+	}
+	for _, userId := range userIds {
+		summaries[userId] = []UserOAuthBindingSummary{}
+	}
+	var bindings []struct {
+		UserId int
+		UserOAuthBindingSummary
+	}
+	err := DB.Model(&UserOAuthBinding{}).
+		Select("user_oauth_bindings.user_id, user_oauth_bindings.provider_id, user_oauth_bindings.provider_user_id, COALESCE(custom_oauth_providers.name, '') AS provider_name").
+		Joins("LEFT JOIN custom_oauth_providers ON custom_oauth_providers.id = user_oauth_bindings.provider_id").
+		Where("user_oauth_bindings.user_id IN ?", userIds).
+		Order("user_oauth_bindings.provider_id ASC").
+		Scan(&bindings).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, binding := range bindings {
+		summaries[binding.UserId] = append(summaries[binding.UserId], binding.UserOAuthBindingSummary)
+	}
+	return summaries, nil
+}
+
 // GetUserOAuthBinding returns a specific binding for a user and provider
 func GetUserOAuthBinding(userId, providerId int) (*UserOAuthBinding, error) {
 	var binding UserOAuthBinding

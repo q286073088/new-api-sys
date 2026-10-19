@@ -56,6 +56,7 @@ import {
   adminClearUserBinding,
   adminUnbindCustomOAuth,
 } from '../../api'
+import { USER_BINDING_FIELDS } from '../../lib/user-bindings'
 import type { User } from '../../types'
 
 interface Props {
@@ -90,63 +91,18 @@ interface StatusInfo {
   }>
 }
 
-const BUILTIN_BINDINGS: ReadonlyArray<{
-  key: string
-  field: string
-  label: string
-  icon: React.ReactNode
-  statusKey: keyof StatusInfo | null
-}> = [
-  {
-    key: 'email',
-    field: 'email',
-    label: 'Email',
-    icon: <Mail className='h-4 w-4' />,
-    statusKey: null,
-  },
-  {
-    key: 'github',
-    field: 'github_id',
-    label: 'GitHub',
-    icon: <SiGithub className='h-4 w-4' />,
-    statusKey: 'github_oauth',
-  },
-  {
-    key: 'discord',
-    field: 'discord_id',
-    label: 'Discord',
-    icon: <SiDiscord className='h-4 w-4' />,
-    statusKey: 'discord_oauth',
-  },
-  {
-    key: 'wechat',
-    field: 'wechat_id',
-    label: 'WeChat',
-    icon: <MessageCircle className='h-4 w-4' />,
-    statusKey: 'wechat_login',
-  },
-  {
-    key: 'oidc',
-    field: 'oidc_id',
-    label: 'OIDC',
-    icon: <Globe className='h-4 w-4' />,
-    statusKey: 'oidc_enabled',
-  },
-  {
-    key: 'telegram',
-    field: 'telegram_id',
-    label: 'Telegram',
-    icon: <Send className='h-4 w-4' />,
-    statusKey: 'telegram_oauth',
-  },
-  {
-    key: 'linuxdo',
-    field: 'linux_do_id',
-    label: 'LinuxDO',
-    icon: <Globe className='h-4 w-4' />,
-    statusKey: 'linuxdo_oauth',
-  },
-]
+const BUILTIN_BINDING_ICONS: Record<
+  (typeof USER_BINDING_FIELDS)[number]['key'],
+  React.ReactNode
+> = {
+  email: <Mail className='h-4 w-4' />,
+  github: <SiGithub className='h-4 w-4' />,
+  discord: <SiDiscord className='h-4 w-4' />,
+  wechat: <MessageCircle className='h-4 w-4' />,
+  oidc: <Globe className='h-4 w-4' />,
+  telegram: <Send className='h-4 w-4' />,
+  linuxdo: <Globe className='h-4 w-4' />,
+}
 
 function CustomProviderIcon(props: { iconUrl?: string }) {
   if (!props.iconUrl) return <Link2 className='h-4 w-4' />
@@ -214,10 +170,8 @@ export function UserBindingDialog(props: Props) {
     const items: BindingItem[] = []
     const status = statusInfo as StatusInfo | undefined
 
-    for (const field of BUILTIN_BINDINGS) {
-      const value = user
-        ? String((user as Record<string, unknown>)[field.field] || '')
-        : ''
+    for (const field of USER_BINDING_FIELDS) {
+      const value = user?.[field.field] || ''
       const isBound = !!value
       const isEnabled =
         field.statusKey == null ? true : Boolean(status?.[field.statusKey])
@@ -225,7 +179,7 @@ export function UserBindingDialog(props: Props) {
       items.push({
         key: field.key,
         label: field.label,
-        icon: field.icon,
+        icon: BUILTIN_BINDING_ICONS[field.key],
         value: isBound ? value : '',
         type: 'builtin',
         isBound,

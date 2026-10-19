@@ -46,6 +46,7 @@ import {
 } from '../constants'
 import type { User } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
+import { UserBindingsCell } from './user-bindings-cell'
 import { UserQuotaCell } from './user-quota-cell'
 
 export function useUsersColumns(): ColumnDef<User>[] {
@@ -148,12 +149,20 @@ export function useUsersColumns(): ColumnDef<User>[] {
         header: t('Email'),
         cell: ({ row }) => (
           <LongText className='max-w-[240px] text-sm'>
-            {row.original.email || '—'}
+            {row.original.email || t('No email bound')}
           </LongText>
         ),
         enableSorting: false,
         size: 240,
         meta: { mobileOrder: 25 },
+      },
+      {
+        id: 'oauth_bindings',
+        header: t('Third-party accounts'),
+        cell: ({ row }) => <UserBindingsCell user={row.original} />,
+        enableSorting: false,
+        size: 260,
+        meta: { mobileOrder: 27 },
       },
       {
         accessorKey: 'status',

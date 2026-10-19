@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/fxamacker/cbor/v2"
 	"github.com/gin-gonic/gin"
@@ -1122,4 +1123,101 @@ func TestOAuthBindIgnoresLegacyGitHubUsernames(t *testing.T) {
 			assert.Equal(t, "This GitHub account has already been bound", result.Message)
 		})
 	}
+}
+
+func TestOAuthRegistrationKeepsInviter(t *testing.T) {
+	for _, name := range []string{"linuxdo", "github", "discord", "custom"} {
+		t.Run(name, func(t *testing.T) {
+			db := setupManageUserTestDB(t)
+			require.NoError(t, db.AutoMigrate(&model.UserOAuthBinding{}, &model.CustomOAuthProvider{}))
+			oldRegister, oldQuota, oldBonus := common.RegisterEnabled, common.QuotaForNewUser, common.QuotaForInviter
+			oldPayment := *operation_setting.GetPaymentSetting()
+			common.RegisterEnabled, common.QuotaForNewUser, common.QuotaForInviter = true, 0, 17
+			operation_setting.GetPaymentSetting().ComplianceConfirmed = true
+			operation_setting.GetPaymentSetting().ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
+			t.Cleanup(func() {
+				common.RegisterEnabled, common.QuotaForNewUser, common.QuotaForInviter = oldRegister, oldQuota, oldBonus
+				*operation_setting.GetPaymentSetting() = oldPayment
+			})
+			owner := model.User{Username: "inviter", AffCode: "owner-code"}
+			require.NoError(t, db.Create(&owner).Error)
+			provider := oauth.GetProvider(name)
+			if name == "custom" {
+				config := &model.CustomOAuthProvider{Name: "Custom", Slug: "referral-test", Enabled: true}
+				require.NoError(t, db.Create(config).Error)
+				provider = oauth.NewGenericOAuthProvider(config)
+			}
+			require.NotNil(t, provider)
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/"+name, nil)
+			user, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "12345", Username: "new-" + name}, &oauth.OAuthToken{}, owner.AffCode)
+			require.NoError(t, err)
+			var saved model.User
+			require.NoError(t, db.First(&saved, user.Id).Error)
+			assert.Equal(t, owner.Id, saved.InviterId, "rewarded invitee must have a persisted inviter")
+			invitees, total, err := model.GetReferralInvitees(owner.Id, 0, &common.PageInfo{Page: 1, PageSize: 10})
+			require.NoError(t, err)
+			require.EqualValues(t, 1, total)
+			require.Len(t, invitees, 1)
+			assert.Equal(t, user.Id, invitees[0].ID)
+			require.NoError(t, db.First(&owner, owner.Id).Error)
+			assert.Equal(t, 17, owner.AffQuota)
+			assert.Equal(t, 1, owner.AffCount)
+			existing, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "12345"}, &oauth.OAuthToken{}, "different-code")
+			require.NoError(t, err)
+			assert.Equal(t, user.Id, existing.Id)
+			assert.Equal(t, owner.Id, existing.InviterId)
+			require.NoError(t, db.First(&owner, owner.Id).Error)
+			assert.Equal(t, 17, owner.AffQuota, "logging in must not pay another signup reward")
+		})
+	}
+}
+
+func TestOAuthRegistrationRollsBackBeforeRewards(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.UserOAuthBinding{}, &model.CustomOAuthProvider{}))
+	oldRegister, oldBonus := common.RegisterEnabled, common.QuotaForInviter
+	oldPayment := *operation_setting.GetPaymentSetting()
+	common.RegisterEnabled, common.QuotaForInviter = true, 17
+	operation_setting.GetPaymentSetting().ComplianceConfirmed = true
+	operation_setting.GetPaymentSetting().ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
+	t.Cleanup(func() {
+		common.RegisterEnabled, common.QuotaForInviter = oldRegister, oldBonus
+		*operation_setting.GetPaymentSetting() = oldPayment
+	})
+	owner := model.User{Username: "rollback-owner", AffCode: "rollback-code"}
+	require.NoError(t, db.Create(&owner).Error)
+	config := &model.CustomOAuthProvider{Name: "Rollback", Slug: "rollback", Enabled: true}
+	require.NoError(t, db.Create(config).Error)
+	provider := oauth.NewGenericOAuthProvider(config)
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:reject_oauth_binding", func(tx *gorm.DB) {
+		if tx.Statement.Table == "user_oauth_bindings" {
+			tx.AddError(errors.New("binding unavailable"))
+		}
+	}))
+	t.Cleanup(func() { db.Callback().Create().Remove("test:reject_oauth_binding") })
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/rollback", nil)
+	_, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "rollback-external", Username: "rollback-new"}, &oauth.OAuthToken{}, owner.AffCode)
+	require.ErrorContains(t, err, "binding unavailable")
+	var count int64
+	require.NoError(t, db.Model(&model.User{}).Where("username = ?", "rollback-new").Count(&count).Error)
+	assert.Zero(t, count)
+	require.NoError(t, db.First(&owner, owner.Id).Error)
+	assert.Zero(t, owner.AffQuota)
+	assert.Zero(t, owner.AffCount)
+	require.NoError(t, db.Model(&model.Log{}).Where("user_id = ?", owner.Id).Count(&count).Error)
+	assert.Zero(t, count)
+	db.Callback().Create().Remove("test:reject_oauth_binding")
+	user, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "invalid-external", Username: "invalid-invite"}, &oauth.OAuthToken{}, "unknown-code")
+	require.NoError(t, err)
+	assert.Zero(t, user.InviterId)
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:reject_inviter_lookup", func(tx *gorm.DB) {
+		if tx.Statement.Table == "users" && len(tx.Statement.Selects) == 1 && tx.Statement.Selects[0] == "id" {
+			tx.AddError(errors.New("inviter database unavailable"))
+		}
+	}))
+	t.Cleanup(func() { db.Callback().Query().Remove("test:reject_inviter_lookup") })
+	_, _, err = findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "database-external", Username: "database-failure"}, &oauth.OAuthToken{}, owner.AffCode)
+	require.ErrorContains(t, err, "inviter database unavailable")
 }

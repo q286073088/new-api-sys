@@ -67,7 +67,7 @@ func setupManageUserTestDB(t *testing.T) *gorm.DB {
 			}
 		}
 	})
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthzUserRole{}, &model.AuthzState{}, &model.TopUp{}, &model.ReferralReward{}, &model.EmailNotification{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserOAuthBinding{}, &model.CustomOAuthProvider{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthzUserRole{}, &model.AuthzState{}, &model.TopUp{}, &model.ReferralReward{}, &model.EmailNotification{}))
 	require.NoError(t, logDB.AutoMigrate(&model.Log{}, &model.AuditLog{}))
 	versionQuery := "SELECT version()"
 	if dialect == "sqlite" {
@@ -754,4 +754,94 @@ func TestManageUserQuotaCacheUsesCommittedIntegerDifference(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUsersWithRolesIncludesOAuthBindingSummaries(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	token := "summary-test-management-token"
+	users := []*model.User{
+		{Id: 1, Username: "binding-root", AffCode: "binding-root", Role: common.RoleRootUser},
+		{Id: 2, Username: "bound-user", AffCode: "bound-user", Role: common.RoleCommonUser, Email: "bound@example.com", GitHubId: "github-user", DiscordId: "discord-user", WeChatId: "wechat-user", OidcId: "oidc-user", TelegramId: "telegram-user", LinuxDOId: "linuxdo-user", Password: "summary-test-password", AccessToken: &token},
+	}
+	require.NoError(t, db.Create(&users).Error)
+	require.NoError(t, db.Create(&[]model.CustomOAuthProvider{
+		{Id: 11, Name: "Active provider", Slug: "active", Enabled: true, ClientSecret: "summary-test-client-secret"},
+		{Id: 12, Name: "Disabled provider", Slug: "disabled", Enabled: false},
+	}).Error)
+	require.NoError(t, db.Create(&[]model.UserOAuthBinding{
+		{UserId: 2, ProviderId: 12, ProviderUserId: "disabled-account"},
+		{UserId: 2, ProviderId: 11, ProviderUserId: "active-account"},
+		{UserId: 2, ProviderId: 999, ProviderUserId: "orphan-account"},
+		{UserId: 99, ProviderId: 11, ProviderUserId: "unlisted-account"},
+	}).Error)
+	bindingQueries := 0
+	require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:binding_summary_queries", func(tx *gorm.DB) {
+		if tx.Statement.Table == "user_oauth_bindings" {
+			bindingQueries++
+		}
+	}))
+	t.Cleanup(func() { require.NoError(t, db.Callback().Row().Remove("test:binding_summary_queries")) })
+	empty, err := usersWithRoles(nil)
+	require.NoError(t, err)
+	assert.Equal(t, []userWithRoles{}, empty)
+	assert.Zero(t, bindingQueries)
+	for _, test := range []struct {
+		name    string
+		path    string
+		handler gin.HandlerFunc
+		total   int
+	}{
+		{"list", "/api/user/?page_size=20", GetAllUsers, 2},
+		{"search", "/api/user/search?keyword=bound-user", SearchUsers, 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			bindingQueries = 0
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Set("role", common.RoleRootUser)
+			ctx.Request = httptest.NewRequest(http.MethodGet, test.path, nil)
+			test.handler(ctx)
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			var response struct {
+				Success bool
+				Data    struct {
+					Total int
+					Items []userWithRoles
+				}
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			require.True(t, response.Success, recorder.Body.String())
+			assert.Equal(t, test.total, response.Data.Total)
+			require.Len(t, response.Data.Items, test.total)
+			assert.Equal(t, 1, bindingQueries, "bindings are fetched once for the entire page")
+			for _, user := range response.Data.Items {
+				if user.Id == 1 {
+					assert.Equal(t, []model.UserOAuthBindingSummary{}, user.OAuthBindings)
+					assert.Equal(t, []authz.RoleSummary{{Key: authz.BuiltInRoleRoot, Name: "Root", Enabled: true}}, user.Roles)
+					continue
+				}
+				assert.Equal(t, 2, user.Id)
+				assert.Equal(t, "bound@example.com", user.Email)
+				assert.Equal(t, "github-user", user.GitHubId)
+				assert.Equal(t, "discord-user", user.DiscordId)
+				assert.Equal(t, "wechat-user", user.WeChatId)
+				assert.Equal(t, "oidc-user", user.OidcId)
+				assert.Equal(t, "telegram-user", user.TelegramId)
+				assert.Equal(t, "linuxdo-user", user.LinuxDOId)
+				assert.Equal(t, []authz.RoleSummary{}, user.Roles)
+				assert.Equal(t, []model.UserOAuthBindingSummary{
+					{ProviderId: 11, ProviderName: "Active provider", ProviderUserId: "active-account"},
+					{ProviderId: 12, ProviderName: "Disabled provider", ProviderUserId: "disabled-account"},
+					{ProviderId: 999, ProviderName: "", ProviderUserId: "orphan-account"},
+				}, user.OAuthBindings)
+			}
+			for _, secret := range []string{token, "summary-test-password", "summary-test-client-secret", "unlisted-account"} {
+				assert.NotContains(t, recorder.Body.String(), secret)
+			}
+		})
+	}
+	require.NoError(t, db.Migrator().DropTable(&model.CustomOAuthProvider{}))
+	items, err := usersWithRoles(users)
+	require.Error(t, err, "binding query errors must not be hidden")
+	assert.Nil(t, items)
 }
