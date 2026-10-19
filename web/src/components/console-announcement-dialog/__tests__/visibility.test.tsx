@@ -188,6 +188,39 @@ it('shows all content in stable date order, rich attachments and fixed footer; m
   await waitFor(() => expect(viewed.get(1)?.size).toBe(4))
 })
 
+it('shows and marks only the newest ten deduplicated announcements as read', async () => {
+  const items = Array.from({ length: 12 }, (_, index) => ({
+    id: index + 20,
+    content: `Announcement ${index + 20}`,
+    publishDate: `2026-10-${String(index + 1).padStart(2, '0')}T08:00:00Z`,
+  }))
+  items.push({
+    ...items[11],
+    content: 'Updated newest announcement',
+  })
+  updateContent(items)
+  showCenter()
+
+  const dialog = await screen.findByRole('dialog', {
+    name: 'System Announcements',
+  })
+  await waitFor(() => expect(viewed.get(1)?.size).toBe(10))
+
+  const articles = [...dialog.querySelectorAll('article')]
+  expect(articles).toHaveLength(10)
+  expect(articles[0]).toHaveTextContent('Updated newest announcement')
+  expect(articles[0]).not.toHaveTextContent('Announcement 31')
+  expect(articles.at(-1)).toHaveTextContent('Announcement 22')
+  expect(dialog).not.toHaveTextContent('Announcement 20')
+  expect(dialog).not.toHaveTextContent('Announcement 21')
+  expect(viewed.get(1)).toEqual(
+    new Set(Array.from({ length: 10 }, (_, index) => `id:${index + 22}`))
+  )
+  expect(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  ).toHaveTextContent('2')
+})
+
 it.each(['close', 'escape', 'today'])(
   'does not queue old content after %s or a remount',
   async (action) => {
@@ -544,12 +577,8 @@ it('persists account-local day suppression and only reminds about unread new con
   await waitFor(() => expect(viewed.get(1)?.size).toBe(2))
 })
 
-it('bounds read batches and preserves only successful chunks when a later batch fails', async () => {
-  const acknowledge = vi.mocked(api.post).getMockImplementation()
-  if (!acknowledge) throw new Error('Missing read receipt fixture')
-  vi.mocked(api.post)
-    .mockImplementationOnce(acknowledge)
-    .mockRejectedValueOnce(new Error('Second batch unavailable'))
+it('limits read receipts to ten visible announcements and retries only that visible batch', async () => {
+  vi.mocked(api.post).mockRejectedValueOnce(new Error('Receipt unavailable'))
   updateContent(
     Array.from({ length: 257 }, (_, index) => ({
       id: index + 1,
@@ -560,16 +589,19 @@ it('bounds read batches and preserves only successful chunks when a later batch 
   const dialog = await screen.findByRole('dialog')
   await screen.findByRole('alert')
   await waitFor(() => expect(client.isMutating()).toBe(0))
-  expect(viewed.get(1)?.size).toBe(256)
+  expect(viewed.get(1)).toBeUndefined()
   expect(
     screen.getByLabelText('Notifications', { selector: 'button' })
-  ).toHaveTextContent('1')
-  expect(api.post).toHaveBeenCalledTimes(2)
+  ).toHaveTextContent('99+')
+  expect(api.post).toHaveBeenCalledTimes(1)
   await userEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
-  await waitFor(() => expect(viewed.get(1)?.size).toBe(257))
+  await waitFor(() => expect(viewed.get(1)?.size).toBe(10))
   expect(
     vi
       .mocked(api.post)
       .mock.calls.map(([, body]) => (body as { keys: string[] }).keys.length)
-  ).toEqual([256, 1, 1])
+  ).toEqual([10, 10])
+  expect(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  ).toHaveTextContent('99+')
 })

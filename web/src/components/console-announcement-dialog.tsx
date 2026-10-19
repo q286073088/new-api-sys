@@ -217,13 +217,13 @@ export function ConsoleAnnouncementDialog(props: {
                 )}
               </TabsContent>
               <TabsContent value='announcements' className='mt-0'>
-                {!notifications.announcements.length && (
+                {!notifications.visibleAnnouncements.length && (
                   <EmptyState
                     icon={Megaphone}
                     title={t('No system announcements')}
                   />
                 )}
-                {notifications.announcements.map((item) => {
+                {notifications.visibleAnnouncements.map((item) => {
                   const date = new Date(item.publishDate)
                   return (
                     <article

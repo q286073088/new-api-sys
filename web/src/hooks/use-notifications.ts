@@ -34,6 +34,8 @@ import {
   type NotificationTab,
 } from '@/stores/notification-store'
 
+const ANNOUNCEMENT_CENTER_LIMIT = 10
+
 function hashString(input: string): string {
   let hash = 0
   if (!input) return '0'
@@ -139,6 +141,7 @@ export function useNotifications() {
       return a.key < b.key ? -1 : Number(a.key > b.key)
     })
   }, [status?.announcements, status?.announcements_enabled])
+  const visibleAnnouncements = announcements.slice(0, ANNOUNCEMENT_CENTER_LIMIT)
   const notice = (noticeQuery.data?.data ?? '').trim()
   const noticeKey = notice
     ? `notice:${getAnnouncementKey({ content: notice })}`
@@ -165,6 +168,9 @@ export function useNotifications() {
   const unreadNoticeKeys =
     noticeKey && !readSet.has(noticeKey) ? [noticeKey] : []
   const unreadAnnouncementKeys = announcements
+    .filter((item) => !readSet.has(item.key))
+    .map((item) => item.key)
+  const visibleUnreadAnnouncementKeys = visibleAnnouncements
     .filter((item) => !readSet.has(item.key))
     .map((item) => item.key)
   const markingRead =
@@ -197,7 +203,9 @@ export function useNotifications() {
     meta: { errorToast: false },
   })
   const unreadKeys =
-    session.activeTab === 'notice' ? unreadNoticeKeys : unreadAnnouncementKeys
+    session.activeTab === 'notice'
+      ? unreadNoticeKeys
+      : visibleUnreadAnnouncementKeys
   const markingCurrentTab =
     markViewed.variables?.userId === userId &&
     markViewed.variables?.tab === session.activeTab
@@ -217,6 +225,7 @@ export function useNotifications() {
     notice,
     noticeKey,
     announcements,
+    visibleAnnouncements,
     loading: noticeQuery.isLoading || statusLoading,
     contentError: noticeQuery.isError || Boolean(statusError),
     unreadCount: unreadNoticeKeys.length + unreadAnnouncementKeys.length,
