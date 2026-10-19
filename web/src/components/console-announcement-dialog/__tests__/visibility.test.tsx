@@ -218,7 +218,7 @@ it('shows and marks only the newest ten deduplicated announcements as read', asy
   )
   expect(
     screen.getByLabelText('Notifications', { selector: 'button' })
-  ).toHaveTextContent('2')
+  ).not.toHaveTextContent('2')
 })
 
 it.each(['close', 'escape', 'today'])(
@@ -592,7 +592,7 @@ it('limits read receipts to ten visible announcements and retries only that visi
   expect(viewed.get(1)).toBeUndefined()
   expect(
     screen.getByLabelText('Notifications', { selector: 'button' })
-  ).toHaveTextContent('99+')
+  ).not.toHaveTextContent('99+')
   expect(api.post).toHaveBeenCalledTimes(1)
   await userEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
   await waitFor(() => expect(viewed.get(1)?.size).toBe(10))
@@ -603,5 +603,5 @@ it('limits read receipts to ten visible announcements and retries only that visi
   ).toEqual([10, 10])
   expect(
     screen.getByLabelText('Notifications', { selector: 'button' })
-  ).toHaveTextContent('99+')
+  ).not.toHaveTextContent('99+')
 })

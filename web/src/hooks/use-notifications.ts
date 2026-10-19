@@ -167,7 +167,7 @@ export function useNotifications() {
   )
   const unreadNoticeKeys =
     noticeKey && !readSet.has(noticeKey) ? [noticeKey] : []
-  const unreadAnnouncementKeys = announcements
+  const unreadAnnouncementKeys = visibleAnnouncements
     .filter((item) => !readSet.has(item.key))
     .map((item) => item.key)
   const visibleUnreadAnnouncementKeys = visibleAnnouncements

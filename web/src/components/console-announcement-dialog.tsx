@@ -52,7 +52,7 @@ export function ConsoleAnnouncementDialog(props: {
       return
     }
     const pendingAnnouncements = notifications.observeAnnouncements(
-      notifications.announcements.map((item) => item.key)
+      notifications.visibleAnnouncements.map((item) => item.key)
     )
     const candidates = [
       ...pendingAnnouncements,
