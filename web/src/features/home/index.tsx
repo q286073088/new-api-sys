@@ -1,20 +1,20 @@
-import React, { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { RichContent } from '@/components/rich-content'
 import { useTheme } from '@/context/theme-provider'
 import { isLikelyHtml } from '@/lib/content-format'
 
+import { FlystarAdvantages } from './components/flystar-advantages'
+import { FlystarArchitecture } from './components/flystar-architecture'
+import { FlystarBilling } from './components/flystar-billing'
+import { FlystarCTA } from './components/flystar-cta'
+import { FlystarFAQ } from './components/flystar-faq'
+import { FlystarFooter } from './components/flystar-footer'
 import { FlystarHeader } from './components/flystar-header'
 import { FlystarHero } from './components/flystar-hero'
-import { FlystarArchitecture } from './components/flystar-architecture'
-import { FlystarAdvantages } from './components/flystar-advantages'
 import { FlystarModelCatalog } from './components/flystar-model-catalog'
 import { FlystarQuickstart } from './components/flystar-quickstart'
-import { FlystarBilling } from './components/flystar-billing'
-import { FlystarFAQ } from './components/flystar-faq'
-import { FlystarCTA } from './components/flystar-cta'
-import { FlystarFooter } from './components/flystar-footer'
 import { useHomePageContent } from './hooks'
 
 import './flystar-home.css'
@@ -48,7 +48,7 @@ export function Home() {
 
   if (!isLoaded) {
     return (
-      <div className='flystar-home-root min-h-screen bg-[var(--fs-bg)] flex items-center justify-center text-sm text-[var(--fs-text-muted)]'>
+      <div className='flystar-home-root flex min-h-screen items-center justify-center bg-[var(--fs-bg)] text-sm text-[var(--fs-text-muted)]'>
         {t('Loading...')}
       </div>
     )
@@ -101,7 +101,7 @@ export function Home() {
 
   // 默认渲染全新的 FLYSTAR 飞心 独立首页
   return (
-    <div className='flystar-home-root min-h-screen bg-[var(--fs-bg)] text-[var(--fs-text-primary)] flex flex-col font-sans selection:bg-[var(--fs-accent-bg)] selection:text-[var(--fs-accent)]'>
+    <div className='flystar-home-root flex min-h-screen flex-col bg-[var(--fs-bg)] font-sans text-[var(--fs-text-primary)] selection:bg-[var(--fs-accent-bg)] selection:text-[var(--fs-accent)]'>
       <FlystarHeader />
       <main className='flex-1'>
         <FlystarHero />

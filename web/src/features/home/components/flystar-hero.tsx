@@ -1,5 +1,5 @@
-import React from 'react'
 import { Link } from '@tanstack/react-router'
+
 import {
   ShieldCheckIcon,
   CpuIcon,
@@ -7,7 +7,7 @@ import {
   LockIcon,
   ArrowRightIcon,
   CodeIcon,
-  LayersIcon
+  LayersIcon,
 } from './flystar-icons'
 
 export function FlystarHero() {
@@ -18,7 +18,9 @@ export function FlystarHero() {
         <div className='flex flex-col items-center text-center'>
           <div className='mb-6 inline-flex items-center gap-2 rounded-full border border-[var(--fs-border)] bg-[var(--fs-surface-subtle)] px-3.5 py-1.5 text-xs font-medium text-[var(--fs-text-secondary)]'>
             <span className='fs-status-dot' />
-            <span className='font-mono uppercase tracking-wider text-[var(--fs-text-primary)]'>FLYSTAR AI Gateway</span>
+            <span className='font-mono tracking-wider text-[var(--fs-text-primary)] uppercase'>
+              FLYSTAR AI Gateway
+            </span>
             <span className='text-[var(--fs-border-subtle)]'>/</span>
             <span>数据主权优先 · 端到端原生透传</span>
           </div>
@@ -34,8 +36,14 @@ export function FlystarHero() {
           </p>
 
           <p className='mx-auto mt-4 max-w-3xl text-sm leading-relaxed text-[var(--fs-text-secondary)] sm:text-base'>
-            <strong className='font-semibold text-[var(--fs-text-primary)]'>FLYSTAR飞心</strong> 默认不保存聊天记录，不替换你选择的模型。所有调用链路均自主建设与维护——不让你的数据流经任何我们无法负责的环节，也不让你的请求在你看不见的地方被一次次转发。<br className='hidden sm:inline' />
-            <span className='font-medium text-[var(--fs-text-primary)]'>透明，不是承诺，而是我们的默认方式。</span>
+            <strong className='font-semibold text-[var(--fs-text-primary)]'>
+              FLYSTAR飞心
+            </strong>{' '}
+            默认不保存聊天记录，不替换你选择的模型。所有调用链路均自主建设与维护——不让你的数据流经任何我们无法负责的环节，也不让你的请求在你看不见的地方被一次次转发。
+            <br className='hidden sm:inline' />
+            <span className='font-medium text-[var(--fs-text-primary)]'>
+              透明，不是承诺，而是我们的默认方式。
+            </span>
           </p>
 
           {/* 行动按钮群 */}
@@ -83,12 +91,17 @@ export function FlystarHero() {
                 <ShieldCheckIcon className='h-5 w-5' />
               </div>
               <div>
-                <h3 className='text-sm font-semibold text-[var(--fs-text-primary)]'>请求只过内存</h3>
-                <p className='text-xs text-[var(--fs-text-muted)]'>不落盘 · 不留存</p>
+                <h3 className='text-sm font-semibold text-[var(--fs-text-primary)]'>
+                  请求只过内存
+                </h3>
+                <p className='text-xs text-[var(--fs-text-muted)]'>
+                  不落盘 · 不留存
+                </p>
               </div>
             </div>
             <p className='mt-3 text-xs leading-relaxed text-[var(--fs-text-secondary)]'>
-              请求体在内存转发完成后即时销毁，数据库与磁盘中不落任何业务 Prompt 与对话文本。
+              请求体在内存转发完成后即时销毁，数据库与磁盘中不落任何业务 Prompt
+              与对话文本。
             </p>
           </div>
 
@@ -98,8 +111,12 @@ export function FlystarHero() {
                 <CpuIcon className='h-5 w-5' />
               </div>
               <div>
-                <h3 className='text-sm font-semibold text-[var(--fs-text-primary)]'>不进模型训练</h3>
-                <p className='text-xs text-[var(--fs-text-muted)]'>Prompt 绝对零训练</p>
+                <h3 className='text-sm font-semibold text-[var(--fs-text-primary)]'>
+                  不进模型训练
+                </h3>
+                <p className='text-xs text-[var(--fs-text-muted)]'>
+                  Prompt 绝对零训练
+                </p>
               </div>
             </div>
             <p className='mt-3 text-xs leading-relaxed text-[var(--fs-text-secondary)]'>
@@ -113,8 +130,12 @@ export function FlystarHero() {
                 <ZapIcon className='h-5 w-5' />
               </div>
               <div>
-                <h3 className='text-sm font-semibold text-[var(--fs-text-primary)]'>原样逐字节透传</h3>
-                <p className='text-xs text-[var(--fs-text-muted)]'>不裁剪 · 不注入</p>
+                <h3 className='text-sm font-semibold text-[var(--fs-text-primary)]'>
+                  原样逐字节透传
+                </h3>
+                <p className='text-xs text-[var(--fs-text-muted)]'>
+                  不裁剪 · 不注入
+                </p>
               </div>
             </div>
             <p className='mt-3 text-xs leading-relaxed text-[var(--fs-text-secondary)]'>
@@ -128,12 +149,17 @@ export function FlystarHero() {
                 <LockIcon className='h-5 w-5' />
               </div>
               <div>
-                <h3 className='text-sm font-semibold text-[var(--fs-text-primary)]'>全程传输加密</h3>
-                <p className='text-xs text-[var(--fs-text-muted)]'>TLS 1.3 端到端</p>
+                <h3 className='text-sm font-semibold text-[var(--fs-text-primary)]'>
+                  全程传输加密
+                </h3>
+                <p className='text-xs text-[var(--fs-text-muted)]'>
+                  TLS 1.3 端到端
+                </p>
               </div>
             </div>
             <p className='mt-3 text-xs leading-relaxed text-[var(--fs-text-secondary)]'>
-              客户端到网关、网关到上游均运行于高强度 TLS 加密通道，杜绝中间人劫持与明文窃听风险。
+              客户端到网关、网关到上游均运行于高强度 TLS
+              加密通道，杜绝中间人劫持与明文窃听风险。
             </p>
           </div>
         </div>
