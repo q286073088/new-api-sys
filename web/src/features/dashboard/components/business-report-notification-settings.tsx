@@ -27,7 +27,6 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { SettingsCard } from '@/features/system-settings/components/settings-card'
 import {
   SettingsForm,
   SettingsSwitchField,
@@ -99,39 +98,29 @@ export function BusinessReportNotificationSettings() {
 
   if (settingsQuery.isLoading) {
     return (
-      <SettingsCard
-        title={t('Weekly business report notifications')}
-        description={t('Send the report automatically to WeCom and DingTalk.')}
-      >
-        <p className='text-muted-foreground text-sm'>
-          {t('Loading notification settings...')}
-        </p>
-      </SettingsCard>
+      <p className='text-muted-foreground text-sm'>
+        {t('Loading notification settings...')}
+      </p>
     )
   }
 
   if (!settingsQuery.data) {
     return (
-      <SettingsCard
-        title={t('Weekly business report notifications')}
-        description={t('Send the report automatically to WeCom and DingTalk.')}
-      >
-        <div className='space-y-3'>
-          <Alert variant='destructive'>
-            <AlertDescription>
-              {t('Could not load notification settings.')}
-            </AlertDescription>
-          </Alert>
-          <Button
-            type='button'
-            variant='outline'
-            onClick={() => void settingsQuery.refetch()}
-          >
-            <RotateCcw data-icon='inline-start' />
-            {t('Retry')}
-          </Button>
-        </div>
-      </SettingsCard>
+      <div className='space-y-3'>
+        <Alert variant='destructive'>
+          <AlertDescription>
+            {t('Could not load notification settings.')}
+          </AlertDescription>
+        </Alert>
+        <Button
+          type='button'
+          variant='outline'
+          onClick={() => void settingsQuery.refetch()}
+        >
+          <RotateCcw data-icon='inline-start' />
+          {t('Retry')}
+        </Button>
+      </div>
     )
   }
 
@@ -207,225 +196,220 @@ function BusinessReportNotificationSettingsForm(props: {
   }
 
   return (
-    <SettingsCard
-      title={t('Weekly business report notifications')}
-      description={t('Send the report automatically to WeCom and DingTalk.')}
-    >
-      <SettingsForm onSubmit={handleSubmit} className='grid-cols-1 gap-y-5'>
-        <section data-settings-form-span='full' className='space-y-3'>
-          <SettingsSwitchField
-            controlId='business-report-wecom-enabled'
-            checked={settings.wecom_enabled}
-            onCheckedChange={(checked) =>
-              setSettings((current) => ({ ...current, wecom_enabled: checked }))
-            }
-            label={t('Enable WeCom delivery')}
-          />
-          <div className='space-y-2'>
-            <div className='flex flex-wrap items-center justify-between gap-2'>
-              <Label htmlFor='business-report-wecom-webhook'>
-                {t('WeCom webhook URL')}
-              </Label>
-              {renderCredentialStatus(
-                'wecom_webhook',
-                settings.wecom_webhook_configured
-              )}
-            </div>
-            <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
-              <PasswordInput
-                id='business-report-wecom-webhook'
-                autoComplete='new-password'
-                className='min-w-0 flex-1'
-                value={credentials.wecom_webhook}
-                onChange={(event) =>
-                  updateCredential('wecom_webhook', event.target.value)
-                }
-                placeholder={t('Enter a new WeCom webhook URL')}
-              />
-              {settings.wecom_webhook_configured && (
-                <Button
-                  type='button'
-                  variant='outline'
-                  onClick={() => toggleClearCredential('wecom_webhook')}
-                >
-                  {clearOnSave.wecom_webhook ? (
-                    <RotateCcw data-icon='inline-start' />
-                  ) : (
-                    <Trash2 data-icon='inline-start' />
-                  )}
-                  {clearOnSave.wecom_webhook
-                    ? t('Cancel clearing')
-                    : t('Clear saved value')}
-                </Button>
-              )}
-            </div>
-            <p className='text-muted-foreground text-xs'>
-              {t('Leave blank to keep the existing credential')}
-            </p>
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Official endpoint: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'
-              )}
-            </p>
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Add the keyword “经营周报” to the WeCom robot’s security keywords.'
-              )}
-            </p>
+    <SettingsForm onSubmit={handleSubmit} className='grid-cols-1 gap-y-5'>
+      <section data-settings-form-span='full' className='space-y-3'>
+        <SettingsSwitchField
+          controlId='business-report-wecom-enabled'
+          checked={settings.wecom_enabled}
+          onCheckedChange={(checked) =>
+            setSettings((current) => ({ ...current, wecom_enabled: checked }))
+          }
+          label={t('Enable WeCom delivery')}
+        />
+        <div className='space-y-2'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <Label htmlFor='business-report-wecom-webhook'>
+              {t('WeCom webhook URL')}
+            </Label>
+            {renderCredentialStatus(
+              'wecom_webhook',
+              settings.wecom_webhook_configured
+            )}
           </div>
-        </section>
-
-        <section data-settings-form-span='full' className='space-y-3'>
-          <SettingsSwitchField
-            controlId='business-report-dingtalk-enabled'
-            checked={settings.dingtalk_enabled}
-            onCheckedChange={(checked) =>
-              setSettings((current) => ({
-                ...current,
-                dingtalk_enabled: checked,
-              }))
-            }
-            label={t('Enable DingTalk delivery')}
-          />
-          <div className='space-y-2'>
-            <div className='flex flex-wrap items-center justify-between gap-2'>
-              <Label htmlFor='business-report-dingtalk-webhook'>
-                {t('DingTalk webhook URL')}
-              </Label>
-              {renderCredentialStatus(
-                'dingtalk_webhook',
-                settings.dingtalk_webhook_configured
-              )}
-            </div>
-            <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
-              <PasswordInput
-                id='business-report-dingtalk-webhook'
-                autoComplete='new-password'
-                className='min-w-0 flex-1'
-                value={credentials.dingtalk_webhook}
-                onChange={(event) =>
-                  updateCredential('dingtalk_webhook', event.target.value)
-                }
-                placeholder={t('Enter a new DingTalk webhook URL')}
-              />
-              {settings.dingtalk_webhook_configured && (
-                <Button
-                  type='button'
-                  variant='outline'
-                  onClick={() => toggleClearCredential('dingtalk_webhook')}
-                >
-                  {clearOnSave.dingtalk_webhook ? (
-                    <RotateCcw data-icon='inline-start' />
-                  ) : (
-                    <Trash2 data-icon='inline-start' />
-                  )}
-                  {clearOnSave.dingtalk_webhook
-                    ? t('Cancel clearing')
-                    : t('Clear saved value')}
-                </Button>
-              )}
-            </div>
-            <p className='text-muted-foreground text-xs'>
-              {t('Leave blank to keep the existing credential')}
-            </p>
-            <p className='text-muted-foreground text-xs'>
-              {t(
-                'Official endpoint: https://oapi.dingtalk.com/robot/send?access_token=...'
-              )}
-            </p>
+          <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
+            <PasswordInput
+              id='business-report-wecom-webhook'
+              autoComplete='new-password'
+              className='min-w-0 flex-1'
+              value={credentials.wecom_webhook}
+              onChange={(event) =>
+                updateCredential('wecom_webhook', event.target.value)
+              }
+              placeholder={t('Enter a new WeCom webhook URL')}
+            />
+            {settings.wecom_webhook_configured && (
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => toggleClearCredential('wecom_webhook')}
+              >
+                {clearOnSave.wecom_webhook ? (
+                  <RotateCcw data-icon='inline-start' />
+                ) : (
+                  <Trash2 data-icon='inline-start' />
+                )}
+                {clearOnSave.wecom_webhook
+                  ? t('Cancel clearing')
+                  : t('Clear saved value')}
+              </Button>
+            )}
           </div>
+          <p className='text-muted-foreground text-xs'>
+            {t('Leave blank to keep the existing credential')}
+          </p>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Official endpoint: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'
+            )}
+          </p>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Add the keyword “经营周报” to the WeCom robot’s security keywords.'
+            )}
+          </p>
+        </div>
+      </section>
 
-          <div className='space-y-2'>
-            <div className='flex flex-wrap items-center justify-between gap-2'>
-              <Label htmlFor='business-report-dingtalk-secret'>
-                {t('DingTalk signature secret (optional)')}
-              </Label>
-              {renderCredentialStatus(
-                'dingtalk_secret',
-                settings.dingtalk_secret_configured
-              )}
-            </div>
-            <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
-              <PasswordInput
-                id='business-report-dingtalk-secret'
-                autoComplete='new-password'
-                className='min-w-0 flex-1'
-                value={credentials.dingtalk_secret}
-                onChange={(event) =>
-                  updateCredential('dingtalk_secret', event.target.value)
-                }
-                placeholder={t('Enter a new signature secret')}
-              />
-              {settings.dingtalk_secret_configured && (
-                <Button
-                  type='button'
-                  variant='outline'
-                  onClick={() => toggleClearCredential('dingtalk_secret')}
-                >
-                  {clearOnSave.dingtalk_secret ? (
-                    <RotateCcw data-icon='inline-start' />
-                  ) : (
-                    <Trash2 data-icon='inline-start' />
-                  )}
-                  {clearOnSave.dingtalk_secret
-                    ? t('Cancel clearing')
-                    : t('Clear saved value')}
-                </Button>
-              )}
-            </div>
-            <p className='text-muted-foreground text-xs'>
-              {t('Leave blank to keep the saved secret')}
-            </p>
-            <p className='text-muted-foreground text-xs'>
-              {t('The optional signature secret must start with SEC.')}
-            </p>
+      <section data-settings-form-span='full' className='space-y-3'>
+        <SettingsSwitchField
+          controlId='business-report-dingtalk-enabled'
+          checked={settings.dingtalk_enabled}
+          onCheckedChange={(checked) =>
+            setSettings((current) => ({
+              ...current,
+              dingtalk_enabled: checked,
+            }))
+          }
+          label={t('Enable DingTalk delivery')}
+        />
+        <div className='space-y-2'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <Label htmlFor='business-report-dingtalk-webhook'>
+              {t('DingTalk webhook URL')}
+            </Label>
+            {renderCredentialStatus(
+              'dingtalk_webhook',
+              settings.dingtalk_webhook_configured
+            )}
           </div>
-        </section>
+          <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
+            <PasswordInput
+              id='business-report-dingtalk-webhook'
+              autoComplete='new-password'
+              className='min-w-0 flex-1'
+              value={credentials.dingtalk_webhook}
+              onChange={(event) =>
+                updateCredential('dingtalk_webhook', event.target.value)
+              }
+              placeholder={t('Enter a new DingTalk webhook URL')}
+            />
+            {settings.dingtalk_webhook_configured && (
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => toggleClearCredential('dingtalk_webhook')}
+              >
+                {clearOnSave.dingtalk_webhook ? (
+                  <RotateCcw data-icon='inline-start' />
+                ) : (
+                  <Trash2 data-icon='inline-start' />
+                )}
+                {clearOnSave.dingtalk_webhook
+                  ? t('Cancel clearing')
+                  : t('Clear saved value')}
+              </Button>
+            )}
+          </div>
+          <p className='text-muted-foreground text-xs'>
+            {t('Leave blank to keep the existing credential')}
+          </p>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Official endpoint: https://oapi.dingtalk.com/robot/send?access_token=...'
+            )}
+          </p>
+        </div>
 
-        <Alert data-settings-form-span='full'>
-          <AlertDescription className='space-y-1'>
-            <p>
-              {t(
-                'Schedule: every Monday at 09:00 Asia/Shanghai, covering the previous Monday 00:00 through this Monday 00:00.'
-              )}
-            </p>
-            <p>
-              {t(
-                'Revenue includes successful, non-gift top-ups, including historical top-ups from deleted accounts.'
-              )}
-            </p>
-            <p>
-              {t(
-                'Registration and paid-user counts exclude soft-deleted accounts; paid users are counted once per report period.'
-              )}
-            </p>
-            <p>
-              {t(
-                'Growth is “New” when the baseline is zero and the current value is positive; it is 0% when both are zero.'
-              )}
-            </p>
+        <div className='space-y-2'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <Label htmlFor='business-report-dingtalk-secret'>
+              {t('DingTalk signature secret (optional)')}
+            </Label>
+            {renderCredentialStatus(
+              'dingtalk_secret',
+              settings.dingtalk_secret_configured
+            )}
+          </div>
+          <div className='flex flex-col gap-2 sm:flex-row sm:items-center'>
+            <PasswordInput
+              id='business-report-dingtalk-secret'
+              autoComplete='new-password'
+              className='min-w-0 flex-1'
+              value={credentials.dingtalk_secret}
+              onChange={(event) =>
+                updateCredential('dingtalk_secret', event.target.value)
+              }
+              placeholder={t('Enter a new signature secret')}
+            />
+            {settings.dingtalk_secret_configured && (
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => toggleClearCredential('dingtalk_secret')}
+              >
+                {clearOnSave.dingtalk_secret ? (
+                  <RotateCcw data-icon='inline-start' />
+                ) : (
+                  <Trash2 data-icon='inline-start' />
+                )}
+                {clearOnSave.dingtalk_secret
+                  ? t('Cancel clearing')
+                  : t('Clear saved value')}
+              </Button>
+            )}
+          </div>
+          <p className='text-muted-foreground text-xs'>
+            {t('Leave blank to keep the saved secret')}
+          </p>
+          <p className='text-muted-foreground text-xs'>
+            {t('The optional signature secret must start with SEC.')}
+          </p>
+        </div>
+      </section>
+
+      <Alert data-settings-form-span='full'>
+        <AlertDescription className='space-y-1'>
+          <p>
+            {t(
+              'Schedule: every Monday at 09:00 Asia/Shanghai, covering the previous Monday 00:00 through this Monday 00:00.'
+            )}
+          </p>
+          <p>
+            {t(
+              'Revenue includes successful, non-gift top-ups, including historical top-ups from deleted accounts.'
+            )}
+          </p>
+          <p>
+            {t(
+              'Registration and paid-user counts exclude soft-deleted accounts; paid users are counted once per report period.'
+            )}
+          </p>
+          <p>
+            {t(
+              'Growth is “New” when the baseline is zero and the current value is positive; it is 0% when both are zero.'
+            )}
+          </p>
+        </AlertDescription>
+      </Alert>
+
+      {saveFailed && (
+        <Alert variant='destructive' data-settings-form-span='full'>
+          <AlertDescription>
+            {t(
+              'Could not save settings. Your entries are kept so you can retry.'
+            )}
           </AlertDescription>
         </Alert>
+      )}
 
-        {saveFailed && (
-          <Alert variant='destructive' data-settings-form-span='full'>
-            <AlertDescription>
-              {t(
-                'Could not save settings. Your entries are kept so you can retry.'
-              )}
-            </AlertDescription>
-          </Alert>
-        )}
-
-        <div data-settings-form-span='full' className='flex justify-end'>
-          <Button type='submit' disabled={saveMutation.isPending}>
-            {saveMutation.isPending && (
-              <LoaderCircle data-icon='inline-start' className='animate-spin' />
-            )}
-            {saveMutation.isPending ? t('Saving...') : t('Save settings')}
-          </Button>
-        </div>
-      </SettingsForm>
-    </SettingsCard>
+      <div data-settings-form-span='full' className='flex justify-end'>
+        <Button type='submit' disabled={saveMutation.isPending}>
+          {saveMutation.isPending && (
+            <LoaderCircle data-icon='inline-start' className='animate-spin' />
+          )}
+          {saveMutation.isPending ? t('Saving...') : t('Save settings')}
+        </Button>
+      </div>
+    </SettingsForm>
   )
 }

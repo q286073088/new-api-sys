@@ -1,9 +1,10 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Download, RefreshCw } from 'lucide-react'
+import { Download, RefreshCw, Settings2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
 
+import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -394,13 +395,37 @@ function BusinessReportContent() {
 }
 
 export function BusinessReport() {
+  const { t } = useTranslation()
   const isRoot = useAuthStore(
     (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
   )
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsVisited, setSettingsVisited] = useState(false)
 
   return (
     <div className='space-y-6'>
-      {isRoot && <BusinessReportNotificationSettings />}
+      {isRoot && (
+        <Dialog
+          open={settingsOpen}
+          onOpenChange={(open) => {
+            setSettingsOpen(open)
+            if (open) setSettingsVisited(true)
+          }}
+          trigger={
+            <Button variant='outline' size='sm'>
+              <Settings2 className='size-4' />
+              {t('Weekly business report notifications')}
+            </Button>
+          }
+          title={t('Weekly business report notifications')}
+          description={t(
+            'Send the report automatically to WeCom and DingTalk.'
+          )}
+          contentClassName='sm:max-w-3xl'
+        >
+          {settingsVisited && <BusinessReportNotificationSettings />}
+        </Dialog>
+      )}
       <BusinessReportContent />
     </div>
   )

@@ -175,7 +175,9 @@ test('does not request notification settings for a non-Root viewer', async () =>
 
   expect(await screen.findByText('Revenue periods')).toBeInTheDocument()
   expect(
-    screen.queryByText('Weekly business report notifications')
+    screen.queryByRole('button', {
+      name: 'Weekly business report notifications',
+    })
   ).not.toBeInTheDocument()
   expect(api.get).not.toHaveBeenCalledWith(notificationSettingsUrl)
 })
@@ -204,18 +206,27 @@ test('Root sees credential status without credential values and omits blank valu
   } as never)
   renderReport()
 
+  expect(
+    screen.queryByRole('button', { name: 'Save settings' })
+  ).not.toBeInTheDocument()
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Weekly business report notifications',
+    })
+  )
+  const dialog = await screen.findByRole('dialog')
   const saveButton = await screen.findByRole('button', {
     name: 'Save settings',
   })
-  const wecomWebhook = screen.getByLabelText('WeCom webhook URL')
-  const dingtalkWebhook = screen.getByLabelText('DingTalk webhook URL')
-  const dingtalkSecret = screen.getByLabelText(
+  const wecomWebhook = within(dialog).getByLabelText('WeCom webhook URL')
+  const dingtalkWebhook = within(dialog).getByLabelText('DingTalk webhook URL')
+  const dingtalkSecret = within(dialog).getByLabelText(
     'DingTalk signature secret (optional)'
   )
   expect(wecomWebhook).toHaveValue('')
   expect(dingtalkWebhook).toHaveValue('')
   expect(dingtalkSecret).toHaveValue('')
-  expect(screen.getAllByText('Configured')).toHaveLength(3)
+  expect(within(dialog).getAllByText('Configured')).toHaveLength(3)
   expect(
     screen.queryByDisplayValue(
       'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=saved-key'
@@ -242,6 +253,11 @@ test('keeps entered credentials and the save error available for retry', async (
   vi.spyOn(api, 'put').mockRejectedValueOnce(new Error('Request failed'))
   renderReport()
 
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: 'Weekly business report notifications',
+    })
+  )
   const saveButton = await screen.findByRole('button', {
     name: 'Save settings',
   })
