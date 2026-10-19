@@ -17,54 +17,80 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { BusinessReport } from '../business-report'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: false } },
 })
+const originalAuthUser = useAuthStore.getState().auth.user
 
 afterEach(() => {
   queryClient.clear()
+  useAuthStore.getState().auth.setUser(originalAuthUser)
   vi.restoreAllMocks()
 })
 
-function mockReport(extra: Record<string, unknown> = {}) {
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: {
-      data: {
-        updated_at: 0,
-        overview: {
-          registered_users: 100,
-          paid_users: 20,
-          paid_conversion: 20,
-          revenue: 1000,
-        },
-        periods: {
-          today: 10,
-          week: 20,
-          month: 30,
-          total: 40,
-          week_paid_users: 1234,
-          week_registered_users: 5678,
-        },
-        trend: [],
-        payment_quality: { arppu: 50, arpu: 10, paid_users: 20 },
-        referral: {
-          registrations: 4,
-          direct_rebate: 2,
-          team_rebate: 1,
-          total_rebate: 3,
-        },
-        gifts: { amount: 0, quota_orders: 3 },
-        ...extra,
-      },
+const notificationSettingsUrl = '/api/option/business-report-notification'
+
+function mockReport(
+  extra: Record<string, unknown> = {},
+  notificationSettings = {
+    wecom_enabled: false,
+    wecom_webhook_configured: false,
+    dingtalk_enabled: false,
+    dingtalk_webhook_configured: false,
+    dingtalk_secret_configured: false,
+  }
+) {
+  const report = {
+    updated_at: 0,
+    overview: {
+      registered_users: 100,
+      paid_users: 20,
+      paid_conversion: 20,
+      revenue: 1000,
     },
-  })
+    periods: {
+      today: 10,
+      week: 20,
+      month: 30,
+      total: 40,
+      week_paid_users: 1234,
+      week_registered_users: 5678,
+    },
+    trend: [],
+    payment_quality: { arppu: 50, arpu: 10, paid_users: 20 },
+    referral: {
+      registrations: 4,
+      direct_rebate: 2,
+      team_rebate: 1,
+      total_rebate: 3,
+    },
+    gifts: { amount: 0, quota_orders: 3 },
+    ...extra,
+  }
+
+  vi.spyOn(api, 'get').mockImplementation(
+    (url) =>
+      Promise.resolve(
+        url === notificationSettingsUrl
+          ? { data: { success: true, data: notificationSettings } }
+          : { data: { data: report } }
+      ) as never
+  )
 }
 
 function renderReport() {
@@ -136,4 +162,104 @@ test('omits the weekly trend when the report has no weekly buckets', async () =>
 
   expect(await screen.findByText('Revenue periods')).toBeInTheDocument()
   expect(screen.queryByText('Weekly trend')).not.toBeInTheDocument()
+})
+
+test('does not request notification settings for a non-Root viewer', async () => {
+  useAuthStore.getState().auth.setUser({
+    id: 2,
+    username: 'admin',
+    role: ROLE.ADMIN,
+  })
+  mockReport()
+  renderReport()
+
+  expect(await screen.findByText('Revenue periods')).toBeInTheDocument()
+  expect(
+    screen.queryByText('Weekly business report notifications')
+  ).not.toBeInTheDocument()
+  expect(api.get).not.toHaveBeenCalledWith(notificationSettingsUrl)
+})
+
+test('Root sees credential status without credential values and omits blank values when saving', async () => {
+  const configuredSettings = {
+    wecom_enabled: false,
+    wecom_webhook_configured: true,
+    dingtalk_enabled: false,
+    dingtalk_webhook_configured: true,
+    dingtalk_secret_configured: true,
+    wecom_webhook:
+      'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=saved-key',
+    dingtalk_webhook:
+      'https://oapi.dingtalk.com/robot/send?access_token=saved-token',
+    dingtalk_secret: 'SECsaved-secret',
+  }
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'root',
+    role: ROLE.SUPER_ADMIN,
+  })
+  mockReport({}, configuredSettings)
+  vi.spyOn(api, 'put').mockResolvedValue({
+    data: { success: true, data: configuredSettings },
+  } as never)
+  renderReport()
+
+  const saveButton = await screen.findByRole('button', {
+    name: 'Save settings',
+  })
+  const wecomWebhook = screen.getByLabelText('WeCom webhook URL')
+  const dingtalkWebhook = screen.getByLabelText('DingTalk webhook URL')
+  const dingtalkSecret = screen.getByLabelText(
+    'DingTalk signature secret (optional)'
+  )
+  expect(wecomWebhook).toHaveValue('')
+  expect(dingtalkWebhook).toHaveValue('')
+  expect(dingtalkSecret).toHaveValue('')
+  expect(screen.getAllByText('Configured')).toHaveLength(3)
+  expect(
+    screen.queryByDisplayValue(
+      'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=saved-key'
+    )
+  ).not.toBeInTheDocument()
+  expect(screen.queryByDisplayValue('SECsaved-secret')).not.toBeInTheDocument()
+
+  fireEvent.click(saveButton)
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith(notificationSettingsUrl, {
+      wecom_enabled: false,
+      dingtalk_enabled: false,
+    })
+  )
+})
+
+test('keeps entered credentials and the save error available for retry', async () => {
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'root',
+    role: ROLE.SUPER_ADMIN,
+  })
+  mockReport()
+  vi.spyOn(api, 'put').mockRejectedValueOnce(new Error('Request failed'))
+  renderReport()
+
+  const saveButton = await screen.findByRole('button', {
+    name: 'Save settings',
+  })
+  const wecomWebhook = screen.getByLabelText('WeCom webhook URL')
+  fireEvent.change(wecomWebhook, {
+    target: {
+      value: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=new-key',
+    },
+  })
+  fireEvent.click(saveButton)
+
+  expect(
+    await screen.findByText(
+      'Could not save settings. Your entries are kept so you can retry.'
+    )
+  ).toBeInTheDocument()
+  expect(wecomWebhook).toHaveValue(
+    'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=new-key'
+  )
+  expect(saveButton).toBeEnabled()
 })

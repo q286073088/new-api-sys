@@ -44,10 +44,10 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 			DB = db
 			t.Cleanup(func() {
 				DB = previousDB
-				require.NoError(t, db.Migrator().DropTable(&SystemTask{}))
+				require.NoError(t, db.Migrator().DropTable(&SystemTask{}, &Option{}))
 				require.NoError(t, sqlDB.Close())
 			})
-			require.NoError(t, db.AutoMigrate(&SystemTask{}))
+			require.NoError(t, db.AutoMigrate(&SystemTask{}, &Option{}))
 			var version string
 			versionQuery := "SELECT version()"
 			if dialect == "sqlite" {
@@ -55,6 +55,31 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 			}
 			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
 			t.Logf("database version: %s", version)
+
+			wecomURL := "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecom-test-key"
+			dingtalkURL := "https://oapi.dingtalk.com/robot/send?access_token=dingtalk-test-token"
+			enabled := true
+			secret := "SECtest-signing-secret"
+			saved, err := SaveBusinessReportNotificationConfig(BusinessReportNotificationPatch{
+				WeComEnabled: &enabled, WeComWebhook: &wecomURL,
+				DingTalkEnabled: &enabled, DingTalkWebhook: &dingtalkURL, DingTalkSecret: &secret,
+			})
+			require.NoError(t, err)
+			assert.True(t, saved.Masked()["wecom_webhook_configured"])
+			assert.True(t, saved.Masked()["dingtalk_secret_configured"])
+			updated, err := SaveBusinessReportNotificationConfig(BusinessReportNotificationPatch{WeComEnabled: &enabled})
+			require.NoError(t, err)
+			assert.Equal(t, wecomURL, updated.WeComWebhook, "omitted credentials remain configured")
+			assert.Equal(t, secret, updated.DingTalkSecret)
+			invalidURL := "https://example.org/cgi-bin/webhook/send?key=secret"
+			_, err = SaveBusinessReportNotificationConfig(BusinessReportNotificationPatch{WeComWebhook: &invalidURL})
+			require.Error(t, err, "custom hosts must not be accepted as robot destinations")
+			persisted, err := GetBusinessReportNotificationConfig()
+			require.NoError(t, err)
+			assert.Equal(t, wecomURL, persisted.WeComWebhook, "invalid updates roll back the transaction")
+			summary, err := common.Marshal(persisted.Masked())
+			require.NoError(t, err)
+			assert.NotContains(t, string(summary), "wecom-test-key", "API summaries must never expose webhook tokens")
 
 			tasks := []SystemTask{
 				{TaskID: "model-failed-old", Type: SystemTaskTypeModelUpdate, Status: SystemTaskStatusFailed},

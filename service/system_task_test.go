@@ -2,15 +2,92 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/shopspring/decimal"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type reportRobotRoundTripper func(*http.Request) (*http.Response, error)
+
+func (roundTripper reportRobotRoundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
+	return roundTripper(request)
+}
+
+func TestBusinessReportNotificationScheduleAndRobotContracts(t *testing.T) {
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	require.NoError(t, err)
+	monday := time.Date(2026, 10, 19, 9, 0, 0, 0, loc)
+	week, due := businessReportDueWeek(monday)
+	assert.True(t, due)
+	assert.Equal(t, "2026-10-19", week.Format("2006-01-02"))
+	_, due = businessReportDueWeek(monday.Add(-time.Nanosecond))
+	assert.False(t, due, "the scheduler must not send before Monday 09:00 Shanghai time")
+	assert.Equal(t, "新增（基期为 0）", businessReportGrowth(decimal.NewFromInt(1), decimal.Zero))
+	assert.Equal(t, "0.00%", businessReportGrowth(decimal.Zero, decimal.Zero))
+	assert.Equal(t, "+25.00%", businessReportGrowth(decimal.NewFromInt(5), decimal.NewFromInt(4)))
+	content := formatWeeklyBusinessReport(model.WeeklyBusinessReport{
+		WeekStart:    time.Date(2026, 10, 12, 0, 0, 0, 0, loc),
+		WeekEnd:      monday,
+		TotalAt:      monday,
+		LastWeek:     model.BusinessReportPeriodMetrics{Registered: 5, PaidUsers: 3, Revenue: decimal.NewFromInt(25)},
+		PreviousWeek: model.BusinessReportPeriodMetrics{Registered: 4, PaidUsers: 2, Revenue: decimal.NewFromInt(20)},
+		Total:        model.BusinessReportPeriodMetrics{Registered: 50, PaidUsers: 30, Revenue: decimal.NewFromInt(250)},
+	})
+	for _, expected := range []string{"2026-10-12", "新增注册人数：5", "用户充值金额：25.00", "付费用户数：3", "总注册人数：50", "总付费人数：30", "总付费金额：250.00", "注册人数增速：+25.00%", "付费人数增速：+50.00%", "付费金额增速：+25.00%"} {
+		assert.Contains(t, content, expected)
+	}
+
+	secret := "SECtest-signing-secret"
+	now := time.Date(2026, 10, 19, 1, 0, 0, 0, time.UTC)
+	client := &http.Client{Transport: reportRobotRoundTripper(func(request *http.Request) (*http.Response, error) {
+		assert.Equal(t, "https://oapi.dingtalk.com/robot/send", request.URL.Scheme+"://"+request.URL.Host+request.URL.Path)
+		timestamp := request.URL.Query().Get("timestamp")
+		assert.Equal(t, fmt.Sprint(now.UnixMilli()), timestamp)
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, err := mac.Write([]byte(timestamp + "\n" + secret))
+		require.NoError(t, err)
+		assert.Equal(t, base64.StdEncoding.EncodeToString(mac.Sum(nil)), request.URL.Query().Get("sign"))
+		body, err := io.ReadAll(request.Body)
+		require.NoError(t, err)
+		var payload map[string]any
+		require.NoError(t, common.Unmarshal(body, &payload))
+		assert.Equal(t, "markdown", payload["msgtype"])
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"errcode":0}`)), Header: make(http.Header)}, nil
+	})}
+	dingTalkURL := "https://oapi.dingtalk.com/robot/send?access_token=test-token"
+	require.NoError(t, SendBusinessReportRobot(context.Background(), client, "dingtalk", dingTalkURL, secret, "weekly", now))
+
+	badResponseClient := &http.Client{Transport: reportRobotRoundTripper(func(request *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"errcode":93000}`)), Header: make(http.Header)}, nil
+	})}
+	err = SendBusinessReportRobot(context.Background(), badResponseClient, "dingtalk", dingTalkURL, secret, "weekly", now)
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "test-token")
+	weComClient := &http.Client{Transport: reportRobotRoundTripper(func(request *http.Request) (*http.Response, error) {
+		assert.Equal(t, "https://qyapi.weixin.qq.com/cgi-bin/webhook/send", request.URL.Scheme+"://"+request.URL.Host+request.URL.Path)
+		body, err := io.ReadAll(request.Body)
+		require.NoError(t, err)
+		var payload map[string]any
+		require.NoError(t, common.Unmarshal(body, &payload))
+		assert.Equal(t, "markdown", payload["msgtype"])
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"errcode":0}`)), Header: make(http.Header)}, nil
+	})}
+	weComURL := "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecom-test-key"
+	require.NoError(t, SendBusinessReportRobot(context.Background(), weComClient, "wecom", weComURL, "", "weekly", now))
+}
 
 // withSystemTaskRegistry swaps the package registry for the given handlers for
 // the duration of a test and restores the original registry afterward.

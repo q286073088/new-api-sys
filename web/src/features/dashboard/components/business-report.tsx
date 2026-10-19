@@ -23,6 +23,10 @@ import { usePermission } from '@/hooks/use-permission'
 import { api } from '@/lib/api'
 import { downloadBlob } from '@/lib/download'
 import { formatNumber } from '@/lib/format'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
+
+import { BusinessReportNotificationSettings } from './business-report-notification-settings'
 
 type TrendPoint = {
   date: string
@@ -101,7 +105,7 @@ function getRange(
   return { start: shiftDate(today, -29), end: today }
 }
 
-export function BusinessReport() {
+function BusinessReportContent() {
   const { t } = useTranslation()
   const canExport = usePermission('business_report', 'export')
   const today = useMemo(() => getShanghaiDate(), [])
@@ -385,6 +389,19 @@ export function BusinessReport() {
       {data.weekly_trend && data.weekly_trend.length > 0 && (
         <BusinessReportWeeklyTrend points={data.weekly_trend} />
       )}
+    </div>
+  )
+}
+
+export function BusinessReport() {
+  const isRoot = useAuthStore(
+    (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
+  )
+
+  return (
+    <div className='space-y-6'>
+      {isRoot && <BusinessReportNotificationSettings />}
+      <BusinessReportContent />
     </div>
   )
 }

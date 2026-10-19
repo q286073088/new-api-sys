@@ -258,6 +258,8 @@ func SetApiRouter(router *gin.Engine) {
 		optionRoute.Use(middleware.RootAuth())
 		{
 			optionRoute.GET("/", controller.GetOptions)
+			optionRoute.GET("/business-report-notification", middleware.DisableCache(), controller.GetBusinessReportNotificationSettings)
+			optionRoute.PUT("/business-report-notification", middleware.DisableCache(), controller.SaveBusinessReportNotificationSettings)
 			optionRoute.GET("/official-payments", middleware.DisableCache(), controller.GetOfficialPaymentSettings)
 			optionRoute.PUT("/official-payments", middleware.DisableCache(), controller.SaveOfficialPaymentSettings)
 			optionRoute.GET("/request_policy", controller.GetRequestPolicy)

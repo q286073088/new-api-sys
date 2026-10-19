@@ -208,4 +208,12 @@ func TestBusinessReportGlobalFieldsAndWeeklyUserCounts(t *testing.T) {
 	assert.Equal(t, lastBefore.PaidUsers+2, lastAfter.PaidUsers)
 	lastActiveRevenue := lastBefore.Arppu*float64(lastBefore.PaidUsers) + 15
 	assert.InDelta(t, lastActiveRevenue/float64(lastAfter.PaidUsers), lastAfter.Arppu, 1e-6)
+
+	weekly, err := model.GetWeeklyBusinessReport(weekStart)
+	require.NoError(t, err)
+	assert.Equal(t, lastAfter.RegisteredUsers, weekly.LastWeek.Registered)
+	assert.Equal(t, lastAfter.PaidUsers, weekly.LastWeek.PaidUsers)
+	assert.InDelta(t, lastAfter.Revenue, weekly.LastWeek.Revenue.InexactFloat64(), 1e-9)
+	assert.GreaterOrEqual(t, weekly.PreviousWeek.Registered, int64(0))
+	assert.GreaterOrEqual(t, weekly.PreviousWeek.PaidUsers, int64(0))
 }
