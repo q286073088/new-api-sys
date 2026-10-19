@@ -1,0 +1,31 @@
+<!DOCTYPE html><html><head><meta charset="UTF-8"></head><body>
+<div id="out" style="font:13px monospace;padding:16px;white-space:pre-wrap;background:#fff;color:#000;position:relative;z-index:9999"></div>
+<script>
+window.addEventListener('error', function(e){
+  document.getElementById('out').textContent += '\nPAGE ERROR: ' + e.message;
+});
+</script>
+<iframe id="frame" src="custom-home-standalone.html" style="width:1200px;height:800px;border:1px solid #ccc"></iframe>
+<script>
+document.getElementById('frame').addEventListener('load', function(){
+  setTimeout(function(){
+    var L=[];
+    try {
+      var w=document.getElementById('frame').contentWindow;
+      var d=w.document;
+      var slider=d.getElementById('calcTokensSlider');
+      var price=d.querySelector('.price-val[data-field="price"]');
+      var radio=d.querySelector('input[name="calc_model_choice"]:checked');
+      L.push('slider: '+!!slider);
+      L.push('price el: '+!!price+(price?(' = '+price.textContent):''));
+      L.push('checked radio: '+(radio?radio.id:'none'));
+      if(slider && price){
+        slider.value=4;
+        slider.dispatchEvent(new w.Event('input',{bubbles:true}));
+        L.push('after slider=4: price='+price.textContent);
+      }
+      document.getElementById('out').textContent=L.join('\n');
+    } catch(e){document.getElementById('out').textContent='FATAL: '+e.message;}
+  }, 2000);
+});
+</script></body></html>

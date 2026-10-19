@@ -14,66 +14,45 @@
  * 严格遵循无蓝紫渐变、无玻璃拟态、明确盒子层级感、高信息密度设计规范
  */
 
-:root,
-:host,
-.dark,
-html.dark,
-html[data-theme="dark"],
+/* ===== 纯 CSS 主题切换：用 :has() 控制，checkbox 在 div 内部 =====
+   默认 checkbox:checked = 浅色；取消勾选 = 深色 */
 .flystar-standalone-page {
-  --bg-primary: #0b0f17;
-  --bg-surface: #121824;
-  --bg-surface-elevated: #1a2232;
-  --bg-surface-subtle: #151c2a;
-
-  --border-subtle: #202b3d;
-  --border-strong: #2e3d55;
-  --border-highlight: #ea580c;
-
-  --text-main: #f1f5f9;
-  --text-muted: #94a3b8;
-  --text-subtle: #64748b;
-
-  --brand-orange: #ea580c;
-  --brand-orange-hover: #f97316;
-  --brand-orange-subtle: rgba(234, 88, 12, 0.12);
-
-  --accent-green: #10b981;
-  --accent-green-subtle: rgba(16, 185, 129, 0.12);
-
-  --code-bg: #0d121c;
-  --network-dot-color: #2d3748;
-}
-
-/* 浅色模式体系：兼容 data-theme="light", .light, html:not(.dark), :host(:not(.dark)) 等所有场景 */
-.light,
-html.light,
-html[data-theme="light"],
-:host(:not(.dark)),
-html:not(.dark) .flystar-standalone-page,
-.light .flystar-standalone-page,
-.flystar-standalone-page.theme-light {
   --bg-primary: #f6f8fa;
   --bg-surface: #ffffff;
   --bg-surface-elevated: #eef2f6;
   --bg-surface-subtle: #f8fafc;
-
   --border-subtle: #e2e8f0;
   --border-strong: #cbd5e1;
   --border-highlight: #ea580c;
-
   --text-main: #0f172a;
   --text-muted: #475569;
   --text-subtle: #64748b;
-
   --brand-orange: #ea580c;
   --brand-orange-hover: #c2410c;
   --brand-orange-subtle: rgba(234, 88, 12, 0.08);
-
   --accent-green: #059669;
   --accent-green-subtle: rgba(5, 150, 105, 0.08);
-
   --code-bg: #1e2430;
   --network-dot-color: #d1d5db;
+}
+.flystar-standalone-page:has(#flystarThemeToggle:not(:checked)) {
+  --bg-primary: #0b0f17;
+  --bg-surface: #121824;
+  --bg-surface-elevated: #1a2232;
+  --bg-surface-subtle: #151c2a;
+  --border-subtle: #202b3d;
+  --border-strong: #2e3d55;
+  --border-highlight: #ea580c;
+  --text-main: #f1f5f9;
+  --text-muted: #94a3b8;
+  --text-subtle: #64748b;
+  --brand-orange: #ea580c;
+  --brand-orange-hover: #f97316;
+  --brand-orange-subtle: rgba(234, 88, 12, 0.12);
+  --accent-green: #10b981;
+  --accent-green-subtle: rgba(16, 185, 129, 0.12);
+  --code-bg: #0d121c;
+  --network-dot-color: #2d3748;
 }
 
 *, *::before, *::after {
@@ -303,21 +282,10 @@ html[data-theme="light"] .brand-logo-bg {
   height: 18px;
 }
 
-/* 深色模式显示太阳，隐藏月亮 */
-html[data-theme="dark"] .icon-moon {
-  display: none;
-}
-html[data-theme="dark"] .icon-sun {
-  display: block;
-}
-
-/* 浅色模式显示月亮，隐藏太阳 */
-html[data-theme="light"] .icon-sun {
-  display: none;
-}
-html[data-theme="light"] .icon-moon {
-  display: block;
-}
+.flystar-standalone-page:has(#flystarThemeToggle:not(:checked)) .icon-sun { display: none; }
+.flystar-standalone-page:has(#flystarThemeToggle:not(:checked)) .icon-moon { display: block; }
+.flystar-standalone-page:has(#flystarThemeToggle:checked) .icon-moon { display: none; }
+.flystar-standalone-page:has(#flystarThemeToggle:checked) .icon-sun { display: block; }
 
 .mobile-toggle-btn {
   display: none;
@@ -1754,6 +1722,7 @@ details.faq-item[open] .faq-answer {
 <body>
   <!-- 根页面容器：支持 Shadow DOM、独立网页及内嵌 iframe 全场景背景自适应 -->
   <div class="flystar-standalone-page" id="flystarApp">
+  <input type="checkbox" id="flystarThemeToggle" checked style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;">
   <!-- 顶部导航栏 -->
   <header class="site-header" id="siteHeader">
     <div class="header-container">
@@ -1783,7 +1752,7 @@ details.faq-item[open] .faq-answer {
       <!-- 右侧操作区：主题切换、控制台、模型广场（已去除登录按钮，未登录自动跳转） -->
       <div class="header-right">
         <!-- 主题切换按钮（深色/浅色） -->
-        <button class="theme-toggle-btn" id="themeToggleBtn" aria-label="切换浅色/深色主题" title="切换浅色/深色主题">
+        <label class="theme-toggle-btn" for="flystarThemeToggle" aria-label="切换浅色/深色主题" title="切换浅色/深色主题" style="cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">
           <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="5"></circle>
             <line x1="12" y1="1" x2="12" y2="3"></line>
@@ -1798,7 +1767,7 @@ details.faq-item[open] .faq-answer {
           <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
           </svg>
-        </button>
+        </label>
 
         <a href="/console" class="btn btn-primary" title="进入系统控制台" target="_top">控制台</a>
         <a href="/pricing" class="btn btn-outline" title="跳转到自带模型广场" target="_top">模型广场</a>
@@ -2195,25 +2164,25 @@ print(res.content)</code></pre>
             <label class="calc-label">选择目标大模型（点击卡片即时核算）</label>
             <div class="calc-models-grid">
               <label for="m_ds" class="calc-model-card lbl-ds" data-model="deepseek-v4.1-flash">
-                <span class="m-card-name">DeepSeek V3 / R1</span>
+                <span class="m-card-name">DeepSeek V4.1 Flash</span>
                 <span class="m-card-badge">6折特惠</span>
               </label>
               <label for="m_claude" class="calc-model-card lbl-claude" data-model="claude-opus-5-5">
-                <span class="m-card-name">Claude 3.7 / 3.5 Sonnet</span>
+                <span class="m-card-name">Claude Opus 5.5</span>
                 <span class="m-card-badge">4折特惠</span>
               </label>
               <label for="m_gpt" class="calc-model-card lbl-gpt" data-model="gpt-6-astra">
-                <span class="m-card-name">GPT-4o / GPT-4.5</span>
+                <span class="m-card-name">GPT-6 Astra</span>
                 <span class="m-card-badge">3折特惠</span>
               </label>
               <label for="m_gemini" class="calc-model-card lbl-gemini" data-model="gpt-6.1-sol">
-                <span class="m-card-name">Gemini 1.5 Pro / Flash</span>
+                <span class="m-card-name">GPT-6.1 Sol</span>
                 <span class="m-card-badge">3折特惠</span>
               </label>
             </div>
             <div class="select-wrapper" style="margin-top: 10px; display: none;">
               <select class="calc-select" id="calcModelSelect">
-                <option value="deepseek-v4.1-flash" data-discount="0.6" data-label="6折特惠" data-hit="0.024" data-miss="0.60" data-out="2.40" data-orighit="0.04" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
+                <option value="deepseek-v4.1-flash" data-discount="0.6" data-label="6折特惠" data-hit="0.0132" data-miss="0.6" data-out="1.32" data-orighit="0.04" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
                 <option value="claude-opus-5-5" data-discount="0.4" data-label="4折特惠" data-hit="0.08" data-miss="1.60" data-out="8.00" data-orighit="0.20" data-origmiss="4.00" data-origout="20.00">claude-opus-5-5</option>
                 <option value="gpt-6-astra" data-discount="0.3" data-label="3折特惠" data-hit="0.30" data-miss="3.00" data-out="15.00" data-orighit="1.00" data-origmiss="10.00" data-origout="50.00">gpt-6-astra</option>
                 <option value="gpt-6.1-sol" data-discount="0.3" data-label="3折特惠" data-hit="0.03" data-miss="0.60" data-out="3.00" data-orighit="0.10" data-origmiss="2.00" data-origout="10.00">gpt-6.1-sol</option>
@@ -2261,33 +2230,33 @@ print(res.content)</code></pre>
           <div class="result-card result-detail-view" id="view_ds">
             <div class="result-card-header">
               <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag">平台专属 6折 · 叠加缓存立省 84%</span>
+              <span class="save-tag" data-field="saveTag">平台专属 6折 · 叠加缓存立省 84%</span>
             </div>
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val">17.43</span>
+              <span class="price-val" data-field="price">17.43</span>
               <span class="price-sub">折后实付 / 1亿Tokens</span>
             </div>
             <div class="result-breakdown">
               <div class="breakdown-row highlight">
                 <span>平台专属特惠折扣：</span>
-                <span style="color: var(--brand-orange); font-weight: 700;">6折特惠 (原厂价 × 0.6)</span>
+                <span style="color: var(--brand-orange); font-weight: 700;" data-field="discount">6折特惠 (原厂价 × 0.6)</span>
               </div>
               <div class="breakdown-row">
                 <span>缓存命中输入 (86.4% 命中):</span>
-                <span>¥2.07 (86.4M Tokens)</span>
+                <span data-field="hit">¥2.07 (86.4M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>首次未缓存输入 (9.6% 首次未命中):</span>
-                <span>¥5.76 (9.6M Tokens)</span>
+                <span data-field="miss">¥5.76 (9.6M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>模型输出回复 (4.0% 输出):</span>
-                <span>¥9.60 (4.0M Tokens)</span>
+                <span data-field="out">¥9.60 (4.0M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>官方原厂无折扣无缓存原价：</span>
-                <span class="strikethrough">约 ¥112.00</span>
+                <span class="strikethrough" data-field="orig">约 ¥112.00</span>
               </div>
             </div>
             <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
@@ -2298,33 +2267,33 @@ print(res.content)</code></pre>
           <div class="result-card result-detail-view" id="view_claude">
             <div class="result-card-header">
               <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag">平台专属 4折 · 叠加缓存立省 91%</span>
+              <span class="save-tag" data-field="saveTag">平台专属 4折 · 叠加缓存立省 91%</span>
             </div>
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val">44.93</span>
+              <span class="price-val" data-field="price">44.93</span>
               <span class="price-sub">折后实付 / 1亿Tokens</span>
             </div>
             <div class="result-breakdown">
               <div class="breakdown-row highlight">
                 <span>平台专属特惠折扣：</span>
-                <span style="color: var(--brand-orange); font-weight: 700;">4折特惠 (原厂价 × 0.4)</span>
+                <span style="color: var(--brand-orange); font-weight: 700;" data-field="discount">4折特惠 (原厂价 × 0.4)</span>
               </div>
               <div class="breakdown-row">
                 <span>缓存命中输入 (86.4% 命中):</span>
-                <span>¥6.91 (86.4M Tokens)</span>
+                <span data-field="hit">¥6.91 (86.4M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>首次未缓存输入 (9.6% 首次未命中):</span>
-                <span>¥15.36 (9.6M Tokens)</span>
+                <span data-field="miss">¥15.36 (9.6M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>模型输出回复 (4.0% 输出):</span>
-                <span>¥22.66 (4.0M Tokens)</span>
+                <span data-field="out">¥22.66 (4.0M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>官方原厂无折扣无缓存原价：</span>
-                <span class="strikethrough">约 ¥499.20</span>
+                <span class="strikethrough" data-field="orig">约 ¥499.20</span>
               </div>
             </div>
             <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
@@ -2335,33 +2304,33 @@ print(res.content)</code></pre>
           <div class="result-card result-detail-view" id="view_gpt">
             <div class="result-card-header">
               <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag">平台专属 3折 · 叠加缓存立省 91%</span>
+              <span class="save-tag" data-field="saveTag">平台专属 3折 · 叠加缓存立省 91%</span>
             </div>
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val">92.40</span>
+              <span class="price-val" data-field="price">92.40</span>
               <span class="price-sub">折后实付 / 1亿Tokens</span>
             </div>
             <div class="result-breakdown">
               <div class="breakdown-row highlight">
                 <span>平台专属特惠折扣：</span>
-                <span style="color: var(--brand-orange); font-weight: 700;">3折特惠 (原厂价 × 0.3)</span>
+                <span style="color: var(--brand-orange); font-weight: 700;" data-field="discount">3折特惠 (原厂价 × 0.3)</span>
               </div>
               <div class="breakdown-row">
                 <span>缓存命中输入 (86.4% 命中):</span>
-                <span>¥25.92 (86.4M Tokens)</span>
+                <span data-field="hit">¥25.92 (86.4M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>首次未缓存输入 (9.6% 首次未命中):</span>
-                <span>¥28.80 (9.6M Tokens)</span>
+                <span data-field="miss">¥28.80 (9.6M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>模型输出回复 (4.0% 输出):</span>
-                <span>¥37.68 (4.0M Tokens)</span>
+                <span data-field="out">¥37.68 (4.0M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>官方原厂无折扣无缓存原价：</span>
-                <span class="strikethrough">约 ¥1,060.00</span>
+                <span class="strikethrough" data-field="orig">约 ¥1,060.00</span>
               </div>
             </div>
             <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
@@ -2372,33 +2341,33 @@ print(res.content)</code></pre>
           <div class="result-card result-detail-view" id="view_gemini">
             <div class="result-card-header">
               <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag">平台专属 3折 · 叠加缓存立省 92%</span>
+              <span class="save-tag" data-field="saveTag">平台专属 3折 · 叠加缓存立省 92%</span>
             </div>
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val">17.52</span>
+              <span class="price-val" data-field="price">17.52</span>
               <span class="price-sub">折后实付 / 1亿Tokens</span>
             </div>
             <div class="result-breakdown">
               <div class="breakdown-row highlight">
                 <span>平台专属特惠折扣：</span>
-                <span style="color: var(--brand-orange); font-weight: 700;">3折特惠 (原厂价 × 0.3)</span>
+                <span style="color: var(--brand-orange); font-weight: 700;" data-field="discount">3折特惠 (原厂价 × 0.3)</span>
               </div>
               <div class="breakdown-row">
                 <span>缓存命中输入 (86.4% 命中):</span>
-                <span>¥2.59 (86.4M Tokens)</span>
+                <span data-field="hit">¥2.59 (86.4M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>首次未缓存输入 (9.6% 首次未命中):</span>
-                <span>¥5.76 (9.6M Tokens)</span>
+                <span data-field="miss">¥5.76 (9.6M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>模型输出回复 (4.0% 输出):</span>
-                <span>¥9.17 (4.0M Tokens)</span>
+                <span data-field="out">¥9.17 (4.0M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>官方原厂无折扣无缓存原价：</span>
-                <span class="strikethrough">约 ¥212.80</span>
+                <span class="strikethrough" data-field="orig">约 ¥212.80</span>
               </div>
             </div>
             <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
@@ -2541,7 +2510,7 @@ print(res.content)</code></pre>
             <svg class="faq-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
           </summary>
           <div class="faq-answer">
-            <p>支持支付宝、微信支付等多种便捷充值渠道，即充即用，秒级到账。账户内所有余额均为永久有效，不存在月度到期清零的限制，非常适合业务用量波动或长期稳定调用的开发者。</p>
+            <p>支持支付宝、paypal等多种便捷充值渠道，即充即用，秒级到账。账户内所有余额均为永久有效，不存在月度到期清零的限制，非常适合业务用量波动或长期稳定调用的开发者。</p>
           </div>
         </details>
 
@@ -2603,7 +2572,7 @@ print(res.content)</code></pre>
         <div class="footer-links-col">
           <h4 class="col-title">热门模型</h4>
           <ul class="col-list">
-            <li><a href="/pricing" target="_top">DeepSeek-V4.1-Flash (6折)</a></li>
+            <li><a href="/pricing" target="_top">DeepSeek-V4.1-Flash (3.3折)</a></li>
             <li><a href="/pricing" target="_top">Claude-Opus-5-5 (4折)</a></li>
             <li><a href="/pricing" target="_top">GPT-6-Astra (3折)</a></li>
             <li><a href="/pricing" target="_top">GPT-6.1-Sol (3折)</a></li>
@@ -2673,53 +2642,7 @@ print(res.content)</code></pre>
       } catch (e) {}
     }
 
-    // 1. 深色与浅色主题切换
-    var themeToggleBtn = document.getElementById('themeToggleBtn');
-    var appRoot = document.getElementById('flystarApp');
-
-    function getPreferredTheme() {
-      var saved = safeGet('flystar_theme', '');
-      if (saved) return saved;
-      try {
-        if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
-          return 'light';
-        }
-      } catch (e) {}
-      return 'dark';
-    }
-
-    function setTheme(theme) {
-      try {
-        document.documentElement.setAttribute('data-theme', theme);
-        document.documentElement.classList.toggle('dark', theme === 'dark');
-        document.documentElement.classList.toggle('light', theme === 'light');
-        if (appRoot) {
-          appRoot.classList.toggle('theme-light', theme === 'light');
-        }
-        safeSet('flystar_theme', theme);
-      } catch (e) {}
-    }
-
-    setTheme(getPreferredTheme());
-
-    if (themeToggleBtn) {
-      themeToggleBtn.addEventListener('click', function(e) {
-        e.preventDefault();
-        var current = document.documentElement.getAttribute('data-theme') || 'dark';
-        var nextTheme = current === 'dark' ? 'light' : 'dark';
-        setTheme(nextTheme);
-        showToast(nextTheme === 'light' ? '已切换至浅色模式' : '已切换至深色模式');
-      });
-    }
-
-    // 监听父级 iframe 传来的主题同步消息 (适用于 new-api 嵌入场景)
-    window.addEventListener('message', function(event) {
-      try {
-        if (event && event.data && event.data.themeMode) {
-          setTheme(event.data.themeMode);
-        }
-      } catch (e) {}
-    });
+    // 主题切换已改为纯 CSS checkbox 方案（#flystarThemeToggle），不需要 JS 介入
 
     // 2. 页面内锚点链接平滑滚动（精确计算吸顶导航高度，杜绝遮盖与失效）
     function smoothScrollToId(targetId) {
@@ -2818,87 +2741,70 @@ print(res.content)</code></pre>
       });
     }
 
-    // 6. 真实生产级费用测算器 (输入96%, 输出4%, 90%缓存命中, 纯人民币结算, 1 亿 Token 基准)
-    var calcSelect = document.getElementById('calcModelSelect');
+    // 6. 费用测算器：从 radio 卡片读选中模型，按滑块档位实时重算，写回所有视图
     var calcTokensSlider = document.getElementById('calcTokensSlider');
     var tokenDisplay = document.getElementById('tokenDisplay');
-    var calcResultPrice = document.getElementById('calcResultPrice');
-    var breakdownDiscount = document.getElementById('breakdownDiscount');
-    var breakdownHit = document.getElementById('breakdownHit');
-    var breakdownMiss = document.getElementById('breakdownMiss');
-    var breakdownOut = document.getElementById('breakdownOut');
-    var breakdownOriginal = document.getElementById('breakdownOriginal');
-    var saveTag = document.getElementById('saveTag');
-
     var TOKEN_STEPS = [10, 50, 100, 300, 500];
 
-    function updateCalculator() {
-      if (!calcSelect || !calcTokensSlider || !calcSelect.selectedOptions[0]) return;
+    var CALC_MODELS = {
+      m_ds:     { hit:0.0132, miss:0.33, out:1.32, origmiss:1.00,  origout:4.00,  discountLabel:'3.3折特惠', discountFactor:0.33 },
+      m_claude: { hit:0.08,   miss:1.60, out:8.00, origmiss:4.00,  origout:20.00, discountLabel:'4折特惠',   discountFactor:0.40 },
+      m_gpt:    { hit:0.30,   miss:3.00, out:15.00,origmiss:10.00, origout:50.00, discountLabel:'3折特惠',   discountFactor:0.30 },
+      m_gemini: { hit:0.03,   miss:0.60, out:3.00, origmiss:2.00,  origout:10.00, discountLabel:'3折特惠',   discountFactor:0.30 }
+    };
 
-      var opt = calcSelect.selectedOptions[0];
-      var discountLabel = opt.getAttribute('data-label') || '特惠折扣';
-      var discountFactor = parseFloat(opt.getAttribute('data-discount')) || 0.6;
-      
-      var priceHitPer1M = parseFloat(opt.getAttribute('data-hit')) || 0.024;
-      var priceMissPer1M = parseFloat(opt.getAttribute('data-miss')) || 0.60;
-      var priceOutPer1M = parseFloat(opt.getAttribute('data-out')) || 2.40;
-
-      var origMissPer1M = parseFloat(opt.getAttribute('data-origmiss')) || 1.00;
-      var origOutPer1M = parseFloat(opt.getAttribute('data-origout')) || 4.00;
-
-      var stepIndex = parseInt(calcTokensSlider.value, 10) || 0;
-      var totalTokensMillion = TOKEN_STEPS[stepIndex] !== undefined ? TOKEN_STEPS[stepIndex] : 100;
-
-      var totalInputMillion = totalTokensMillion * 0.96;
-      var totalOutputMillion = totalTokensMillion * 0.04;
-
-      var hitInputMillion = totalInputMillion * 0.90;
-      var missInputMillion = totalInputMillion * 0.10;
-
-      var costHit = hitInputMillion * priceHitPer1M;
-      var costMiss = missInputMillion * priceMissPer1M;
-      var costOut = totalOutputMillion * priceOutPer1M;
-      var totalActualCost = costHit + costMiss + costOut;
-
-      var costOriginal = (totalInputMillion * origMissPer1M) + (totalOutputMillion * origOutPer1M);
-      var savePercent = costOriginal > 0 ? Math.round(((costOriginal - totalActualCost) / costOriginal) * 100) : 84;
-
-      var tokenText = (totalTokensMillion * 1000000).toLocaleString() + ' Tokens (' + totalTokensMillion + 'M)';
-      if (totalTokensMillion === 100) {
-        tokenText = '100,000,000 Tokens (1 亿 / 100M 基准)';
-      } else if (totalTokensMillion >= 100) {
-        tokenText = (totalTokensMillion * 1000000).toLocaleString() + ' Tokens (' + (totalTokensMillion / 100).toFixed(0) + ' 亿 / ' + totalTokensMillion + 'M)';
-      }
-
-      if (tokenDisplay) tokenDisplay.textContent = tokenText;
-      if (calcResultPrice) {
-        calcResultPrice.textContent = totalActualCost.toFixed(2);
-        calcResultPrice.classList.remove('anim-bump');
-        void calcResultPrice.offsetWidth;
-        calcResultPrice.classList.add('anim-bump');
-      }
-      if (breakdownDiscount) breakdownDiscount.textContent = discountLabel + ' (原厂价 × ' + discountFactor + ')';
-      if (breakdownHit) breakdownHit.textContent = '¥' + costHit.toFixed(2) + ' (' + hitInputMillion.toFixed(1) + 'M Tokens)';
-      if (breakdownMiss) breakdownMiss.textContent = '¥' + costMiss.toFixed(2) + ' (' + missInputMillion.toFixed(1) + 'M Tokens)';
-      if (breakdownOut) breakdownOut.textContent = '¥' + costOut.toFixed(2) + ' (' + totalOutputMillion.toFixed(1) + 'M Tokens)';
-      if (breakdownOriginal) breakdownOriginal.textContent = '约 ¥' + costOriginal.toFixed(2);
-      if (saveTag) saveTag.textContent = '平台专属 ' + discountLabel + ' · 叠加缓存立省 ' + savePercent + '%';
+    function setCalcField(field, text) {
+      document.querySelectorAll('.result-detail-view [data-field="' + field + '"]').forEach(function(el) {
+        el.textContent = text;
+      });
     }
 
-    // 测算器快捷卡片联动
-    document.querySelectorAll('.calc-model-card').forEach(function(card) {
-      card.addEventListener('click', function() {
-        var modelVal = card.getAttribute('data-model');
-        if (calcSelect && modelVal) {
-          calcSelect.value = modelVal;
-          updateCalculator();
-        }
-      });
-    });
+    function updateCalculator() {
+      if (!calcTokensSlider) return;
+      var checkedRadio = document.querySelector('input[name="calc_model_choice"]:checked');
+      if (!checkedRadio) return;
+      var cfg = CALC_MODELS[checkedRadio.id];
+      if (!cfg) return;
 
-    if (calcSelect && calcTokensSlider) {
-      calcSelect.addEventListener('change', updateCalculator);
+      var stepIndex = parseInt(calcTokensSlider.value, 10) || 0;
+      var totalM = TOKEN_STEPS[stepIndex] !== undefined ? TOKEN_STEPS[stepIndex] : 100;
+
+      var inputM  = totalM * 0.96;
+      var outputM = totalM * 0.04;
+      var hitM    = inputM * 0.90;
+      var missM   = inputM * 0.10;
+
+      var costHit  = hitM  * cfg.hit;
+      var costMiss = missM * cfg.miss;
+      var costOut  = outputM * cfg.out;
+      var totalCost = costHit + costMiss + costOut;
+      var origCost  = inputM * cfg.origmiss + outputM * cfg.origout;
+      var savePct   = origCost > 0 ? Math.round(((origCost - totalCost) / origCost) * 100) : 0;
+
+      var tokenText;
+      if (totalM === 100) {
+        tokenText = '100,000,000 Tokens (1 亿 / 100M 基准)';
+      } else if (totalM >= 100) {
+        tokenText = (totalM * 1000000).toLocaleString() + ' Tokens (' + (totalM / 100).toFixed(0) + ' 亿 / ' + totalM + 'M)';
+      } else {
+        tokenText = (totalM * 1000000).toLocaleString() + ' Tokens (' + totalM + 'M)';
+      }
+      if (tokenDisplay) tokenDisplay.textContent = tokenText;
+
+      setCalcField('price', totalCost.toFixed(2));
+      setCalcField('hit',   '¥' + costHit.toFixed(2)  + ' (' + hitM.toFixed(1)  + 'M Tokens)');
+      setCalcField('miss',  '¥' + costMiss.toFixed(2) + ' (' + missM.toFixed(1) + 'M Tokens)');
+      setCalcField('out',   '¥' + costOut.toFixed(2)  + ' (' + outputM.toFixed(1) + 'M Tokens)');
+      setCalcField('orig',     '约 ¥' + origCost.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+      setCalcField('discount', cfg.discountLabel + ' (原厂价 × ' + cfg.discountFactor.toFixed(2) + ')');
+      setCalcField('saveTag',  '平台专属 ' + cfg.discountLabel + ' · 叠加缓存立省 ' + savePct + '%');
+    }
+
+    if (calcTokensSlider) {
       calcTokensSlider.addEventListener('input', updateCalculator);
+      document.querySelectorAll('input[name="calc_model_choice"]').forEach(function(r) {
+        r.addEventListener('change', updateCalculator);
+      });
       updateCalculator();
     }
 
