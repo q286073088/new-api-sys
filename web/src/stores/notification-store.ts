@@ -25,6 +25,8 @@ interface NotificationSession {
   open: boolean
   activeTab: NotificationTab
   selectedKey: string | null
+  observedAnnouncementKeys: string[] | null
+  pendingAnnouncementKeys: string[]
   presentedKeys: string[]
   guestReadKeys: string[]
 }
@@ -33,6 +35,8 @@ export const EMPTY_NOTIFICATION_SESSION: NotificationSession = {
   open: false,
   activeTab: 'notice',
   selectedKey: null,
+  observedAnnouncementKeys: null,
+  pendingAnnouncementKeys: [],
   presentedKeys: [],
   guestReadKeys: [],
 }
@@ -47,6 +51,7 @@ interface NotificationState {
   ) => void
   closeCenter: (account: string, today?: string) => void
   setActiveTab: (account: string, tab: NotificationTab) => void
+  observeAnnouncements: (account: string, keys: string[]) => string[]
   rememberPresented: (account: string, keys: string[]) => void
   markGuestRead: (keys: string[]) => void
 }
@@ -55,7 +60,7 @@ interface NotificationState {
 // server account; legacy browser-wide read flags must not cross account boundaries.
 export const useNotificationStore = create<NotificationState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       sessions: {},
       closedUntilByAccount: {},
       openCenter: (account, tab, selectedKey) => {
@@ -100,6 +105,38 @@ export const useNotificationStore = create<NotificationState>()(
             },
           },
         }))
+      },
+      observeAnnouncements: (account, keys) => {
+        set((state) => {
+          const session = state.sessions[account] ?? EMPTY_NOTIFICATION_SESSION
+          const previous = session.observedAnnouncementKeys
+          if (
+            previous &&
+            previous.length === keys.length &&
+            previous.every((key, i) => key === keys[i])
+          ) {
+            return state
+          }
+          // On first load, only the newest announcement can trigger a reminder.
+          // Later additions must alert even when backdated or missing a date.
+          const added =
+            previous === null
+              ? keys.slice(0, 1)
+              : keys.filter((key) => !previous.includes(key))
+          return {
+            sessions: {
+              ...state.sessions,
+              [account]: {
+                ...session,
+                observedAnnouncementKeys: keys,
+                pendingAnnouncementKeys: [
+                  ...new Set([...session.pendingAnnouncementKeys, ...added]),
+                ].filter((key) => keys.includes(key)),
+              },
+            },
+          }
+        })
+        return get().sessions[account]?.pendingAnnouncementKeys ?? []
       },
       rememberPresented: (account, keys) => {
         set((state) => {

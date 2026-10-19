@@ -217,20 +217,25 @@ it.each(['close', 'escape', 'today'])(
   }
 )
 
-it('does not fall back to unread historical announcements when the newest is read, including a new browser session', async () => {
-  viewed.set(1, new Set(['id:12']))
-  showCenter()
-  await waitFor(() => expect(client.isFetching()).toBe(0))
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(
-    screen.getByLabelText('Notifications', { selector: 'button' })
-  ).toHaveTextContent('2')
-  updateContent([
-    { id: 14, content: 'New publication', publishDate: '2026-09-15' },
-    ...announcements,
-  ])
-  await waitFor(() => expect(screen.getByText('New publication')).toBeVisible())
-})
+it.each(['2026-09-15', '2026-09-01', ''])(
+  'does not replay historical announcements but reminds about a new publication dated %s',
+  async (publishDate) => {
+    viewed.set(1, new Set(['id:12']))
+    showCenter()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(
+      screen.getByLabelText('Notifications', { selector: 'button' })
+    ).toHaveTextContent('2')
+    updateContent([
+      { id: 14, content: 'New publication', publishDate },
+      ...announcements,
+    ])
+    await waitFor(() =>
+      expect(screen.getByText('New publication')).toBeVisible()
+    )
+  }
+)
 
 it('recognizes notice updates independently and never auto-queues the old other tab on close', async () => {
   client.setQueryData(['notice'], { success: true, data: 'Old console notice' })

@@ -51,12 +51,15 @@ export function ConsoleAnnouncementDialog(props: {
     ) {
       return
     }
-    const latest = notifications.announcements[0]
-    const candidates = [latest?.key, notifications.noticeKey].filter(
-      (key): key is string => Boolean(key)
+    const pendingAnnouncements = notifications.observeAnnouncements(
+      notifications.announcements.map((item) => item.key)
     )
+    const candidates = [
+      ...pendingAnnouncements,
+      notifications.noticeKey,
+    ].filter((key): key is string => Boolean(key))
     if (notifications.popoverOpen) {
-      // Both current candidates were available in this visit. Closing must not
+      // The current candidates were available in this visit. Closing must not
       // immediately queue the other tab (or older entries); only future updates alert.
       notifications.rememberPresented(candidates)
       return

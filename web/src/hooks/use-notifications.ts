@@ -91,6 +91,9 @@ export function useNotifications() {
   const openCenter = useNotificationStore((state) => state.openCenter)
   const closeCenter = useNotificationStore((state) => state.closeCenter)
   const setActiveTab = useNotificationStore((state) => state.setActiveTab)
+  const observeAnnouncements = useNotificationStore(
+    (state) => state.observeAnnouncements
+  )
   const rememberPresented = useNotificationStore(
     (state) => state.rememberPresented
   )
@@ -238,6 +241,8 @@ export function useNotifications() {
     },
     setActiveTab: (tab: NotificationTab) => setActiveTab(account, tab),
     closeToday: () => closeCenter(account, new Date().toDateString()),
+    observeAnnouncements: (keys: string[]) =>
+      observeAnnouncements(account, keys),
     rememberPresented: (keys: string[]) => rememberPresented(account, keys),
     markVisibleRead,
     retryRead: () => {
