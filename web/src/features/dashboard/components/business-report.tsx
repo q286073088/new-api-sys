@@ -106,9 +106,11 @@ function getRange(
   return { start: shiftDate(today, -29), end: today }
 }
 
-function BusinessReportContent() {
+function BusinessReportContent(props: { isRoot: boolean }) {
   const { t } = useTranslation()
   const canExport = usePermission('business_report', 'export')
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsVisited, setSettingsVisited] = useState(false)
   const today = useMemo(() => getShanghaiDate(), [])
   const [rangePreset, setRangePreset] = useState<RangePreset>('last-30-days')
   const [customStart, setCustomStart] = useState(() => shiftDate(today, -29))
@@ -206,6 +208,28 @@ function BusinessReportContent() {
           <Download className='size-4' />
           {t('Export CSV')}
         </Button>
+        {props.isRoot && (
+          <Dialog
+            open={settingsOpen}
+            onOpenChange={(open) => {
+              setSettingsOpen(open)
+              if (open) setSettingsVisited(true)
+            }}
+            trigger={
+              <Button variant='outline' size='sm'>
+                <Settings2 className='size-4' />
+                {t('Weekly business report notifications')}
+              </Button>
+            }
+            title={t('Weekly business report notifications')}
+            description={t(
+              'Send the report automatically to WeCom and DingTalk.'
+            )}
+            contentClassName='sm:max-w-3xl'
+          >
+            {settingsVisited && <BusinessReportNotificationSettings />}
+          </Dialog>
+        )}
         <Button
           variant='ghost'
           size='icon-sm'
@@ -395,38 +419,8 @@ function BusinessReportContent() {
 }
 
 export function BusinessReport() {
-  const { t } = useTranslation()
   const isRoot = useAuthStore(
     (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
   )
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsVisited, setSettingsVisited] = useState(false)
-
-  return (
-    <div className='space-y-6'>
-      {isRoot && (
-        <Dialog
-          open={settingsOpen}
-          onOpenChange={(open) => {
-            setSettingsOpen(open)
-            if (open) setSettingsVisited(true)
-          }}
-          trigger={
-            <Button variant='outline' size='sm'>
-              <Settings2 className='size-4' />
-              {t('Weekly business report notifications')}
-            </Button>
-          }
-          title={t('Weekly business report notifications')}
-          description={t(
-            'Send the report automatically to WeCom and DingTalk.'
-          )}
-          contentClassName='sm:max-w-3xl'
-        >
-          {settingsVisited && <BusinessReportNotificationSettings />}
-        </Dialog>
-      )}
-      <BusinessReportContent />
-    </div>
-  )
+  return <BusinessReportContent isRoot={isRoot} />
 }
