@@ -31,7 +31,16 @@ func GetReferralInvitees(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "无效的分页参数"})
 		return
 	}
-	items, total, err := model.GetReferralInvitees(c.GetInt("id"), parentID, page)
+	var source *string
+	if rawSource, exists := c.GetQuery("source"); exists || c.Request.URL.Query().Has("source") {
+		normalized, err := model.NormalizeInviteSource(rawSource)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid referral source"})
+			return
+		}
+		source = &normalized
+	}
+	items, total, err := model.GetReferralInvitees(c.GetInt("id"), parentID, page, source)
 	if errors.Is(err, model.ErrReferralNotOwned) {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": err.Error()})
 		return
@@ -42,7 +51,15 @@ func GetReferralInvitees(c *gin.Context) {
 	}
 	page.SetTotal(int(total))
 	page.SetItems(items)
-	common.ApiSuccess(c, page)
+	sources, err := model.GetReferralSources(c.GetInt("id"), parentID)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, struct {
+		*common.PageInfo
+		Sources []string `json:"sources"`
+	}{page, sources})
 }
 
 func GetReferralRewards(c *gin.Context) {

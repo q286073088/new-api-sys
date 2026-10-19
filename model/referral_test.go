@@ -589,3 +589,81 @@ func TestReferralPaymentRollbackAndEligibility(t *testing.T) {
 		})
 	}
 }
+
+func TestReferralSourceDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupReferralDatabase(t, dialect, false)
+			referralUsers(t)
+			require.NoError(t, DB.Model(&User{}).Where("id = ?", 2).Update("invite_source", "微信群").Error)
+			require.NoError(t, DB.Model(&User{}).Where("id = ?", 3).Update("invite_source", "Linux.do").Error)
+			for _, user := range []User{
+				{Id: 5, Username: "untagged", AffCode: "untagged", InviterId: 1},
+				{Id: 6, Username: "source-peer", AffCode: "source-peer", InviterId: 1, InviteSource: "微信群"},
+				{Id: 7, Username: "lowercase", AffCode: "lowercase", InviterId: 1, InviteSource: "linux.do"},
+				{Id: 8, Username: "uppercase", AffCode: "uppercase", InviterId: 1, InviteSource: "Linux.do"},
+			} {
+				require.NoError(t, DB.Create(&user).Error)
+			}
+			page := &common.PageInfo{Page: 1, PageSize: 1}
+			source := "微信群"
+			rows, total, err := GetReferralInvitees(1, 0, page, &source)
+			require.NoError(t, err)
+			require.EqualValues(t, 2, total)
+			require.Len(t, rows, 1)
+			assert.Equal(t, "source-peer", rows[0].Username)
+			page.Page = 2
+			rows, total, err = GetReferralInvitees(1, 0, page, &source)
+			require.NoError(t, err)
+			require.EqualValues(t, 2, total)
+			require.Len(t, rows, 1)
+			assert.Equal(t, 2, rows[0].ID)
+			source, page.Page = "", 1
+			rows, total, err = GetReferralInvitees(1, 0, page, &source)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, total)
+			require.Len(t, rows, 1)
+			assert.Equal(t, "untagged", rows[0].Username)
+			source = "Linux.do"
+			rows, total, err = GetReferralInvitees(1, 0, page, &source)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, total)
+			require.Len(t, rows, 1)
+			assert.Equal(t, "uppercase", rows[0].Username)
+			sources, err := GetReferralSources(1, 0)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{"", "微信群", "Linux.do", "linux.do"}, sources)
+			sources, err = GetReferralSources(1, 2)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"Linux.do"}, sources)
+			rows, _, err = GetReferralInvitees(1, 2, page)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			assert.Equal(t, "Linux.do", rows[0].InviteSource)
+			_, err = GetReferralSources(4, 2)
+			assert.ErrorIs(t, err, ErrReferralNotOwned)
+			summary, err := GetReferralSummary(1)
+			require.NoError(t, err)
+			assert.EqualValues(t, 5, summary.DirectCount)
+
+			// Recreate the released User shape by removing only the newly added column.
+			// Existing users, indexes, balances and invitation edges remain in place.
+			require.NoError(t, DB.Migrator().DropColumn(&User{}, "InviteSource"))
+			require.NoError(t, migrateDB())
+			require.NoError(t, migrateDB())
+			recorder := &migrationSQLRecorder{}
+			require.NoError(t, DB.Session(&gorm.Session{Logger: recorder}).AutoMigrate(&User{}))
+			assert.Empty(t, recorder.schemaMutations(), "restarts must not repeat user schema DDL")
+			var owner, invitee User
+			require.NoError(t, DB.First(&owner, 1).Error)
+			require.NoError(t, DB.First(&invitee, 2).Error)
+			assert.Equal(t, 100, owner.AffQuota)
+			assert.Equal(t, 1, invitee.InviterId)
+			assert.Empty(t, invitee.InviteSource)
+			duplicate := User{Id: 9, Username: owner.Username, AffCode: "duplicate-user"}
+			assert.Error(t, DB.Create(&duplicate).Error, "username uniqueness survives migration")
+			duplicate = User{Id: 10, Username: "duplicate-code", AffCode: owner.AffCode}
+			assert.Error(t, DB.Create(&duplicate).Error, "affiliate-code uniqueness survives migration")
+		})
+	}
+}

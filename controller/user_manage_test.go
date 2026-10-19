@@ -196,7 +196,7 @@ func TestReferralEndpointsKeepAuthenticatedUserScope(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.TopUp{}, &model.ReferralReward{}))
 	for _, user := range []model.User{
 		{Id: 1, Username: "owner", AffCode: "owner", AffQuota: 500},
-		{Id: 2, Username: "invited", AffCode: "invited", InviterId: 1, Email: "private@example.com"},
+		{Id: 2, Username: "invited", AffCode: "invited", InviterId: 1, InviteSource: "Linux.do", Email: "private@example.com"},
 		{Id: 3, Username: "team", AffCode: "team", InviterId: 2},
 		{Id: 4, Username: "other", AffCode: "other", AffQuota: 9999},
 	} {
@@ -228,6 +228,38 @@ func TestReferralEndpointsKeepAuthenticatedUserScope(t *testing.T) {
 				assert.NotContains(t, recorder.Body.String(), `"username":"other"`)
 			}
 		})
+	}
+
+	for _, test := range []struct {
+		query   string
+		total   int
+		sources []string
+	}{
+		{"?source=Linux.do", 1, []string{"Linux.do"}},
+		{"?source=", 0, []string{"Linux.do"}},
+		{"?source=unknown", 0, []string{"Linux.do"}},
+		{"?parent_id=2&source=", 1, []string{""}},
+	} {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Set("id", 1)
+		ctx.Request = httptest.NewRequest(http.MethodGet, "/api/user/referrals"+test.query, nil)
+		GetReferralInvitees(ctx)
+		var response struct {
+			Success bool
+			Data    struct {
+				Total   int
+				Sources []string
+				Items   []model.ReferralInvitee
+			}
+		}
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+		require.True(t, response.Success, recorder.Body.String())
+		assert.Equal(t, test.total, response.Data.Total)
+		assert.Equal(t, test.sources, response.Data.Sources)
+		if test.total > 0 {
+			require.Len(t, response.Data.Items, 1)
+		}
 	}
 	for _, reward := range []model.ReferralReward{
 		{TopUpID: 1, UserID: 1, InviteeID: 2, DirectInviteeID: 2, Level: 1, Quota: 100, Status: model.ReferralRewardPending},

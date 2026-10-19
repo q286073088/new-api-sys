@@ -27,7 +27,7 @@ import {
   clearPasswordEncryptionCache,
   encryptPassword,
 } from './lib/password-encryption'
-import { getAffiliateCode } from './lib/storage'
+import { clearReferralAttribution, getReferralAttribution } from './lib/storage'
 import type { TelegramAuthorization } from './lib/telegram-login'
 import type { VerificationOperation } from './secure-verification/types'
 import type {
@@ -174,13 +174,18 @@ export async function createOAuthAuthorization(
   signal?: AbortSignal,
   proofToken?: string
 ): Promise<{ state: string; authorizationUrl?: string }> {
-  const aff = intent === 'login' ? getAffiliateCode() : ''
+  const attribution = intent === 'login' ? getReferralAttribution() : undefined
   const res = await api.post(
     '/api/oauth/state',
     {
       provider,
       intent,
-      aff: aff || undefined,
+      ...(attribution
+        ? {
+            aff: attribution.aff_code || undefined,
+            invite_source: attribution.invite_source || undefined,
+          }
+        : {}),
       scope: operation?.scope,
       ...(operation?.context ? { context: operation.context } : {}),
     },
@@ -248,6 +253,7 @@ export async function register(payload: RegisterPayload): Promise<ApiResponse> {
   const res = await api.post(`/api/user/register`, payload, {
     params: { turnstile: payload.turnstile ?? '' },
   })
+  if (res.data.success) clearReferralAttribution()
   return res.data
 }
 

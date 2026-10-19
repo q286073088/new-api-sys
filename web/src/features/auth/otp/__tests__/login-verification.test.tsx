@@ -32,6 +32,11 @@ import { api } from '@/lib/api'
 import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 
 import { useAuthRedirect } from '../../hooks/use-auth-redirect'
+import {
+  captureReferralAttribution,
+  clearReferralAttribution,
+  getReferralAttribution,
+} from '../../lib/storage'
 import type { LoginResult } from '../../secure-verification/types'
 import { OtpForm } from '../components/otp-form'
 
@@ -127,10 +132,12 @@ function pendingLoginResponse() {
 }
 
 beforeEach(() => {
+  captureReferralAttribution('?aff=owner&source=community')
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
 })
 
 afterEach(() => {
+  clearReferralAttribution()
   cleanup()
   vi.restoreAllMocks()
   useAuthStore.getState().auth.reset('idle')
@@ -154,6 +161,10 @@ it('routes a primary-authenticated challenge into shared verification without ap
     await screen.findByLabelText('Authenticator code or backup code')
   ).toBeVisible()
   expect(router.state.location.pathname).toBe('/otp')
+  expect(getReferralAttribution()).toEqual({
+    aff_code: 'owner',
+    invite_source: 'community',
+  })
   expect(useAuthStore.getState().auth.user).toBeNull()
   expect(post).not.toHaveBeenCalled()
 })
@@ -174,6 +185,7 @@ it('accepts a completed Passkey login without opening another verification dialo
     expect(router.state.location.href).toBe('/pricing?view=grid')
   )
   expect(useAuthStore.getState().auth.user?.id).toBe(42)
+  expect(getReferralAttribution()).toEqual({ aff_code: '', invite_source: '' })
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(post).not.toHaveBeenCalled()
 })
@@ -200,6 +212,7 @@ it('writes authentication only after verification and preserves the original des
     expect(router.state.location.href).toBe('/pricing?view=grid')
   )
   expect(useAuthStore.getState().auth.user?.id).toBe(42)
+  expect(getReferralAttribution()).toEqual({ aff_code: '', invite_source: '' })
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
@@ -247,6 +260,10 @@ it.each(['unmount', 'account switch'] as const)(
       change === 'account switch' ? 99 : undefined
     )
     expect(useAuthStore.getState().auth.pendingLoginVerification).toBeNull()
+    expect(getReferralAttribution()).toEqual({
+      aff_code: 'owner',
+      invite_source: 'community',
+    })
   }
 )
 

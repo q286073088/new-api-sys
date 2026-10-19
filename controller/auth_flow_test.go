@@ -678,7 +678,7 @@ func TestGenerateOAuthCodeCarriesAffiliateInLoginFlow(t *testing.T) {
 	setupAuthFlowControllerTest(t)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodPost, "/api/oauth/state", strings.NewReader(`{"provider":"auth-flow-test","intent":"login","aff":"invite-code"}`))
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/oauth/state", strings.NewReader(`{"provider":"auth-flow-test","intent":"login","aff":"invite-code","invite_source":" Linux.do "}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 
 	GenerateOAuthCode(c)
@@ -699,6 +699,7 @@ func TestGenerateOAuthCodeCarriesAffiliateInLoginFlow(t *testing.T) {
 	var payload oauthFlowPayload
 	require.NoError(t, common.UnmarshalJsonStr(flow.Payload, &payload))
 	assert.Equal(t, "invite-code", payload.AffiliateCode)
+	assert.Equal(t, "Linux.do", payload.InviteSource)
 	assert.Zero(t, flow.UserId)
 	assert.Empty(t, flow.SessionId)
 }
@@ -1150,11 +1151,12 @@ func TestOAuthRegistrationKeepsInviter(t *testing.T) {
 			require.NotNil(t, provider)
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 			ctx.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/"+name, nil)
-			user, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "12345", Username: "new-" + name}, &oauth.OAuthToken{}, owner.AffCode)
+			user, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "12345", Username: "new-" + name}, &oauth.OAuthToken{}, owner.AffCode, " Linux.do ")
 			require.NoError(t, err)
 			var saved model.User
 			require.NoError(t, db.First(&saved, user.Id).Error)
 			assert.Equal(t, owner.Id, saved.InviterId, "rewarded invitee must have a persisted inviter")
+			assert.Equal(t, "Linux.do", saved.InviteSource)
 			invitees, total, err := model.GetReferralInvitees(owner.Id, 0, &common.PageInfo{Page: 1, PageSize: 10})
 			require.NoError(t, err)
 			require.EqualValues(t, 1, total)
@@ -1163,10 +1165,11 @@ func TestOAuthRegistrationKeepsInviter(t *testing.T) {
 			require.NoError(t, db.First(&owner, owner.Id).Error)
 			assert.Equal(t, 17, owner.AffQuota)
 			assert.Equal(t, 1, owner.AffCount)
-			existing, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "12345"}, &oauth.OAuthToken{}, "different-code")
+			existing, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "12345"}, &oauth.OAuthToken{}, "different-code", "other-source")
 			require.NoError(t, err)
 			assert.Equal(t, user.Id, existing.Id)
 			assert.Equal(t, owner.Id, existing.InviterId)
+			assert.Equal(t, "Linux.do", existing.InviteSource)
 			require.NoError(t, db.First(&owner, owner.Id).Error)
 			assert.Equal(t, 17, owner.AffQuota, "logging in must not pay another signup reward")
 		})
@@ -1220,4 +1223,64 @@ func TestOAuthRegistrationRollsBackBeforeRewards(t *testing.T) {
 	t.Cleanup(func() { db.Callback().Query().Remove("test:reject_inviter_lookup") })
 	_, _, err = findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "database-external", Username: "database-failure"}, &oauth.OAuthToken{}, owner.AffCode)
 	require.ErrorContains(t, err, "inviter database unavailable")
+}
+
+func TestReferralRegistrationSourceValidation(t *testing.T) {
+	setupAuthFlowControllerTest(t)
+	for _, body := range []string{
+		`{"provider":"auth-flow-test","intent":"login","aff":"owner","invite_source":"bad\nsource"}`,
+		`{"provider":"auth-flow-test","intent":"login","aff":"owner","invite_source":"` + strings.Repeat("中", 65) + `"}`,
+		`{"provider":"auth-flow-test","intent":"bind","invite_source":"channel"}`,
+		`{"provider":"auth-flow-test","intent":"verify","invite_source":"channel"}`,
+	} {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/oauth/state", strings.NewReader(body))
+		GenerateOAuthCode(ctx)
+		assert.Contains(t, recorder.Body.String(), `"success":false`)
+	}
+}
+
+func TestPasswordRegistrationKeepsSource(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	oldRegister, oldPasswordRegister, oldEmailVerification := common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled
+	oldQuota := common.QuotaForNewUser
+	common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled, common.QuotaForNewUser = true, true, false, 0
+	t.Cleanup(func() {
+		common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled, common.QuotaForNewUser = oldRegister, oldPasswordRegister, oldEmailVerification, oldQuota
+	})
+	owner := model.User{Username: "source-owner", AffCode: "source-owner"}
+	require.NoError(t, db.Create(&owner).Error)
+	for _, tc := range []struct {
+		name, code, source string
+		success            bool
+		wantInviter        int
+		wantSource         string
+	}{
+		{"source-user", owner.AffCode, " 微信群 ", true, owner.Id, "微信群"},
+		{"legacy-link", owner.AffCode, "", true, owner.Id, ""},
+		{"unknown-link", "unknown", "ignored", true, 0, ""},
+		{"invalid-source", owner.AffCode, "bad\nsource", false, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := common.Marshal(map[string]any{"username": tc.name, "password": "registration-password", "aff_code": tc.code, "invite_source": tc.source})
+			require.NoError(t, err)
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/register", strings.NewReader(string(body)))
+			Register(ctx)
+			var response struct {
+				Success bool `json:"success"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			require.Equal(t, tc.success, response.Success, recorder.Body.String())
+			if !tc.success {
+				return
+			}
+			var user model.User
+			require.NoError(t, db.Where("username = ?", tc.name).First(&user).Error)
+			assert.Equal(t, tc.wantInviter, user.InviterId)
+			assert.Equal(t, tc.wantSource, user.InviteSource)
+		})
+	}
 }

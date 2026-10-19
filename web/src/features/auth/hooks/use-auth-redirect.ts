@@ -32,6 +32,7 @@ import { applyAuthBundle, isAuthBundle } from '@/lib/api'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 
+import { clearReferralAttribution } from '../lib/storage'
 import { isLoginChallenge } from '../secure-verification/api'
 
 /**
@@ -62,6 +63,7 @@ export function useAuthRedirect() {
         return
       }
       applyAuthBundle(bundle)
+      clearReferralAttribution()
       const accountLang = getSavedLanguage(bundle.user)
       if (accountLang) markInterfaceLanguageChosen()
       const savedLang = normalizeInterfaceLanguage(accountLang)

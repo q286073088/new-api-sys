@@ -23,11 +23,19 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { api, type RefreshOutcome } from '@/lib/api'
 import type { AuthBundle } from '@/stores/auth-store'
 
-import { executeLogout } from './api'
+import { createOAuthAuthorization, executeLogout, register } from './api'
 import { useOAuthLogin } from './hooks/use-oauth-login'
 import { consumeOAuthLoginRedirect } from './lib/oauth-callback-mode'
+import {
+  captureReferralAttribution,
+  clearReferralAttribution,
+  getReferralAttribution,
+} from './lib/storage'
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  clearReferralAttribution()
+  vi.restoreAllMocks()
+})
 
 test.each([true, false])(
   'starts Telegram OAuth only when configuration is ready: %s',
@@ -177,5 +185,118 @@ describe('logout coordination', () => {
         refresh: async () => transient,
       })
     ).rejects.toBe(originalError)
+  })
+})
+
+describe('pending registration attribution', () => {
+  test('captures code and source together, ignores source-only links and replaces an omitted source', () => {
+    captureReferralAttribution('?aff=first&source=%E7%A4%BE%E7%BE%A4')
+    expect(getReferralAttribution()).toEqual({
+      aff_code: 'first',
+      invite_source: '社群',
+    })
+    captureReferralAttribution('?source=unrelated')
+    expect(getReferralAttribution()).toEqual({
+      aff_code: 'first',
+      invite_source: '社群',
+    })
+    // Root and sign-up may both see the same explicit link.
+    captureReferralAttribution('?aff=latest')
+    captureReferralAttribution('?aff=latest')
+    expect(getReferralAttribution()).toEqual({
+      aff_code: 'latest',
+      invite_source: '',
+    })
+    clearReferralAttribution()
+    expect(getReferralAttribution()).toEqual({
+      aff_code: '',
+      invite_source: '',
+    })
+  })
+
+  test.each(['?aff=', '?aff=%20%20'])(
+    'an explicit empty code clears both previous fields: %s',
+    (search) => {
+      captureReferralAttribution('?aff=first&source=old')
+      captureReferralAttribution(search)
+      expect(getReferralAttribution()).toEqual({
+        aff_code: '',
+        invite_source: '',
+      })
+    }
+  )
+
+  test.each([
+    'bad%00source',
+    'bad%0Asource',
+    encodeURIComponent('渠'.repeat(65)),
+  ])('never carries an invalid source into registration: %s', (source) => {
+    captureReferralAttribution(`?aff=owner&source=${source}`)
+    expect(getReferralAttribution()).toEqual({
+      aff_code: 'owner',
+      invite_source: '',
+    })
+  })
+
+  test('uses the last explicit pair for login OAuth but not binding or verification', async () => {
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValue({ data: { success: true, data: 'state' } })
+    captureReferralAttribution('?aff=old&source=old')
+    captureReferralAttribution('?aff=owner&source=%20%E7%A4%BE%E7%BE%A4%20')
+    await createOAuthAuthorization('github', 'login')
+    expect(post).toHaveBeenLastCalledWith(
+      '/api/oauth/state',
+      expect.objectContaining({ aff: 'owner', invite_source: '社群' }),
+      expect.objectContaining({ skipAuthRefresh: true })
+    )
+    expect(getReferralAttribution().aff_code).toBe('owner')
+    for (const intent of ['bind', 'verify'] as const) {
+      await createOAuthAuthorization('github', intent)
+      const payload = post.mock.calls.at(-1)?.[1]
+      expect(payload).not.toHaveProperty('aff')
+      expect(payload).not.toHaveProperty('invite_source')
+    }
+  })
+
+  test.each([false, true])(
+    'registration clears attribution only on success: %s',
+    async (success) => {
+      captureReferralAttribution('?aff=owner&source=community')
+      const post = vi
+        .spyOn(api, 'post')
+        .mockResolvedValue({ data: { success } })
+      await register({
+        username: 'invitee',
+        password: 'example-password',
+        ...getReferralAttribution(),
+      })
+      expect(post).toHaveBeenCalledWith(
+        '/api/user/register',
+        expect.objectContaining({
+          aff_code: 'owner',
+          invite_source: 'community',
+        }),
+        expect.anything()
+      )
+      expect(getReferralAttribution()).toEqual(
+        success
+          ? { aff_code: '', invite_source: '' }
+          : { aff_code: 'owner', invite_source: 'community' }
+      )
+    }
+  )
+
+  test('network failure retains the pending pair for retry', async () => {
+    captureReferralAttribution('?aff=owner&source=community')
+    vi.spyOn(api, 'post').mockRejectedValue(new Error('offline'))
+    await expect(
+      register({
+        username: 'invitee',
+        password: 'example-password',
+        ...getReferralAttribution(),
+      })
+    ).rejects.toThrow('offline')
+    expect(getReferralAttribution().invite_source).toBe('community')
   })
 })

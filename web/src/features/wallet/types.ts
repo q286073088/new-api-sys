@@ -61,6 +61,7 @@ export interface ReferralOverview {
 }
 
 export interface ReferralInvitee {
+  invite_source: string
   id: number
   username: string
   display_name: string
@@ -69,6 +70,10 @@ export interface ReferralInvitee {
   direct_reward_quota: number
   team_reward_quota: number
   pending_quota: number
+}
+
+export interface ReferralInviteesPage extends ReferralPage<ReferralInvitee> {
+  sources: string[]
 }
 
 export interface ReferralReward {

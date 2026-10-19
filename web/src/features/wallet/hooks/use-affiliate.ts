@@ -16,15 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import i18next from 'i18next'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback } from 'react'
 import { toast } from 'sonner'
 
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { getSelf } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getAffiliateCode, transferAffiliateQuota } from '../api'
 import { generateAffiliateLink } from '../lib'
@@ -35,29 +36,18 @@ import { generateAffiliateLink } from '../lib'
 
 export function useAffiliate() {
   const queryClient = useQueryClient()
-  const [affiliateCode, setAffiliateCode] = useState<string>('')
-  const [affiliateLink, setAffiliateLink] = useState<string>('')
-  const [loading, setLoading] = useState(true)
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const sessionID = useAuthStore((state) => state.auth.session?.sid)
+  const codeQuery = useQuery({
+    queryKey: ['affiliate', userId, sessionID],
+    queryFn: async ({ signal }) =>
+      requireServerSuccess(await getAffiliateCode(signal)).data,
+    enabled: Boolean(userId),
+  })
+  const affiliateCode = userId ? (codeQuery.data ?? '') : ''
+  const affiliateLink = generateAffiliateLink(affiliateCode)
   const [transferring, setTransferring] = useState(false)
   const { copyToClipboard } = useCopyToClipboard()
-
-  // Fetch affiliate code
-  const fetchAffiliateCode = useCallback(async () => {
-    try {
-      setLoading(true)
-      const response = requireServerSuccess(await getAffiliateCode())
-
-      if (response.success && response.data) {
-        setAffiliateCode(response.data)
-        const link = generateAffiliateLink(response.data)
-        setAffiliateLink(link)
-      }
-    } catch (error) {
-      handleServerError(error)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
 
   // Copy affiliate link
   const copyAffiliateLink = useCallback(() => {
@@ -90,17 +80,14 @@ export function useAffiliate() {
     [queryClient]
   )
 
-  useEffect(() => {
-    fetchAffiliateCode()
-  }, [fetchAffiliateCode])
-
   return {
+    isError: codeQuery.isError,
     affiliateCode,
     affiliateLink,
-    loading,
+    loading: Boolean(userId) && codeQuery.isPending,
     transferring,
     copyAffiliateLink,
     transferQuota,
-    refetch: fetchAffiliateCode,
+    refetch: codeQuery.refetch,
   }
 }

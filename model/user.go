@@ -103,6 +103,7 @@ type User struct {
 	AffQuota             int                        `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
 	AffHistoryQuota      int                        `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
 	InviterId            int                        `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
+	InviteSource         string                     `json:"invite_source" gorm:"type:varchar(64);default:''"`
 	DeletedAt            gorm.DeletedAt             `gorm:"index"`
 	LinuxDOId            string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
 	Setting              string                     `json:"setting" gorm:"type:text;column:setting"`
@@ -641,6 +642,14 @@ func (user *User) TransferAffQuotaToQuota(quota int) error {
 }
 
 func (user *User) prepareForInsert(tx *gorm.DB) error {
+	source, err := NormalizeInviteSource(user.InviteSource)
+	if err != nil {
+		return err
+	}
+	user.InviteSource = source
+	if user.InviterId == 0 {
+		user.InviteSource = ""
+	}
 	user.Email = NormalizeEmail(user.Email)
 	if err := ensureEmailAvailableWithTx(tx, user.Email, 0); err != nil {
 		return err
@@ -648,7 +657,6 @@ func (user *User) prepareForInsert(tx *gorm.DB) error {
 	if user.Password == "" {
 		return nil
 	}
-	var err error
 	user.Password, err = common.HashAccountPassword(user.Password)
 	return err
 }
@@ -694,10 +702,10 @@ func ensureEmailAvailableWithTx(tx *gorm.DB, email string, excludeUserID int) er
 func (user *User) Insert(inviterId int) error {
 	if err := DB.Transaction(func(tx *gorm.DB) error {
 		return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
+			user.InviterId = inviterId
 			if err := user.prepareForInsert(tx); err != nil {
 				return err
 			}
-			user.InviterId = inviterId
 			user.Quota = common.QuotaForNewUser
 			user.AffCode = common.GetRandomString(4)
 
@@ -759,10 +767,10 @@ func (user *User) FinishInsert(inviterId int) {
 // Post-creation tasks (sidebar config, logs, inviter rewards) are handled after the transaction commits.
 func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 	return withNormalizedEmailLock(tx, user.Email, func(tx *gorm.DB) error {
+		user.InviterId = inviterId
 		if err := user.prepareForInsert(tx); err != nil {
 			return err
 		}
-		user.InviterId = inviterId
 		user.Quota = common.QuotaForNewUser
 		user.AffCode = common.GetRandomString(4)
 
@@ -863,6 +871,7 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 		"aff_count",
 		"aff_quota",
 		"aff_history",
+		"invite_source",
 		"auth_version",
 	).Updates(newUser).Error; err != nil {
 		return err

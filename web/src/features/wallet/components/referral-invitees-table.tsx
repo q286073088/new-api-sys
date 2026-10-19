@@ -29,6 +29,7 @@ import { DataTablePagination, DataTableView } from '@/components/data-table'
 import { ErrorState } from '@/components/error-state'
 import { LongText } from '@/components/long-text'
 import { Button } from '@/components/ui/button'
+import { Combobox } from '@/components/ui/combobox'
 import { formatQuota } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -42,14 +43,16 @@ export function ReferralInviteesTable() {
   const { t } = useTranslation()
   const userId = useAuthStore((state) => state.auth.user?.id)
   const [parent, setParent] = useState<ReferralInvitee | null>(null)
+  const [source, setSource] = useState<string | undefined>()
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 10 })
   const query = useQuery({
-    queryKey: ['referrals', userId, 'invitees', parent?.id, pagination],
+    queryKey: ['referrals', userId, 'invitees', parent?.id, source, pagination],
     queryFn: () =>
       getReferralInvitees({
         p: pagination.pageIndex + 1,
         page_size: pagination.pageSize,
         parent_id: parent?.id,
+        source,
       }),
     enabled: Boolean(userId),
     refetchInterval: 60_000,
@@ -61,6 +64,15 @@ export function ReferralInviteesTable() {
       header: t('Username'),
       cell: ({ row }) => (
         <LongText className='max-w-48'>{row.original.username}</LongText>
+      ),
+    },
+    {
+      accessorKey: 'invite_source',
+      header: t('Invite channel'),
+      cell: ({ row }) => (
+        <LongText className='max-w-48'>
+          {row.original.invite_source || t('Untagged')}
+        </LongText>
       ),
     },
     {
@@ -88,6 +100,7 @@ export function ReferralInviteesTable() {
             })}
             onClick={() => {
               setParent(row.original)
+              setSource(undefined)
               setPagination((value) => ({ ...value, pageIndex: 0 }))
             }}
           >
@@ -119,8 +132,28 @@ export function ReferralInviteesTable() {
     enableSorting: false,
   })
 
+  const sources = query.data?.sources ?? (source === undefined ? [] : [source])
+  const sourceOptions = [
+    { value: 'all', label: t('All channels') },
+    ...sources.map((value) => ({
+      value: `source:${value}`,
+      label: value || t('Untagged'),
+    })),
+  ]
+
   return (
     <div className='space-y-3'>
+      <Combobox
+        aria-label={t('Filter by invite channel')}
+        options={sourceOptions}
+        value={source === undefined ? 'all' : `source:${source}`}
+        onValueChange={(value) => {
+          if (value === null) return
+          setSource(value === 'all' ? undefined : value.slice('source:'.length))
+          setPagination((current) => ({ ...current, pageIndex: 0 }))
+        }}
+        className='w-full sm:max-w-64'
+      />
       {parent && (
         <div className='flex flex-wrap items-center gap-3'>
           <Button
@@ -128,6 +161,7 @@ export function ReferralInviteesTable() {
             size='sm'
             onClick={() => {
               setParent(null)
+              setSource(undefined)
               setPagination((value) => ({ ...value, pageIndex: 0 }))
             }}
           >

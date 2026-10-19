@@ -50,6 +50,7 @@ const overview: ReferralOverview = {
 }
 const invitee: ReferralInvitee = {
   id: 2,
+  invite_source: '社群',
   username: 'direct-friend',
   display_name: '',
   created_at: 1700000000,
@@ -83,7 +84,11 @@ beforeEach(() => {
       if (failInvitees) {
         return { data: { success: false, message: 'Request failed' } }
       }
-      const params = config?.params as { parent_id?: number; p: number }
+      const params = config?.params as {
+        parent_id?: number
+        p: number
+        source?: string
+      }
       let row = invitee
       if (params.parent_id) {
         row = {
@@ -93,6 +98,9 @@ beforeEach(() => {
           direct_reward_quota: 0,
         }
       }
+      if (params.source === '') {
+        row = { ...row, username: 'untagged-friend', invite_source: '' }
+      }
       if (params.p === 2) {
         row = { ...invitee, id: 12, username: 'next-page-friend' }
       }
@@ -100,7 +108,19 @@ beforeEach(() => {
         data: {
           success: true,
           data: {
-            items: [row],
+            items:
+              params.source === '未使用'
+                ? []
+                : [
+                    {
+                      ...row,
+                      invite_source:
+                        params.source === '' ? null : row.invite_source,
+                    },
+                  ],
+            sources: params.parent_id
+              ? ['', '二级渠道']
+              : ['', '社群', '未使用'],
             total: params.parent_id ? 1 : 11,
             page: params.p,
             page_size: 10,
@@ -152,7 +172,7 @@ function ReferralEntry() {
     <>
       <AffiliateRewardsCard
         user={null}
-        affiliateLink='https://example.com/register?aff=owner'
+        affiliateCode='owner'
         onTransfer={() => undefined}
         onViewDetails={() => setOpen(true)}
         summary={overview.summary}
@@ -259,3 +279,131 @@ it('keeps an in-flight list out of the empty state and then displays the actual 
   )
   expect(await screen.findByText('No invited users yet')).toBeInTheDocument()
 })
+
+it('filters all, untagged and exact channels, resetting pagination and retaining options on empty results', async () => {
+  const user = userEvent.setup()
+  renderDetails()
+  await screen.findByText('direct-friend')
+  const initialSummary = screen
+    .getAllByRole('definition')
+    .map((value) => value.textContent)
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  await screen.findByText('next-page-friend')
+  await user.click(
+    screen.getByRole('combobox', { name: 'Filter by invite channel' })
+  )
+  await user.click(await screen.findByRole('option', { name: 'Untagged' }))
+  expect(await screen.findByText('untagged-friend')).toBeVisible()
+  expect(api.get).toHaveBeenLastCalledWith(
+    '/api/user/referrals',
+    expect.objectContaining({
+      params: expect.objectContaining({ p: 1, source: '' }),
+    })
+  )
+  expect(
+    screen.getByRole('button', { name: 'Go to previous page' })
+  ).toBeDisabled()
+  expect(screen.getByRole('cell', { name: 'Untagged' })).toBeVisible()
+  await user.click(
+    screen.getByRole('combobox', { name: 'Filter by invite channel' })
+  )
+  await user.click(await screen.findByRole('option', { name: '社群' }))
+  await waitFor(() =>
+    expect(api.get).toHaveBeenLastCalledWith(
+      '/api/user/referrals',
+      expect.objectContaining({
+        params: expect.objectContaining({ p: 1, source: '社群' }),
+      })
+    )
+  )
+  await user.click(
+    screen.getByRole('combobox', { name: 'Filter by invite channel' })
+  )
+  await user.click(await screen.findByRole('option', { name: '未使用' }))
+  expect(await screen.findByText('No invited users yet')).toBeVisible()
+  await user.click(
+    screen.getByRole('combobox', { name: 'Filter by invite channel' })
+  )
+  expect(await screen.findByRole('option', { name: '社群' })).toBeVisible()
+  await user.click(screen.getByRole('option', { name: 'All channels' }))
+  expect(await screen.findByText('direct-friend')).toBeVisible()
+  expect(api.get).toHaveBeenLastCalledWith(
+    '/api/user/referrals',
+    expect.objectContaining({
+      params: expect.objectContaining({ p: 1, source: undefined }),
+    })
+  )
+  expect(screen.getByText('Team Members')).toBeVisible()
+  expect(
+    screen.getAllByRole('definition').map((value) => value.textContent)
+  ).toEqual(initialSummary)
+})
+
+it('resets the source and page when changing referral levels and uses only that levels channel options', async () => {
+  const user = userEvent.setup()
+  renderDetails()
+  await screen.findByText('direct-friend')
+  await user.click(
+    screen.getByRole('combobox', { name: 'Filter by invite channel' })
+  )
+  await user.click(await screen.findByRole('option', { name: '社群' }))
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  await screen.findByText('next-page-friend')
+  await user.click(
+    screen.getByRole('button', { name: 'View team of next-page-friend' })
+  )
+  expect(await screen.findByText('team-buyer')).toBeVisible()
+  expect(api.get).toHaveBeenLastCalledWith(
+    '/api/user/referrals',
+    expect.objectContaining({
+      params: expect.objectContaining({
+        p: 1,
+        parent_id: 12,
+        source: undefined,
+      }),
+    })
+  )
+  const filter = screen.getByRole('combobox', {
+    name: 'Filter by invite channel',
+  })
+  expect(filter).toHaveValue('All channels')
+  await user.click(filter)
+  expect(await screen.findByRole('option', { name: '二级渠道' })).toBeVisible()
+  expect(screen.queryByRole('option', { name: '社群' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('option', { name: '二级渠道' }))
+  await user.click(screen.getByRole('button', { name: 'Back to My Invitees' }))
+  expect(await screen.findByText('direct-friend')).toBeVisible()
+  expect(filter).toHaveValue('All channels')
+  await user.click(filter)
+  expect(await screen.findByRole('option', { name: '社群' })).toBeVisible()
+  expect(
+    screen.queryByRole('option', { name: '二级渠道' })
+  ).not.toBeInTheDocument()
+})
+
+it.each([null, ''])(
+  'shows legacy invite_source=%s as untagged',
+  async (inviteSource) => {
+    const get = vi.mocked(api.get)
+    const fallback = get.getMockImplementation()
+    if (!fallback) throw new Error('Expected the referral API fixture')
+    get.mockImplementation((url, config) =>
+      url === '/api/user/referrals'
+        ? (Promise.resolve({
+            data: {
+              success: true,
+              data: {
+                items: [{ ...invitee, invite_source: inviteSource }],
+                sources: [''],
+                total: 1,
+                page: 1,
+                page_size: 10,
+              },
+            },
+          }) as ReturnType<typeof api.get>)
+        : fallback(url, config)
+    )
+    renderDetails()
+    expect(await screen.findByRole('cell', { name: 'Untagged' })).toBeVisible()
+  }
+)

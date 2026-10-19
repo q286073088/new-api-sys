@@ -47,8 +47,8 @@ import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
 import { useEmailVerification } from '@/features/auth/hooks/use-email-verification'
 import { useTurnstile } from '@/features/auth/hooks/use-turnstile'
 import {
-  getAffiliateCode,
-  saveAffiliateCode,
+  captureReferralAttribution,
+  getReferralAttribution,
 } from '@/features/auth/lib/storage'
 import { getAccountEmailPolicyViolation } from '@/features/auth/lib/validation'
 import { useStatus } from '@/hooks/use-status'
@@ -141,10 +141,7 @@ export function SignUpForm({
   }, [requiresLegalConsent])
 
   useEffect(() => {
-    const aff = new URLSearchParams(window.location.search).get('aff')?.trim()
-    if (aff) {
-      saveAffiliateCode(aff)
-    }
+    captureReferralAttribution(window.location.search)
   }, [])
 
   async function onSubmit(data: z.infer<typeof registerFormSchema>) {
@@ -174,7 +171,7 @@ export function SignUpForm({
         password: data.password,
         email: data.email || undefined,
         verification_code: verificationCode || undefined,
-        aff_code: getAffiliateCode(),
+        ...getReferralAttribution(),
         turnstile: turnstileToken,
       })
 

@@ -113,7 +113,7 @@ export function Wallet(props: WalletProps) {
     processPayment,
   } = usePayment()
   const {
-    affiliateLink,
+    affiliateCode,
     loading: affiliateLoading,
     transferQuota,
     transferring,
@@ -369,7 +369,7 @@ export function Wallet(props: WalletProps) {
 
             <AffiliateRewardsCard
               user={user}
-              affiliateLink={affiliateLink}
+              affiliateCode={affiliateCode}
               onTransfer={() => setTransferDialogOpen(true)}
               onViewDetails={() => setReferralDialogOpen(true)}
               summary={referralSummary.data?.summary}

@@ -18,15 +18,16 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
 
+import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { ErrorState } from '@/components/error-state'
 import { formatQuota } from '@/lib/format'
 
 import { ReferralInviteesTable } from '../wallet/components/referral-invitees-table'
 import { ReferralRewardsTable } from '../wallet/components/referral-rewards-table'
+import { ReferralShareCard } from '../wallet/components/referral-share-card'
 import { useReferralSummary } from '../wallet/hooks/use-referral-summary'
 
 export function Referrals() {
@@ -39,6 +40,7 @@ export function Referrals() {
       <SectionPageLayout.Title>{t('Referral Rewards')}</SectionPageLayout.Title>
       <SectionPageLayout.Content>
         <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
+          <ReferralShareCard />
           <Card data-card-hover='false'>
             <CardHeader className='pb-3'>
               <CardTitle className='text-base'>{t('Referral Rules')}</CardTitle>
@@ -63,8 +65,13 @@ export function Referrals() {
                         formatQuota(overview.summary.pending_quota),
                       ],
                     ].map(([label, value]) => (
-                      <div key={String(label)} className='bg-muted/40 rounded-lg p-3'>
-                        <dt className='text-muted-foreground text-xs'>{label}</dt>
+                      <div
+                        key={String(label)}
+                        className='bg-muted/40 rounded-lg p-3'
+                      >
+                        <dt className='text-muted-foreground text-xs'>
+                          {label}
+                        </dt>
                         <dd className='mt-1 text-lg font-semibold tabular-nums'>
                           {value}
                         </dd>

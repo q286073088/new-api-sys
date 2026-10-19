@@ -41,7 +41,7 @@ import type {
   WaffoPancakePaymentRequest,
   WaffoPancakePaymentResponse,
   ReferralOverview,
-  ReferralInvitee,
+  ReferralInviteesPage,
   ReferralReward,
   ReferralPage,
 } from './types'
@@ -57,10 +57,11 @@ export async function getReferralInvitees(params: {
   p: number
   page_size: number
   parent_id?: number
-}): Promise<ReferralPage<ReferralInvitee>> {
+  source?: string
+}): Promise<ReferralInviteesPage> {
   const response = await api.get<{
     success: boolean
-    data: ReferralPage<ReferralInvitee>
+    data: ReferralInviteesPage
   }>('/api/user/referrals', { params })
   return requireServerSuccess(response.data).data
 }
@@ -219,8 +220,10 @@ export async function requestWaffoPancakePayment(
 /**
  * Get affiliate code
  */
-export async function getAffiliateCode(): Promise<AffiliateCodeResponse> {
-  const res = await api.get('/api/user/aff')
+export async function getAffiliateCode(
+  signal?: AbortSignal
+): Promise<AffiliateCodeResponse> {
+  const res = await api.get('/api/user/aff', { signal, disableDuplicate: true })
   return res.data
 }
 

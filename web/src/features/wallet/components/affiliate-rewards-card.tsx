@@ -19,19 +19,18 @@ For commercial licensing, please contact support@quantumnous.com
 import { Share2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { IconBadge } from '@/components/ui/icon-badge'
-import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatQuota } from '@/lib/format'
 
 import type { ReferralOverview, UserWalletData } from '../types'
+import { ReferralShareLink } from './referral-share-card'
 
 interface AffiliateRewardsCardProps {
   user: UserWalletData | null
-  affiliateLink: string
+  affiliateCode: string
   onTransfer: () => void
   onViewDetails: () => void
   summary?: ReferralOverview['summary']
@@ -41,7 +40,7 @@ interface AffiliateRewardsCardProps {
 
 export function AffiliateRewardsCard({
   user,
-  affiliateLink,
+  affiliateCode,
   onTransfer,
   onViewDetails,
   summary,
@@ -125,19 +124,10 @@ export function AffiliateRewardsCard({
           ))}
         </div>
 
-        <div className='flex items-center gap-2'>
-          <Input
-            value={affiliateLink}
-            readOnly
-            className='border-muted bg-background/70 h-9 min-w-0 flex-1 font-mono text-xs'
-          />
-          <CopyButton
-            value={affiliateLink}
-            variant='outline'
-            className='bg-background size-9 shrink-0'
-            iconClassName='size-4'
-            tooltip={t('Copy referral link')}
-            aria-label={t('Copy referral link')}
+        <div className='min-w-0 space-y-2'>
+          <ReferralShareLink
+            key={affiliateCode}
+            affiliateCode={affiliateCode}
           />
           {hasRewards && (
             <Button

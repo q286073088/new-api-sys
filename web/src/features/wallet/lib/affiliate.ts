@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { normalizeInviteSource } from '@/features/auth/lib/storage'
+
 // ============================================================================
 // Affiliate Functions
 // ============================================================================
@@ -23,7 +25,15 @@ For commercial licensing, please contact support@quantumnous.com
 /**
  * Generate affiliate registration link
  */
-export function generateAffiliateLink(affCode: string): string {
-  if (typeof window === 'undefined') return ''
-  return `${window.location.origin}/sign-up?aff=${affCode}`
+export function generateAffiliateLink(
+  affCode: string,
+  inviteSource = ''
+): string {
+  if (typeof window === 'undefined' || !affCode) return ''
+  const source = normalizeInviteSource(inviteSource)
+  if (source === null) return ''
+  const url = new URL('/sign-up', window.location.origin)
+  url.searchParams.set('aff', affCode)
+  if (source) url.searchParams.set('source', source)
+  return url.toString()
 }

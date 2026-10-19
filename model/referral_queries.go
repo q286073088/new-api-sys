@@ -2,6 +2,10 @@ package model
 
 import (
 	"errors"
+	"gorm.io/gorm"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/shopspring/decimal"
@@ -22,6 +26,7 @@ type ReferralInvitee struct {
 	Username          string `json:"username"`
 	DisplayName       string `json:"display_name"`
 	CreatedAt         int64  `json:"created_at"`
+	InviteSource      string `json:"invite_source"`
 	TopUpQuota        int    `json:"topup_quota"`
 	DirectRewardQuota int64  `json:"direct_reward_quota"`
 	TeamRewardQuota   int64  `json:"team_reward_quota"`
@@ -54,25 +59,68 @@ func GetReferralSummary(userID int) (*ReferralSummary, error) {
 	return &summary, nil
 }
 
-func GetReferralInvitees(userID, parentID int, page *common.PageInfo) ([]ReferralInvitee, int64, error) {
+// NormalizeInviteSource applies the same attribution limits to every registration path.
+func NormalizeInviteSource(source string) (string, error) {
+	if !utf8.ValidString(source) || strings.ContainsFunc(source, unicode.IsControl) {
+		return "", errors.New("Invalid referral source")
+	}
+	source = strings.TrimSpace(source)
+	if utf8.RuneCountInString(source) > 64 {
+		return "", errors.New("Referral source must be at most 64 characters")
+	}
+	return source, nil
+}
+
+func referralInviteesQuery(userID, parentID int) (*gorm.DB, error) {
 	if parentID == 0 {
 		parentID = userID
 	} else if parentID != userID {
 		var count int64
 		if err := DB.Model(&User{}).Where("id = ? AND inviter_id = ?", parentID, userID).Count(&count).Error; err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		if count != 1 {
-			return nil, 0, ErrReferralNotOwned
+			return nil, ErrReferralNotOwned
 		}
 	}
-	query := DB.Model(&User{}).Where("inviter_id = ? AND id <> ? AND id <> ?", parentID, userID, parentID)
+	return DB.Model(&User{}).Where("inviter_id = ? AND id <> ? AND id <> ?", parentID, userID, parentID), nil
+}
+
+func GetReferralSources(userID, parentID int) ([]string, error) {
+	query, err := referralInviteesQuery(userID, parentID)
+	if err != nil {
+		return nil, err
+	}
+	sources := make([]string, 0)
+	column := "COALESCE(invite_source, '')"
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		column = "CAST(" + column + " AS BINARY)"
+	}
+	err = query.Distinct(column).Order(column).Pluck(column, &sources).Error
+	return sources, err
+}
+
+func GetReferralInvitees(userID, parentID int, page *common.PageInfo, sourceFilter ...*string) ([]ReferralInvitee, int64, error) {
+	query, err := referralInviteesQuery(userID, parentID)
+	if err != nil {
+		return nil, 0, err
+	}
+	if parentID == 0 {
+		parentID = userID
+	}
+	if len(sourceFilter) > 0 && sourceFilter[0] != nil {
+		column := "COALESCE(invite_source, '')"
+		if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+			column = "CAST(" + column + " AS BINARY)"
+		}
+		query = query.Where(column+" = ?", *sourceFilter[0])
+	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	items := make([]ReferralInvitee, 0)
-	if err := query.Select("id", "username", "display_name", "created_at").Order("id DESC").
+	if err := query.Select("id", "username", "display_name", "created_at", "invite_source").Order("id DESC").
 		Limit(page.GetPageSize()).Offset(page.GetStartIdx()).Scan(&items).Error; err != nil {
 		return nil, 0, err
 	}
