@@ -106,7 +106,7 @@ func TestSecurityLoginCodeCompletesOnce(t *testing.T) {
 					assert.Equal(t, "password", bundle.Session.LoginMethod)
 					assert.NotEmpty(t, response.Header().Values("Set-Cookie"))
 				} else {
-					assert.Empty(t, response.Header().Values("Set-Cookie"))
+					assertNoLoginSessionCookies(t, response)
 				}
 			}
 			count, err := model.CountActiveUserSessions(user.Id, time.Now().Unix())
@@ -151,7 +151,7 @@ func TestSecurityLoginRejectsChangedOrExpiredAuthorization(t *testing.T) {
 			var result securityEnrollmentResponse
 			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
 			assert.False(t, result.Success, change)
-			assert.Empty(t, response.Header().Values("Set-Cookie"))
+			assertNoLoginSessionCookies(t, response)
 			count, err := model.CountActiveUserSessions(user.Id, time.Now().Unix())
 			require.NoError(t, err)
 			assert.EqualValues(t, 1, count)
@@ -216,7 +216,7 @@ func TestSecurityLoginPasskeyDoesNotRequireAdditionalTwoFA(t *testing.T) {
 					require.NoError(t, common.Unmarshal(result.Data, &bundle))
 					assert.NotEmpty(t, bundle.AccessToken)
 				} else {
-					assert.Empty(t, response.Header().Values("Set-Cookie"))
+					assertNoLoginSessionCookies(t, response)
 				}
 			}
 		})
@@ -284,7 +284,7 @@ func TestSecurityLoginSessionFailureRollsBackChallengeConsumption(t *testing.T) 
 		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
 		assert.Equal(t, !fail, result.Success, response.Body.String())
 		if fail {
-			assert.Empty(t, response.Header().Values("Set-Cookie"))
+			assertNoLoginSessionCookies(t, response)
 			assert.NotContains(t, response.Body.String(), "private")
 			_, err = model.GetAuthFlow(pending.FlowToken, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeLoginVerification})
 			require.NoError(t, err, "a failed session transaction must leave the parent challenge usable")
@@ -387,7 +387,7 @@ func TestSecurityLoginAllPrimaryTransportsRequireAdditionalVerification(t *testi
 				router := gin.New()
 				router.GET("/api/oauth/:provider", HandleOAuth)
 				response = httptest.NewRecorder()
-				router.ServeHTTP(response, httptest.NewRequest("GET", "/api/oauth/"+slug+"?state="+token+"&code=provider-code", nil))
+				router.ServeHTTP(response, oauthLoginCallbackRequest("/api/oauth/"+slug+"?state="+token+"&code=provider-code", token))
 			}
 			var result struct {
 				Success bool                   `json:"success"`
@@ -398,7 +398,7 @@ func TestSecurityLoginAllPrimaryTransportsRequireAdditionalVerification(t *testi
 			assert.True(t, result.Data.RequireVerification)
 			assert.Equal(t, []service.VerificationMethodOption{{Method: "passkey", Available: true}}, result.Data.Methods)
 			assert.NotEmpty(t, result.Data.FlowToken)
-			assert.Empty(t, response.Header().Values("Set-Cookie"))
+			assertNoLoginSessionCookies(t, response)
 			count, err := model.CountActiveUserSessions(user.Id, time.Now().Unix())
 			require.NoError(t, err)
 			assert.EqualValues(t, 1, count)
@@ -427,7 +427,7 @@ func TestSecurityLoginPasskeyCannotCompleteAnotherChallenge(t *testing.T) {
 			var result securityEnrollmentResponse
 			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
 			assert.False(t, result.Success)
-			assert.Empty(t, response.Header().Values("Set-Cookie"))
+			assertNoLoginSessionCookies(t, response)
 			var count int64
 			require.NoError(t, model.DB.Model(&model.UserSession{}).Count(&count).Error)
 			assert.EqualValues(t, 1, count)
@@ -601,7 +601,7 @@ func TestSecurityLoginRequiresConfiguredFactors(t *testing.T) {
 			if test.unavailable {
 				assert.False(t, result.Success)
 				assert.Equal(t, before, after)
-				assert.Empty(t, response.Header().Values("Set-Cookie"))
+				assertNoLoginSessionCookies(t, response)
 				return
 			}
 			require.True(t, result.Success, response.Body.String())
@@ -617,7 +617,7 @@ func TestSecurityLoginRequiresConfiguredFactors(t *testing.T) {
 			assert.LessOrEqual(t, result.Data.ExpiresAt, time.Now().Add(5*time.Minute).Unix())
 			assert.Equal(t, test.methods, result.Data.Methods)
 			assert.Empty(t, result.Data.AccessToken)
-			assert.Empty(t, response.Header().Values("Set-Cookie"))
+			assertNoLoginSessionCookies(t, response)
 			assert.Equal(t, before, after, "a pending challenge must not create a session")
 		})
 	}
@@ -674,6 +674,21 @@ func setupAuthFlowControllerTest(t *testing.T) *authFlowTestOAuthProvider {
 	return provider
 }
 
+// A consumed OAuth browser cookie can be deleted before MFA completes, but no
+// usable refresh/session cookie may be issued until final authentication succeeds.
+func assertNoLoginSessionCookies(t *testing.T, response *httptest.ResponseRecorder) {
+	t.Helper()
+	for _, cookie := range response.Result().Cookies() {
+		assert.True(t, strings.HasPrefix(cookie.Name, oauthLoginCookiePrefix) && cookie.MaxAge < 0, "no session cookie before authentication completes")
+	}
+}
+
+func oauthLoginCallbackRequest(path, state string) *http.Request {
+	request := httptest.NewRequest(http.MethodGet, path, nil)
+	request.AddCookie(&http.Cookie{Name: oauthLoginCookiePrefix + state, Value: state})
+	return request
+}
+
 func TestGenerateOAuthCodeCarriesAffiliateInLoginFlow(t *testing.T) {
 	setupAuthFlowControllerTest(t)
 	recorder := httptest.NewRecorder()
@@ -702,6 +717,16 @@ func TestGenerateOAuthCodeCarriesAffiliateInLoginFlow(t *testing.T) {
 	assert.Equal(t, "Linux.do", payload.InviteSource)
 	assert.Zero(t, flow.UserId)
 	assert.Empty(t, flow.SessionId)
+	cookies := recorder.Result().Cookies()
+	require.Len(t, cookies, 1)
+	assert.Equal(t, oauthLoginCookiePrefix+response.Data.FlowToken, cookies[0].Name)
+	assert.Equal(t, response.Data.FlowToken, cookies[0].Value)
+	assert.True(t, cookies[0].HttpOnly)
+	assert.Equal(t, common.SessionCookieSecure, cookies[0].Secure)
+	assert.Equal(t, http.SameSiteLaxMode, cookies[0].SameSite)
+	assert.Empty(t, cookies[0].Domain)
+	assert.Equal(t, "/api/oauth/", cookies[0].Path)
+	assert.Equal(t, 600, cookies[0].MaxAge)
 }
 
 func TestGenerateOAuthCodeBindsFlowToAuthenticatedSession(t *testing.T) {
@@ -747,7 +772,7 @@ func TestOAuthLoginConsumesFlowOnlyAfterProviderIdentity(t *testing.T) {
 
 			router := gin.New()
 			router.GET("/api/oauth/:provider", HandleOAuth)
-			request := httptest.NewRequest(http.MethodGet, "/api/oauth/auth-flow-test?state="+token+"&code=test", nil)
+			request := oauthLoginCallbackRequest("/api/oauth/auth-flow-test?state="+token+"&code=test", token)
 			response := httptest.NewRecorder()
 			router.ServeHTTP(response, request)
 
@@ -772,7 +797,7 @@ func TestOAuthLoginConsumesFlowAfterProviderIdentityAndOnProviderError(t *testin
 	require.NoError(t, err)
 	router := gin.New()
 	router.GET("/api/oauth/:provider", HandleOAuth)
-	request := httptest.NewRequest(http.MethodGet, "/api/oauth/auth-flow-test?state="+successToken+"&code=test", nil)
+	request := oauthLoginCallbackRequest("/api/oauth/auth-flow-test?state="+successToken+"&code=test", successToken)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	_, err = model.GetAuthFlow(successToken, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeOAuth})
@@ -785,7 +810,7 @@ func TestOAuthLoginConsumesFlowAfterProviderIdentityAndOnProviderError(t *testin
 		Payload: `{}`, ExpiresAt: time.Now().Add(time.Minute),
 	})
 	require.NoError(t, err)
-	request = httptest.NewRequest(http.MethodGet, "/api/oauth/auth-flow-test?state="+providerErrorToken+"&error=access_denied", nil)
+	request = oauthLoginCallbackRequest("/api/oauth/auth-flow-test?state="+providerErrorToken+"&error=access_denied", providerErrorToken)
 	response = httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	_, err = model.GetAuthFlow(providerErrorToken, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeOAuth})
@@ -865,7 +890,7 @@ func legacyGitHubOAuthLogin(t *testing.T, provider *legacyGitHubOAuthProvider) *
 	router := gin.New()
 	router.GET("/api/oauth/:provider", HandleOAuth)
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/oauth/"+slug+"?state="+token+"&code=provider-code", nil))
+	router.ServeHTTP(response, oauthLoginCallbackRequest("/api/oauth/"+slug+"?state="+token+"&code=provider-code", token))
 	return response
 }
 
@@ -982,7 +1007,7 @@ func TestOAuthLoginLegacyGitHubBindingRequiresAccountEvidence(t *testing.T) {
 				assert.Equal(t, created.Id, result.Data.User.Id)
 				return
 			}
-			assert.Empty(t, response.Header().Values("Set-Cookie"))
+			assertNoLoginSessionCookies(t, response)
 			if test.expectAuditParams != "" {
 				assert.Equal(t, declined, result.Message)
 			}
@@ -1008,7 +1033,7 @@ func TestOAuthLoginLegacyGitHubBindingMigratesAfterLoginVerification(t *testing.
 			require.True(t, challenge.Success, response.Body.String())
 			require.True(t, challenge.Data.RequireVerification)
 			assert.Equal(t, []service.VerificationMethodOption{{Method: "2fa", Available: true}}, challenge.Data.Methods)
-			assert.Empty(t, response.Header().Values("Set-Cookie"))
+			assertNoLoginSessionCookies(t, response)
 			assert.Zero(t, provider.verifiedEmailCalls, "a second factor is checked before the provider emails")
 			var reloaded model.User
 			require.NoError(t, model.DB.First(&reloaded, existing.Id).Error)
@@ -1041,7 +1066,7 @@ func TestOAuthLoginLegacyGitHubBindingMigratesAfterLoginVerification(t *testing.
 				if result.Success {
 					assert.NotEmpty(t, response.Header().Values("Set-Cookie"))
 				} else {
-					assert.Empty(t, response.Header().Values("Set-Cookie"))
+					assertNoLoginSessionCookies(t, response)
 				}
 			}
 			require.NoError(t, model.DB.First(&reloaded, existing.Id).Error)
@@ -1283,4 +1308,52 @@ func TestPasswordRegistrationKeepsSource(t *testing.T) {
 			assert.Equal(t, tc.wantSource, user.InviteSource)
 		})
 	}
+}
+
+func TestOAuthLoginRequiresInitiatingBrowser(t *testing.T) {
+	provider := setupAuthFlowControllerTest(t)
+	previousSecure := common.SessionCookieSecure
+	common.SessionCookieSecure = true
+	t.Cleanup(func() { common.SessionCookieSecure = previousSecure })
+	start := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(start)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/oauth/state", strings.NewReader(`{"provider":"auth-flow-test","intent":"login","aff":"owner","invite_source":"Linux.do"}`))
+	GenerateOAuthCode(ctx)
+	var response struct {
+		Data struct {
+			FlowToken string `json:"flow_token"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(start.Body.Bytes(), &response))
+	state := response.Data.FlowToken
+	require.NotEmpty(t, state)
+	router := gin.New()
+	router.GET("/api/oauth/:provider", HandleOAuth)
+	path := "/api/oauth/auth-flow-test?state=" + state + "&error=access_denied"
+	for _, value := range []string{"", "another-browser"} {
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		if value != "" {
+			request.AddCookie(&http.Cookie{Name: oauthLoginCookiePrefix + state, Value: value})
+		}
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		_, err := model.GetAuthFlow(state, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeOAuth})
+		require.NoError(t, err, "a different browser must not consume the real browser's flow")
+	}
+	request := httptest.NewRequest(http.MethodGet, path, nil)
+	require.Len(t, start.Result().Cookies(), 1)
+	assert.True(t, start.Result().Cookies()[0].Secure)
+	request.AddCookie(start.Result().Cookies()[0])
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	_, err := model.GetAuthFlow(state, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeOAuth})
+	assert.ErrorIs(t, err, model.ErrAuthFlowConsumed)
+	require.Len(t, recorder.Result().Cookies(), 1)
+	assert.Equal(t, -1, recorder.Result().Cookies()[0].MaxAge)
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusForbidden, recorder.Code)
+	assert.Zero(t, provider.exchangeCalls)
 }

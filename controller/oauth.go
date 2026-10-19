@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,22 @@ import (
 )
 
 const oauthAuthFlowTTL = 10 * time.Minute
+const oauthLoginCookiePrefix = "oauth_login_"
+
+// The state is both server-side single-use and bound to the initiating browser.
+// Each flow has a separate host-only cookie so parallel OAuth tabs do not collide.
+func writeOAuthLoginCookie(c *gin.Context, state string, maxAge int) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     oauthLoginCookiePrefix + state,
+		Value:    state,
+		Path:     "/api/oauth/",
+		MaxAge:   maxAge,
+		Expires:  time.Now().Add(time.Duration(maxAge) * time.Second),
+		HttpOnly: true,
+		Secure:   common.SessionCookieSecure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
 
 type oauthStateRequest struct {
 	Provider     string          `json:"provider"`
@@ -139,6 +156,9 @@ func GenerateOAuthCode(c *gin.Context) {
 		writeSecurityOperationError(c, err)
 		return
 	}
+	if request.Intent == model.AuthFlowIntentLogin {
+		writeOAuthLoginCookie(c, state, int(oauthAuthFlowTTL/time.Second))
+	}
 	bindingStarted = request.Intent == model.AuthFlowIntentBind
 	data := gin.H{"flow_token": state, "expires_at": expiresAt.Unix()}
 	if flowPayload.Telegram != nil {
@@ -216,7 +236,13 @@ func HandleOAuth(c *gin.Context) {
 				return
 			}
 		}
-	} else if pendingFlow.Intent != model.AuthFlowIntentLogin {
+	} else if pendingFlow.Intent == model.AuthFlowIntentLogin {
+		cookie, err := c.Cookie(oauthLoginCookiePrefix + state)
+		if err != nil || subtle.ConstantTimeCompare([]byte(cookie), []byte(state)) != 1 {
+			c.JSON(http.StatusForbidden, gin.H{"success": false, "message": i18n.T(c, i18n.MsgOAuthStateInvalid)})
+			return
+		}
+	} else {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
@@ -256,6 +282,9 @@ func HandleOAuth(c *gin.Context) {
 		if _, err := model.ConsumeAuthFlow(state, consumeMatch); err != nil {
 			c.JSON(http.StatusForbidden, gin.H{"success": false, "message": i18n.T(c, i18n.MsgOAuthStateInvalid)})
 			return
+		}
+		if pendingFlow.Intent == model.AuthFlowIntentLogin {
+			writeOAuthLoginCookie(c, state, -1)
 		}
 		errorDescription := c.Query("error_description")
 		if errorDescription == "" {
@@ -297,6 +326,10 @@ func HandleOAuth(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": i18n.T(c, i18n.MsgOAuthStateInvalid)})
 		return
+	}
+
+	if flow.Intent == model.AuthFlowIntentLogin {
+		writeOAuthLoginCookie(c, state, -1)
 	}
 
 	switch flow.Intent {

@@ -195,6 +195,7 @@ func telegramOAuthCallback(state, code string, identity service.AuthIdentity) *h
 	path := "/api/oauth/telegram?" + url.Values{"state": {state}, "code": {code}}.Encode()
 	return securityEnrollmentRequest("GET", path, "", "", identity, func(c *gin.Context) {
 		c.Params = gin.Params{{Key: "provider", Value: "telegram"}}
+		c.Request.AddCookie(&http.Cookie{Name: oauthLoginCookiePrefix + state, Value: state})
 		HandleOAuth(c)
 	})
 }
