@@ -116,50 +116,41 @@ export function AppHeader({
   return (
     <>
       <Header>
-      <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1'>
-        <SystemBrand variant='inline' />
-        <SystemUpdateAction presentation='version' />
-      </div>
-
-      {leftContent ? (
-        <div className='ms-2 flex items-center'>{leftContent}</div>
-      ) : null}
-
-      {rightContent ?? (
-        <div className='ms-auto flex shrink-0 items-center gap-1 sm:gap-2'>
-          {showTopNav && (
-            <div className='me-1 hidden lg:block'>
-              <TopNav links={links} />
-            </div>
-          )}
-          {showSearch && (
-            <Search className='w-8 flex-none [&>span]:hidden sm:[&>span]:inline' />
-          )}
-          {showNotifications && (
-            <NotificationPopover
-              open={notifications.popoverOpen}
-              onOpenChange={notifications.setPopoverOpen}
-              unreadCount={notifications.unreadCount}
-              activeTab={notifications.activeTab}
-              onTabChange={notifications.setActiveTab}
-              notice={notifications.notice}
-              announcements={notifications.announcements}
-              loading={notifications.loading}
-            />
-          )}
-          <CustomerServiceDialog />
-          <LanguageSwitcher />
-          {showConfigDrawer && <ConfigDrawer />}
-          {showProfileDropdown && <ProfileDropdown />}
+        <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1'>
+          <SystemBrand variant='inline' />
+          <SystemUpdateAction presentation='version' />
         </div>
-      )}
+
+        {leftContent ? (
+          <div className='ms-2 flex items-center'>{leftContent}</div>
+        ) : null}
+
+        {rightContent ?? (
+          <div className='ms-auto flex shrink-0 items-center gap-1 sm:gap-2'>
+            {showTopNav && (
+              <div className='me-1 hidden lg:block'>
+                <TopNav links={links} />
+              </div>
+            )}
+            {showSearch && (
+              <Search className='w-8 flex-none [&>span]:hidden sm:[&>span]:inline' />
+            )}
+            {showNotifications && (
+              <NotificationPopover
+                open={notifications.popoverOpen}
+                onOpenChange={notifications.setPopoverOpen}
+                unreadCount={notifications.unreadCount}
+              />
+            )}
+            <CustomerServiceDialog />
+            <LanguageSwitcher />
+            {showConfigDrawer && <ConfigDrawer />}
+            {showProfileDropdown && <ProfileDropdown />}
+          </div>
+        )}
       </Header>
       {showNotifications && (
-        <ConsoleAnnouncementDialog
-          notice={notifications.notice}
-          announcements={notifications.announcements}
-          loading={notifications.loading}
-        />
+        <ConsoleAnnouncementDialog notifications={notifications} />
       )}
     </>
   )

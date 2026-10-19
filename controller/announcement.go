@@ -20,14 +20,37 @@ func GetAnnouncementViews(c *gin.Context) {
 
 func MarkAnnouncementViewed(c *gin.Context) {
 	var req struct {
-		Key string `json:"key"`
+		Key  string   `json:"key"`
+		Keys []string `json:"keys"`
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024)
-	if err := common.DecodeJson(c.Request.Body, &req); err != nil || strings.TrimSpace(req.Key) == "" || len(req.Key) > 128 {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64*1024)
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
 		common.ApiErrorMsg(c, "Invalid announcement key")
 		return
 	}
-	if err := model.MarkAnnouncementViewed(c.Request.Context(), c.GetInt("id"), req.Key); err != nil {
+	// Validate the complete batch before writing; keep the legacy singular key.
+	keys := req.Keys
+	if req.Key != "" {
+		keys = append(keys, req.Key)
+	}
+	if len(keys) == 0 || len(keys) > 256 {
+		common.ApiErrorMsg(c, "Invalid announcement key")
+		return
+	}
+	unique := make([]string, 0, len(keys))
+	seen := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		if strings.TrimSpace(key) == "" || len(key) > 128 {
+			common.ApiErrorMsg(c, "Invalid announcement key")
+			return
+		}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		unique = append(unique, key)
+	}
+	if err := model.MarkAnnouncementViewed(c.Request.Context(), c.GetInt("id"), unique...); err != nil {
 		common.ApiError(c, err)
 		return
 	}

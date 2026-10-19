@@ -19,69 +19,130 @@ For commercial licensing, please contact support@quantumnous.com
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
-interface NotificationState {
-  // Last read Notice content signature (full trimmed message)
-  lastReadNotice: string
-  // Array of read announcement keys (id or content hash)
-  readAnnouncementKeys: string[]
-  // Timestamp of last "Close Today" action
-  closedUntilDate: string | null
+export type NotificationTab = 'notice' | 'announcements'
 
-  // Actions
-  markNoticeRead: (noticeContent: string) => void
-  markAnnouncementsRead: (keys: string[]) => void
-  setClosedUntilDate: (date: string | null) => void
-  isAnnouncementRead: (key: string) => boolean
-  isNoticeClosed: () => boolean
+interface NotificationSession {
+  open: boolean
+  activeTab: NotificationTab
+  selectedKey: string | null
+  presentedKeys: string[]
+  guestReadKeys: string[]
 }
 
-/**
- * Notification store for tracking read status of Notice and Announcements
- * Persists to localStorage to maintain state across sessions
- */
+export const EMPTY_NOTIFICATION_SESSION: NotificationSession = {
+  open: false,
+  activeTab: 'notice',
+  selectedKey: null,
+  presentedKeys: [],
+  guestReadKeys: [],
+}
+
+interface NotificationState {
+  sessions: Record<string, NotificationSession>
+  closedUntilByAccount: Record<string, string>
+  openCenter: (
+    account: string,
+    tab?: NotificationTab,
+    selectedKey?: string
+  ) => void
+  closeCenter: (account: string, today?: string) => void
+  setActiveTab: (account: string, tab: NotificationTab) => void
+  rememberPresented: (account: string, keys: string[]) => void
+  markGuestRead: (keys: string[]) => void
+}
+
+// Only the local-day suppression is persisted. Read receipts belong to the
+// server account; legacy browser-wide read flags must not cross account boundaries.
 export const useNotificationStore = create<NotificationState>()(
   persist(
-    (set, get) => ({
-      lastReadNotice: '',
-      readAnnouncementKeys: [],
-      closedUntilDate: null,
-
-      markNoticeRead: (noticeContent: string) => {
-        // Persist the full trimmed content so edits beyond 100 chars register
-        const normalizedContent = noticeContent.trim()
-        set({ lastReadNotice: normalizedContent })
+    (set) => ({
+      sessions: {},
+      closedUntilByAccount: {},
+      openCenter: (account, tab, selectedKey) => {
+        set((state) => {
+          const session = state.sessions[account] ?? EMPTY_NOTIFICATION_SESSION
+          return {
+            sessions: {
+              ...state.sessions,
+              [account]: {
+                ...session,
+                open: true,
+                activeTab: tab ?? session.activeTab,
+                selectedKey: selectedKey ?? null,
+              },
+            },
+          }
+        })
       },
-
-      markAnnouncementsRead: (keys: string[]) => {
+      closeCenter: (account, today) => {
         set((state) => ({
-          readAnnouncementKeys: [
-            ...new Set([...state.readAnnouncementKeys, ...keys]),
-          ],
+          sessions: {
+            ...state.sessions,
+            [account]: {
+              ...(state.sessions[account] ?? EMPTY_NOTIFICATION_SESSION),
+              open: false,
+              selectedKey: null,
+            },
+          },
+          closedUntilByAccount: today
+            ? { ...state.closedUntilByAccount, [account]: today }
+            : state.closedUntilByAccount,
         }))
       },
-
-      setClosedUntilDate: (date: string | null) => {
-        set({ closedUntilDate: date })
+      setActiveTab: (account, tab) => {
+        set((state) => ({
+          sessions: {
+            ...state.sessions,
+            [account]: {
+              ...(state.sessions[account] ?? EMPTY_NOTIFICATION_SESSION),
+              activeTab: tab,
+              selectedKey: null,
+            },
+          },
+        }))
       },
-
-      isAnnouncementRead: (key: string) => {
-        return get().readAnnouncementKeys.includes(key)
+      rememberPresented: (account, keys) => {
+        set((state) => {
+          const session = state.sessions[account] ?? EMPTY_NOTIFICATION_SESSION
+          if (keys.every((key) => session.presentedKeys.includes(key))) {
+            return state
+          }
+          return {
+            sessions: {
+              ...state.sessions,
+              [account]: {
+                ...session,
+                presentedKeys: [
+                  ...new Set([...session.presentedKeys, ...keys]),
+                ],
+              },
+            },
+          }
+        })
       },
-
-      isNoticeClosed: () => {
-        const { closedUntilDate } = get()
-        if (!closedUntilDate) return false
-
-        const today = new Date().toDateString()
-        return closedUntilDate === today
+      markGuestRead: (keys) => {
+        set((state) => {
+          const session = state.sessions.anonymous ?? EMPTY_NOTIFICATION_SESSION
+          return {
+            sessions: {
+              ...state.sessions,
+              anonymous: {
+                ...session,
+                guestReadKeys: [
+                  ...new Set([...session.guestReadKeys, ...keys]),
+                ],
+              },
+            },
+          }
+        })
       },
     }),
     {
       name: 'notification-storage',
+      version: 1,
+      migrate: () => ({ closedUntilByAccount: {} }),
       partialize: (state) => ({
-        lastReadNotice: state.lastReadNotice,
-        readAnnouncementKeys: state.readAnnouncementKeys,
-        closedUntilDate: state.closedUntilDate,
+        closedUntilByAccount: state.closedUntilByAccount,
       }),
     }
   )

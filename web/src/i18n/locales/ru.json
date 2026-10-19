@@ -6692,6 +6692,7 @@
     "Unable to retrieve the selected API key.": "Не удалось получить выбранный API-ключ.",
     "Unable to review invoice": "Не удалось проверить",
     "Unable to submit invoice application": "Не удалось отправить заявку",
+    "Unable to sync read status. Please retry.": "Не удалось синхронизировать статус прочтения. Повторите попытку.",
     "Unable to verify synchronization": "Не удалось проверить синхронизацию",
     "Unauthorized": "Не авторизован",
     "Unauthorized Access": "Несанкционированный доступ",

@@ -22,6 +22,9 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ConsoleAnnouncementDialog } from '@/components/console-announcement-dialog'
+import { NotificationPopover } from '@/components/notification-popover'
+import { AnnouncementsPanel } from '@/features/dashboard/components/overview/announcements-panel'
+import { getAnnouncementKey, useNotifications } from '@/hooks/use-notifications'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 import { useNotificationStore } from '@/stores/notification-store'
@@ -32,48 +35,6 @@ const originalGetAnimations = Object.getOwnPropertyDescriptor(
   HTMLElement.prototype,
   'getAnimations'
 )
-beforeEach(() => {
-  Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
-    configurable: true,
-    value: () => [],
-  })
-  client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retryDelay: 0 } },
-  })
-  viewed = new Map()
-  useAuthStore.getState().auth.setUser({ id: 1, username: 'first', role: 1 })
-  vi.spyOn(api, 'get').mockImplementation(async () => ({
-    data: {
-      success: true,
-      data: [...(viewed.get(useAuthStore.getState().auth.user?.id ?? 0) ?? [])],
-    },
-  }))
-  vi.spyOn(api, 'post').mockImplementation(async (_, data) => {
-    const body = data as { key: string }
-    const userId = useAuthStore.getState().auth.user?.id ?? 0
-    const keys = viewed.get(userId) ?? new Set<string>()
-    keys.add(body.key)
-    viewed.set(userId, keys)
-    return { data: { success: true } }
-  })
-})
-afterEach(() => {
-  client.clear()
-  useAuthStore.getState().auth.reset()
-  useNotificationStore.setState({
-    lastReadNotice: '',
-    readAnnouncementKeys: [],
-  })
-  localStorage.clear()
-  if (originalGetAnimations) {
-    Object.defineProperty(
-      HTMLElement.prototype,
-      'getAnimations',
-      originalGetAnimations
-    )
-  } else Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
-})
-
 const announcements = [
   {
     id: 11,
@@ -93,99 +54,112 @@ const announcements = [
   },
 ]
 
-function showAnnouncements(
-  notice = '',
-  items: Record<string, unknown>[] = announcements
-) {
+beforeEach(() => {
+  Object.defineProperty(HTMLElement.prototype, 'getAnimations', {
+    configurable: true,
+    value: () => [],
+  })
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  viewed = new Map()
+  useNotificationStore.setState({ sessions: {}, closedUntilByAccount: {} })
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'first', role: 1 })
+  client.setQueryData(['notice'], { success: true, data: '' })
+  client.setQueryData(['status'], {
+    announcements_enabled: true,
+    announcements,
+  })
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    expect(url).toBe('/api/user/self/announcement-views')
+    return {
+      data: {
+        success: true,
+        data: [
+          ...(viewed.get(useAuthStore.getState().auth.user?.id ?? 0) ?? []),
+        ],
+      },
+    }
+  })
+  vi.spyOn(api, 'post').mockImplementation(async (_, data) => {
+    const body = data as { keys: string[] }
+    const userId = useAuthStore.getState().auth.user?.id ?? 0
+    const keys = viewed.get(userId) ?? new Set<string>()
+    for (const key of body.keys) keys.add(key)
+    viewed.set(userId, keys)
+    return { data: { success: true } }
+  })
+})
+
+afterEach(() => {
+  client.clear()
+  useAuthStore.getState().auth.reset()
+  useNotificationStore.setState({ sessions: {}, closedUntilByAccount: {} })
+  localStorage.clear()
+  vi.useRealTimers()
+  if (originalGetAnimations) {
+    Object.defineProperty(
+      HTMLElement.prototype,
+      'getAnimations',
+      originalGetAnimations
+    )
+  } else Reflect.deleteProperty(HTMLElement.prototype, 'getAnimations')
+})
+
+function NotificationHeader() {
+  const notifications = useNotifications()
+  return (
+    <>
+      <NotificationPopover
+        open={notifications.popoverOpen}
+        onOpenChange={notifications.setPopoverOpen}
+        unreadCount={notifications.unreadCount}
+      />
+      <ConsoleAnnouncementDialog notifications={notifications} />
+    </>
+  )
+}
+
+function showCenter(dashboard = false) {
   return render(
     <QueryClientProvider client={client}>
-      <ConsoleAnnouncementDialog
-        notice={notice}
-        announcements={items}
-        loading={false}
-      />
+      <NotificationHeader />
+      {dashboard && <AnnouncementsPanel />}
     </QueryClientProvider>
   )
 }
 
-it.each(['confirm', 'close', 'escape'])(
-  'shows only the newest announcement and never queues older items after %s or a reload',
-  async (action) => {
-    const user = userEvent.setup()
-    const view = showAnnouncements('Console notice')
-    const dialog = await screen.findByRole('dialog', {
-      name: 'System Announcements',
+function updateContent(items: Record<string, unknown>[], notice = '') {
+  act(() => {
+    client.setQueryData(['status'], {
+      announcements_enabled: true,
+      announcements: items,
     })
-    expect(within(dialog).getByText('Second announcement')).toBeVisible()
-    expect(screen.queryByText('First announcement')).not.toBeInTheDocument()
-    expect(screen.queryByText('Third announcement')).not.toBeInTheDocument()
-    expect(screen.queryByText('Console notice')).not.toBeInTheDocument()
-    if (action === 'escape') await user.keyboard('{Escape}')
-    else {
-      await user.click(
-        within(dialog).getByRole('button', {
-          name: action === 'confirm' ? 'Got it' : 'Close',
-        })
-      )
-    }
-    await waitFor(() =>
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    )
-    await waitFor(() => expect(viewed.get(1)).toEqual(new Set(['id:12'])))
-    view.unmount()
-    client.clear()
-    showAnnouncements('Console notice')
-    await waitFor(() => expect(client.isFetching()).toBe(0))
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(api.post).toHaveBeenCalledOnce()
-  }
-)
+    client.setQueryData(['notice'], { success: true, data: notice })
+  })
+}
 
-it('does not fall back to an older unread announcement when the newest was already seen', async () => {
-  viewed.set(1, new Set(['id:12']))
-  showAnnouncements()
-  await waitFor(() => expect(client.isFetching()).toBe(0))
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(api.post).not.toHaveBeenCalled()
-})
-
-it('shows a newly published announcement after the previous latest one was read', async () => {
-  viewed.set(1, new Set(['id:12']))
-  const view = showAnnouncements()
-  await waitFor(() => expect(client.isFetching()).toBe(0))
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  view.rerender(
-    <QueryClientProvider client={client}>
-      <ConsoleAnnouncementDialog
-        notice=''
-        announcements={[
-          ...announcements,
-          {
-            id: 14,
-            content: 'Newly published announcement',
-            publishDate: '2026-09-14T09:00:00Z',
-          },
-        ]}
-        loading={false}
-      />
-    </QueryClientProvider>
-  )
-  await waitFor(() => expect(viewed.get(1)?.has('id:14')).toBe(true))
-  await waitFor(() =>
-    expect(screen.getByText('Newly published announcement')).toBeVisible()
-  )
-  expect(api.post).toHaveBeenCalledOnce()
-})
-
-it('shows a visible title, attachment and publication date in a square dialog with a confirm button', async () => {
-  showAnnouncements()
+it('shows all content in stable date order, rich attachments and fixed footer; marks only the opened tab', async () => {
+  const user = userEvent.setup()
+  client.setQueryData(['notice'], { success: true, data: 'Independent notice' })
+  showCenter()
   const dialog = await screen.findByRole('dialog', {
     name: 'System Announcements',
   })
+  expect(dialog).toHaveClass('rounded-xl', 'overflow-hidden', 'sm:max-w-4xl')
   expect(
-    within(dialog).getByRole('heading', { name: 'System Announcements' })
+    within(dialog).getByText('Latest platform updates and notices')
   ).toBeVisible()
-  expect(dialog).toHaveClass('rounded-none')
+  expect(
+    within(dialog).getByRole('tab', { name: 'System Announcements' })
+  ).toHaveAttribute('aria-selected', 'true')
+  expect(
+    [...dialog.querySelectorAll('article')].map((item) => item.textContent)
+  ).toEqual([
+    expect.stringContaining('Second announcement'),
+    expect.stringContaining('Third announcement'),
+    expect.stringContaining('First announcement'),
+  ])
   expect(
     within(dialog).getByRole('link', { name: 'Release notes' })
   ).toHaveAttribute('href', 'https://example.com/release-notes.pdf')
@@ -193,63 +167,234 @@ it('shows a visible title, attachment and publication date in a square dialog wi
     'datetime',
     '2026-09-14T08:00:00Z'
   )
-  const confirm = within(dialog).getByRole('button', { name: 'Got it' })
-  expect(confirm).toBeEnabled()
-  expect(confirm.closest('[data-slot=dialog-footer]')).toHaveClass(
-    'flex-shrink-0'
+  expect(
+    within(dialog)
+      .getByRole('button', { name: 'Close Today' })
+      .closest('[data-slot=dialog-footer]')
+  ).toHaveClass('flex-shrink-0')
+  expect(
+    dialog.querySelector('[data-slot=scroll-area-viewport]')
+  ).toBeInTheDocument()
+  await waitFor(() =>
+    expect(viewed.get(1)).toEqual(new Set(['id:11', 'id:12', 'id:13']))
   )
   expect(
-    within(dialog).getByText('Second announcement').closest('.overflow-y-auto')
-  ).toBeInTheDocument()
+    client.getQueryData<string[]>(['announcement-views', 1])
+  ).not.toContain(
+    `notice:${getAnnouncementKey({ content: 'Independent notice' })}`
+  )
+  await user.click(within(dialog).getByRole('tab', { name: 'Notice' }))
+  expect(within(dialog).getByText('Independent notice')).toBeVisible()
+  await waitFor(() => expect(viewed.get(1)?.size).toBe(4))
 })
 
-it('shows a legacy notice once when there are no announcement entries', async () => {
-  const view = showAnnouncements('Console notice', [])
-  expect(await screen.findByText('Console notice')).toBeVisible()
-  await userEvent.click(screen.getByRole('button', { name: 'Got it' }))
-  await waitFor(() => expect(viewed.get(1)?.size).toBe(1))
-  view.unmount()
-  client.clear()
-  showAnnouncements('Console notice', [])
+it.each(['close', 'escape', 'today'])(
+  'does not queue old content after %s or a remount',
+  async (action) => {
+    const user = userEvent.setup()
+    const view = showCenter()
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(viewed.get(1)?.has('id:12')).toBe(true))
+    if (action === 'escape') await user.keyboard('{Escape}')
+    else if (action === 'today') {
+      await user.click(
+        within(dialog).getByRole('button', { name: 'Close Today' })
+      )
+    } else {
+      await user.click(
+        within(dialog).getByText('Close', { selector: 'button' })
+      )
+    }
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    view.unmount()
+    client.removeQueries({ queryKey: ['announcement-views'] })
+    showCenter()
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledOnce()
+  }
+)
+
+it('does not fall back to unread historical announcements when the newest is read, including a new browser session', async () => {
+  viewed.set(1, new Set(['id:12']))
+  showCenter()
   await waitFor(() => expect(client.isFetching()).toBe(0))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(api.post).toHaveBeenCalledOnce()
-})
-
-it('ignores empty content and invalid dates when selecting a dated announcement', async () => {
-  showAnnouncements('', [
-    { id: 20, content: '   ', publishDate: '2026-09-20T08:00:00Z' },
-    { id: 21, content: 'Undated announcement', publishDate: 'invalid-date' },
+  expect(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  ).toHaveTextContent('2')
+  updateContent([
+    { id: 14, content: 'New publication', publishDate: '2026-09-15' },
     ...announcements,
   ])
-  expect(await screen.findByText('Second announcement')).toBeVisible()
-  expect(screen.queryByText('Undated announcement')).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.getByText('New publication')).toBeVisible())
 })
 
-it('uses the latest numeric ID when legacy announcements have no publication date', async () => {
-  showAnnouncements('', [
-    { id: 11, content: 'Older legacy announcement' },
-    { id: 12, content: 'Latest legacy announcement' },
-  ])
-  expect(await screen.findByText('Latest legacy announcement')).toBeVisible()
-  expect(
-    screen.queryByText('Older legacy announcement')
-  ).not.toBeInTheDocument()
+it('recognizes notice updates independently and never auto-queues the old other tab on close', async () => {
+  client.setQueryData(['notice'], { success: true, data: 'Old console notice' })
+  showCenter()
+  await screen.findByText('Second announcement')
+  await waitFor(() => expect(viewed.get(1)?.size).toBe(3))
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  updateContent(announcements, 'Changed console notice')
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByRole('tab', { name: 'Notice' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  expect(within(dialog).getByText('Changed console notice')).toBeVisible()
+  await waitFor(() =>
+    expect(viewed.get(1)).toContain(
+      `notice:${getAnnouncementKey({ content: 'Changed console notice' })}`
+    )
+  )
 })
 
-it('does not share announcement views between accounts on the same browser', async () => {
-  viewed.set(1, new Set(['id:11', 'id:12']))
-  showAnnouncements()
+it.each(['server rejection', 'network failure'])(
+  'retains unread badges on %s and lets Retry acknowledge only the visible tab',
+  async (failure) => {
+    client.setQueryData(['notice'], { success: true, data: 'Unopened notice' })
+    if (failure === 'server rejection') {
+      vi.mocked(api.post).mockResolvedValueOnce({
+        data: { success: false, message: 'Unavailable' },
+      })
+    } else vi.mocked(api.post).mockRejectedValueOnce(new Error('Offline'))
+    showCenter()
+    const dialog = await screen.findByRole('dialog')
+    await screen.findByRole('alert')
+    expect(client.getQueryData(['announcement-views', 1])).toEqual([])
+    expect(
+      screen.getByLabelText('Notifications', { selector: 'button' })
+    ).toHaveTextContent('4')
+    expect(api.post).toHaveBeenCalledOnce()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(viewed.get(1)?.size).toBe(3))
+    expect(
+      screen.getByLabelText('Notifications', { selector: 'button' })
+    ).toHaveTextContent('1')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  }
+)
+
+it('keeps a failed read fetch retryable on manual open without prematurely posting receipts', async () => {
+  vi.mocked(api.get).mockRejectedValueOnce(new Error('Offline'))
+  showCenter()
   await waitFor(() => expect(client.isFetching()).toBe(0))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  await userEvent.click(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  )
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByRole('alert')).toBeVisible()
+  expect(api.post).not.toHaveBeenCalled()
+  await userEvent.click(
+    within(dialog).getByRole('tab', { name: 'System Announcements' })
+  )
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(viewed.get(1)?.size).toBe(3))
+})
+
+it('shares one dialog and tab state between bell and dashboard, including unread-only tab acknowledgement', async () => {
+  viewed.set(1, new Set(['id:12']))
+  client.setQueryData(['notice'], { success: true, data: 'Manual notice' })
+  useNotificationStore.setState({
+    closedUntilByAccount: { '1': new Date().toDateString() },
+  })
+  showCenter(true)
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  await userEvent.click(
+    screen.getByRole('button', { name: /First announcement/ })
+  )
+  const dialog = await screen.findByRole('dialog')
+  expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  expect(
+    within(dialog).getByRole('tab', { name: 'System Announcements' })
+  ).toHaveAttribute('aria-selected', 'true')
+  await waitFor(() => expect(viewed.get(1)?.size).toBe(3))
+  expect(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  ).toHaveTextContent('1')
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  await userEvent.click(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  )
+  expect(screen.getAllByRole('dialog')).toHaveLength(1)
+  expect(
+    screen.getByRole('tab', { name: 'System Announcements' })
+  ).toHaveAttribute('aria-selected', 'true')
+})
+
+it('suppresses only automatic reminders for the local calendar day and account, not manual opens or badges', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 9, 19, 23, 55))
+  updateContent(announcements)
+  showCenter()
+  const dialog = await screen.findByRole('dialog')
+  await waitFor(() => expect(viewed.get(1)?.size).toBe(3))
+  await userEvent.click(
+    within(dialog).getByRole('button', { name: 'Close Today' })
+  )
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  updateContent(announcements, 'Late-night notice')
+  await waitFor(() =>
+    expect(
+      screen.getByLabelText('Notifications', { selector: 'button' })
+    ).toHaveTextContent('1')
+  )
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  await userEvent.click(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  )
+  expect(await screen.findByRole('dialog')).toBeVisible()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
   act(() =>
     useAuthStore.getState().auth.setUser({ id: 2, username: 'second', role: 1 })
   )
-  expect(await screen.findByText('Second announcement')).toBeVisible()
-  await waitFor(() => expect(viewed.get(2)?.has('id:12')).toBe(true))
+  expect(await screen.findByRole('dialog')).toBeVisible()
+  await waitFor(() => expect(viewed.get(2)?.size).toBe(3))
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  act(() => {
+    vi.setSystemTime(new Date(2026, 9, 20, 0, 1))
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'first', role: 1 })
+  })
+  updateContent(announcements, 'After-midnight notice')
+  await waitFor(() =>
+    expect(screen.getByText('After-midnight notice')).toBeVisible()
+  )
 })
 
-it('does not show the same announcement again while its read acknowledgement is pending', async () => {
+it('allows anonymous manual access without read API calls or automatic reminders', async () => {
+  useAuthStore.getState().auth.reset()
+  showCenter()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(api.get).not.toHaveBeenCalled()
+  await userEvent.click(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  )
+  await userEvent.click(
+    screen.getByRole('tab', { name: 'System Announcements' })
+  )
+  expect(screen.getByText('First announcement')).toBeVisible()
+  expect(api.post).not.toHaveBeenCalled()
+})
+
+it('does not resubmit pending receipts after closing, reopening or remounting', async () => {
   let acknowledge!: (value: { data: { success: boolean } }) => void
   vi.mocked(api.post).mockImplementationOnce(
     () =>
@@ -257,18 +402,31 @@ it('does not show the same announcement again while its read acknowledgement is 
         acknowledge = resolve
       })
   )
-  const view = showAnnouncements()
-  expect(await screen.findByText('Second announcement')).toBeVisible()
+  const view = showCenter()
+  await screen.findByText('Second announcement')
+  await waitFor(() => expect(api.post).toHaveBeenCalledOnce())
+  expect(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  ).toHaveTextContent('3')
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
   view.unmount()
-  showAnnouncements()
-  await waitFor(() => expect(client.isFetching()).toBe(0))
+  showCenter()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-  expect(screen.queryByText('First announcement')).not.toBeInTheDocument()
+  await userEvent.click(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  )
   expect(api.post).toHaveBeenCalledOnce()
   await act(async () => acknowledge({ data: { success: true } }))
+  await waitFor(() => expect(client.isMutating()).toBe(0))
+  expect(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  ).not.toHaveTextContent('3')
 })
 
-it('does not retry a read acknowledgement using a different account after switching users', async () => {
+it('does not retry failed receipts under a different account or share account read caches', async () => {
   let rejectFirst!: (error: Error) => void
   vi.mocked(api.post).mockImplementationOnce(
     () =>
@@ -276,9 +434,10 @@ it('does not retry a read acknowledgement using a different account after switch
         rejectFirst = reject
       })
   )
-  viewed.set(2, new Set(['id:11', 'id:12']))
-  showAnnouncements()
-  expect(await screen.findByText('Second announcement')).toBeVisible()
+  viewed.set(2, new Set(['id:12']))
+  showCenter()
+  await screen.findByText('Second announcement')
+  await waitFor(() => expect(api.post).toHaveBeenCalledOnce())
   act(() =>
     useAuthStore.getState().auth.setUser({ id: 2, username: 'second', role: 1 })
   )
@@ -288,4 +447,124 @@ it('does not retry a read acknowledgement using a different account after switch
   await act(async () => rejectFirst(new Error('Connection lost')))
   await waitFor(() => expect(client.isMutating()).toBe(0))
   expect(api.post).toHaveBeenCalledOnce()
+  expect(client.getQueryData(['announcement-views', 1])).toEqual([])
+  expect(client.getQueryData(['announcement-views', 2])).toEqual(['id:12'])
+})
+
+it('ignores empty content, orders invalid dates last and uses descending numeric IDs for undated ties', async () => {
+  client.setQueryData(['status'], {
+    announcements_enabled: true,
+    announcements: [
+      { id: 20, content: '   ', publishDate: '2026-10-20' },
+      { id: 21, content: 'Invalid date', publishDate: 'invalid-date' },
+      { id: 22, content: 'Undated newer' },
+      ...announcements,
+    ],
+  })
+  showCenter()
+  const dialog = await screen.findByRole('dialog')
+  const text = [...dialog.querySelectorAll('article')].map(
+    (item) => item.textContent
+  )
+  expect(text).toEqual([
+    expect.stringContaining('Second announcement'),
+    expect.stringContaining('Third announcement'),
+    expect.stringContaining('First announcement'),
+    expect.stringContaining('Undated newer'),
+    expect.stringContaining('Invalid date'),
+  ])
+})
+
+it('reminds independently about a long notice edit when no announcements exist, without replaying read notices', async () => {
+  const prefix = 'Existing notification content '.repeat(5)
+  updateContent([], `${prefix}Original ending`)
+  const view = showCenter()
+  await waitFor(() =>
+    expect(screen.getByText(`${prefix}Original ending`)).toBeVisible()
+  )
+  await waitFor(() => expect(viewed.get(1)?.size).toBe(1))
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  view.unmount()
+  useNotificationStore.setState({ sessions: {} })
+  client.removeQueries({ queryKey: ['announcement-views'] })
+  showCenter()
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  updateContent([], `${prefix}Changed ending`)
+  await waitFor(() =>
+    expect(screen.getByText(`${prefix}Changed ending`)).toBeVisible()
+  )
+  await waitFor(() => expect(viewed.get(1)?.size).toBe(2))
+})
+
+it('persists account-local day suppression and only reminds about unread new content after midnight', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 9, 19, 23, 58))
+  viewed.set(1, new Set(['id:12']))
+  updateContent(announcements)
+  const view = showCenter()
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  await userEvent.click(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Close Today' }))
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  updateContent(announcements, 'Suppressed new notice')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  view.unmount()
+  // A browser restart restores only the per-account local date, not session read flags.
+  const persisted = localStorage.getItem('notification-storage')
+  useNotificationStore.setState({ sessions: {}, closedUntilByAccount: {} })
+  if (persisted) localStorage.setItem('notification-storage', persisted)
+  await useNotificationStore.persist.rehydrate()
+  const suppressedView = showCenter()
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  suppressedView.unmount()
+  act(() => vi.setSystemTime(new Date(2026, 9, 20, 0, 1)))
+  // The next visit can show the previously suppressed new notice, not read history.
+  showCenter()
+  await waitFor(() =>
+    expect(screen.getByText('Suppressed new notice')).toBeVisible()
+  )
+  expect(screen.getByRole('tab', { name: 'Notice' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await waitFor(() => expect(viewed.get(1)?.size).toBe(2))
+})
+
+it('bounds read batches and preserves only successful chunks when a later batch fails', async () => {
+  const acknowledge = vi.mocked(api.post).getMockImplementation()
+  if (!acknowledge) throw new Error('Missing read receipt fixture')
+  vi.mocked(api.post)
+    .mockImplementationOnce(acknowledge)
+    .mockRejectedValueOnce(new Error('Second batch unavailable'))
+  updateContent(
+    Array.from({ length: 257 }, (_, index) => ({
+      id: index + 1,
+      content: `Publication ${index + 1}`,
+    }))
+  )
+  showCenter()
+  const dialog = await screen.findByRole('dialog')
+  await screen.findByRole('alert')
+  await waitFor(() => expect(client.isMutating()).toBe(0))
+  expect(viewed.get(1)?.size).toBe(256)
+  expect(
+    screen.getByLabelText('Notifications', { selector: 'button' })
+  ).toHaveTextContent('1')
+  expect(api.post).toHaveBeenCalledTimes(2)
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(viewed.get(1)?.size).toBe(257))
+  expect(
+    vi
+      .mocked(api.post)
+      .mock.calls.map(([, body]) => (body as { keys: string[] }).keys.length)
+  ).toEqual([256, 1, 1])
 })

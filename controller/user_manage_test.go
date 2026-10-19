@@ -163,13 +163,31 @@ func TestUserEmailRecipientsAndAuthorization(t *testing.T) {
 func TestAnnouncementViewsUseAuthenticatedAccount(t *testing.T) {
 	db := setupManageUserTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.AnnouncementView{}))
-	for range 2 {
+	for _, body := range []string{
+		`{"user_id":8,"key":"id:news"}`,
+		`{"keys":["id:news","id:release","id:release","notice:updated"]}`,
+		`{"key":"id:news","keys":["id:release","notice:updated"]}`,
+	} {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
 		c.Set("id", 7)
-		c.Request = httptest.NewRequest(http.MethodPost, "/api/user/self/announcement-views", strings.NewReader(`{"user_id":8,"key":"id:news"}`))
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/user/self/announcement-views", strings.NewReader(body))
 		MarkAnnouncementViewed(c)
 		assert.Contains(t, w.Body.String(), `"success":true`)
+	}
+	for _, body := range []string{
+		`{}`, `{"keys":[]}`, `{"keys":["id:must-not-be-written",""]}`,
+		`{"keys":["id:must-not-be-written","   "]}`,
+		`{"keys":["id:must-not-be-written","` + strings.Repeat("x", 129) + `"]}`,
+		`{"keys":[` + strings.Repeat(`"id:too-many",`, 256) + `"id:too-many"]}`,
+		`{"keys":[123]}`, `{"key":"` + strings.Repeat("x", 65536) + `"}`,
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Set("id", 7)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/user/self/announcement-views", strings.NewReader(body))
+		MarkAnnouncementViewed(c)
+		assert.Contains(t, w.Body.String(), `"success":false`)
 	}
 	for _, id := range []int{7, 8} {
 		w := httptest.NewRecorder()
@@ -184,7 +202,7 @@ func TestAnnouncementViewsUseAuthenticatedAccount(t *testing.T) {
 		require.NoError(t, common.Unmarshal(w.Body.Bytes(), &response))
 		assert.True(t, response.Success)
 		if id == 7 {
-			assert.Equal(t, []string{"id:news"}, response.Data)
+			assert.ElementsMatch(t, []string{"id:news", "id:release", "notice:updated"}, response.Data)
 		} else {
 			assert.Empty(t, response.Data)
 		}

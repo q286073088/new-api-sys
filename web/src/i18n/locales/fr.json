@@ -6692,6 +6692,7 @@
     "Unable to retrieve the selected API key.": "Impossible de récupérer la clé API choisie.",
     "Unable to review invoice": "Impossible de vérifier",
     "Unable to submit invoice application": "Impossible de soumettre",
+    "Unable to sync read status. Please retry.": "Impossible de synchroniser la lecture. Réessayez.",
     "Unable to verify synchronization": "Synchronisation impossible à vérifier",
     "Unauthorized": "Non autorisé",
     "Unauthorized Access": "Accès non autorisé",

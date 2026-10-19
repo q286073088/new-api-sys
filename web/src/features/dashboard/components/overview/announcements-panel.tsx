@@ -17,20 +17,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Megaphone } from 'lucide-react'
-import { memo, useState } from 'react'
+import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { IconBadge } from '@/components/ui/icon-badge'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { useAnnouncements } from '@/features/dashboard/hooks/use-status-data'
 import { getPreviewText } from '@/features/dashboard/lib'
-import type { AnnouncementItem } from '@/features/dashboard/types'
+import { useNotifications } from '@/hooks/use-notifications'
 import { getAnnouncementColorClass } from '@/lib/colors'
 import { formatDateTimeObject } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
 import { PanelWrapper } from '../ui/panel-wrapper'
-import { AnnouncementDetailModal } from './announcement-detail-dialog'
 
 const AnnouncementStatusDot = memo(function AnnouncementStatusDot(props: {
   type?: string
@@ -47,15 +45,9 @@ const AnnouncementStatusDot = memo(function AnnouncementStatusDot(props: {
 
 export function AnnouncementsPanel() {
   const { t } = useTranslation()
-  const { items: list, loading } = useAnnouncements()
-  const [selectedAnnouncement, setSelectedAnnouncement] =
-    useState<AnnouncementItem | null>(null)
-  const [isDialogOpen, setIsDialogOpen] = useState(false)
-
-  const handleAnnouncementClick = (item: AnnouncementItem) => {
-    setSelectedAnnouncement(item)
-    setIsDialogOpen(true)
-  }
+  const notifications = useNotifications()
+  const list = notifications.announcements
+  const loading = notifications.loading
 
   return (
     <PanelWrapper
@@ -76,13 +68,15 @@ export function AnnouncementsPanel() {
     >
       <ScrollArea className='h-72'>
         <div>
-          {list.map((item: AnnouncementItem, idx: number) => {
-            const key = item.id ?? `announcement-${idx}`
+          {list.map((item, idx: number) => {
+            const key = item.key
             return (
               <button
                 key={key}
                 type='button'
-                onClick={() => handleAnnouncementClick(item)}
+                onClick={() =>
+                  notifications.openPopover('announcements', item.key)
+                }
                 className={cn(
                   'group hover:bg-muted/40 w-full px-3 py-3 text-left transition-colors sm:px-5 sm:py-3.5',
                   idx < list.length - 1 && 'border-border/60 border-b'
@@ -111,12 +105,6 @@ export function AnnouncementsPanel() {
           })}
         </div>
       </ScrollArea>
-
-      <AnnouncementDetailModal
-        open={isDialogOpen}
-        onOpenChange={setIsDialogOpen}
-        announcement={selectedAnnouncement}
-      />
     </PanelWrapper>
   )
 }

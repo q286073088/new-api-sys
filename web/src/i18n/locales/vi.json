@@ -6692,6 +6692,7 @@
     "Unable to retrieve the selected API key.": "Không thể lấy API key đã chọn.",
     "Unable to review invoice": "Không thể duyệt hóa đơn",
     "Unable to submit invoice application": "Không thể gửi yêu cầu",
+    "Unable to sync read status. Please retry.": "Không thể đồng bộ trạng thái đã đọc. Vui lòng thử lại.",
     "Unable to verify synchronization": "Không thể xác nhận đồng bộ",
     "Unauthorized": "Chưa xác thực",
     "Unauthorized Access": "Truy cập trái phép",

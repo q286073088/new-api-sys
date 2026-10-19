@@ -16,154 +16,264 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Bell, Megaphone } from 'lucide-react'
+import { useEffect, useRef } from 'react'
+import { useTranslation } from 'react-i18next'
 
-import { AnnouncementDetailModal } from '@/features/dashboard/components/overview/announcement-detail-dialog'
-import { getAnnouncementKey } from '@/hooks/use-notifications'
-import { api } from '@/lib/api'
-import { requireServerSuccess } from '@/lib/server-error-message'
-import { useAuthStore } from '@/stores/auth-store'
-import { useNotificationStore } from '@/stores/notification-store'
+import { Dialog } from '@/components/dialog'
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
+import { RichContent } from '@/components/rich-content'
+import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
+import { ScrollArea } from '@/components/ui/scroll-area'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import type { Notifications } from '@/hooks/use-notifications'
+import { getAnnouncementColorClass } from '@/lib/colors'
+import { formatDateTimeObject } from '@/lib/time'
+import { cn } from '@/lib/utils'
 
-type Announcement = {
-  key: string
-  content: string
-  publishDate?: string
-  extra?: string
-  notice?: boolean
-}
-type Props = {
-  notice: string
-  announcements: Record<string, unknown>[]
-  loading: boolean
-}
+export function ConsoleAnnouncementDialog(props: {
+  notifications: Notifications
+}) {
+  const { t } = useTranslation()
+  const notifications = props.notifications
+  const attemptedRead = useRef('')
+  const selectedArticle = useRef<HTMLElement>(null)
 
-export function ConsoleAnnouncementDialog(props: Props) {
-  const userId = useAuthStore((state) => state.auth.user?.id)
-  if (!userId) return null
-  return <AccountAnnouncements key={userId} {...props} userId={userId} />
-}
-
-function AccountAnnouncements(props: Props & { userId: number }) {
-  const queryClient = useQueryClient()
-  const queryKey = ['announcement-views', props.userId]
-  const [current, setCurrent] = useState<Announcement | null>(null)
-  const shown = useRef(new Set<string>())
-  const markNoticeRead = useNotificationStore((state) => state.markNoticeRead)
-  const markAnnouncementsRead = useNotificationStore(
-    (state) => state.markAnnouncementsRead
-  )
-  const views = useQuery({
-    queryKey,
-    queryFn: async ({ signal }) => {
-      const response = await api.get<{ success: boolean; data: string[] }>(
-        '/api/user/self/announcement-views',
-        { signal }
-      )
-      return requireServerSuccess(response.data).data
-    },
-    staleTime: 60_000,
-    meta: { errorToast: false },
-  })
-  const markViewed = useMutation({
-    mutationFn: async (key: string) => {
-      if (useAuthStore.getState().auth.user?.id !== props.userId) {
-        throw new Error('Account changed')
-      }
-      return requireServerSuccess(
-        (await api.post('/api/user/self/announcement-views', { key })).data
-      )
-    },
-    retry: (failureCount) =>
-      failureCount < 3 &&
-      useAuthStore.getState().auth.user?.id === props.userId,
-    meta: { errorToast: false },
-    onMutate: async (key) => {
-      await queryClient.cancelQueries({ queryKey })
-      queryClient.setQueryData<string[]>(queryKey, (keys = []) => [
-        ...new Set([...keys, key]),
-      ])
-    },
-  })
-  const latest = useMemo<Announcement | null>(() => {
-    let selected: Record<string, unknown> | undefined
-    let latestTime = Number.NEGATIVE_INFINITY
-    let latestId = Number.NEGATIVE_INFINITY
-    for (const item of props.announcements) {
-      if (typeof item.content !== 'string' || !item.content.trim()) continue
-      const timestamp = Date.parse(String(item.publishDate ?? ''))
-      const publishedAt = Number.isFinite(timestamp)
-        ? timestamp
-        : Number.NEGATIVE_INFINITY
-      const numericId = Number(item.id)
-      const id = Number.isFinite(numericId)
-        ? numericId
-        : Number.NEGATIVE_INFINITY
-      if (
-        selected &&
-        (publishedAt < latestTime ||
-          (publishedAt === latestTime && id <= latestId))
-      ) {
-        continue
-      }
-      selected = item
-      latestTime = publishedAt
-      latestId = id
-    }
-    if (selected) {
-      return {
-        key: getAnnouncementKey(selected),
-        content: String(selected.content),
-        publishDate:
-          typeof selected.publishDate === 'string'
-            ? selected.publishDate
-            : undefined,
-        extra: typeof selected.extra === 'string' ? selected.extra : undefined,
-      }
-    }
-    const notice = props.notice.trim()
-    if (notice) {
-      return {
-        key: `notice:${getAnnouncementKey({ content: notice })}`,
-        content: notice,
-        notice: true,
-      }
-    }
-    return null
-  }, [props.announcements, props.notice])
-  // Read status must not turn an older announcement into the next popup.
-  const next =
-    latest &&
-    !shown.current.has(latest.key) &&
-    !views.data?.includes(latest.key)
-      ? latest
-      : null
-  const { mutate } = markViewed
   useEffect(() => {
-    if (props.loading || !views.isSuccess || current || !next) return
-    shown.current.add(next.key)
-    setCurrent(next)
-    mutate(next.key)
-    if (next.notice) markNoticeRead(next.content)
-    else markAnnouncementsRead([next.key])
+    if (
+      !notifications.userId ||
+      notifications.loading ||
+      notifications.contentError ||
+      !notifications.viewsReady
+    ) {
+      return
+    }
+    const latest = notifications.announcements[0]
+    const candidates = [latest?.key, notifications.noticeKey].filter(
+      (key): key is string => Boolean(key)
+    )
+    if (notifications.popoverOpen) {
+      // Both current candidates were available in this visit. Closing must not
+      // immediately queue the other tab (or older entries); only future updates alert.
+      notifications.rememberPresented(candidates)
+      return
+    }
+    if (notifications.closedUntilDate === new Date().toDateString()) return
+    const next = candidates.find(
+      (key) =>
+        !notifications.readSet.has(key) &&
+        !notifications.presentedKeys.includes(key)
+    )
+    if (!next) return
+    notifications.rememberPresented(candidates)
+    notifications.openPopover(
+      next === notifications.noticeKey ? 'notice' : 'announcements'
+    )
+  }, [notifications])
+
+  useEffect(() => {
+    if (!notifications.popoverOpen) {
+      attemptedRead.current = ''
+      return
+    }
+    if (
+      notifications.loading ||
+      notifications.contentError ||
+      !notifications.viewsReady ||
+      notifications.markingRead ||
+      notifications.readError ||
+      !notifications.unreadKeys.length
+    ) {
+      return
+    }
+    const signature = JSON.stringify([
+      notifications.account,
+      notifications.activeTab,
+      notifications.unreadKeys,
+    ])
+    if (attemptedRead.current === signature) return
+    attemptedRead.current = signature
+    notifications.markVisibleRead()
+  }, [notifications])
+
+  useEffect(() => {
+    if (
+      !notifications.popoverOpen ||
+      notifications.activeTab !== 'announcements' ||
+      !notifications.selectedKey ||
+      notifications.loading
+    ) {
+      return
+    }
+    selectedArticle.current?.scrollIntoView?.({ block: 'nearest' })
   }, [
-    props.loading,
-    views.isSuccess,
-    current,
-    next,
-    mutate,
-    markNoticeRead,
-    markAnnouncementsRead,
+    notifications.popoverOpen,
+    notifications.activeTab,
+    notifications.selectedKey,
+    notifications.loading,
   ])
 
   return (
-    <AnnouncementDetailModal
-      open={current !== null}
-      onOpenChange={(open) => {
-        if (!open) setCurrent(null)
-      }}
-      announcement={current}
-    />
+    <Dialog
+      open={notifications.popoverOpen}
+      onOpenChange={notifications.setPopoverOpen}
+      title={
+        <>
+          <IconBadge tone='primary' size='sm'>
+            <Bell />
+          </IconBadge>
+          {t('System Announcements')}
+        </>
+      }
+      description={t('Latest platform updates and notices')}
+      titleClassName='flex items-center gap-2.5 font-semibold'
+      headerClassName='border-b pb-4 pr-8'
+      contentClassName='overflow-hidden sm:max-w-4xl'
+      bodyClassName='py-0'
+      footerClassName='bg-muted/30 flex-row flex-wrap items-center justify-end border-t sm:justify-end'
+      footer={
+        <>
+          {notifications.readError && (
+            <div
+              role='alert'
+              className='text-destructive flex min-w-0 flex-1 items-center gap-2 text-xs'
+            >
+              <span>{t('Unable to sync read status. Please retry.')}</span>
+              <Button
+                variant='ghost'
+                size='sm'
+                onClick={notifications.retryRead}
+                disabled={notifications.markingRead}
+              >
+                {t('Retry')}
+              </Button>
+            </div>
+          )}
+          <Button
+            variant='outline'
+            className='shrink-0'
+            onClick={notifications.closeToday}
+          >
+            {t('Close Today')}
+          </Button>
+          <Button
+            className='min-w-24 shrink-0'
+            onClick={notifications.closePopover}
+          >
+            {t('Close')}
+          </Button>
+        </>
+      }
+    >
+      <Tabs
+        value={notifications.activeTab}
+        onValueChange={(value) => {
+          if (value === 'notice' || value === 'announcements') {
+            notifications.setActiveTab(value)
+          }
+        }}
+      >
+        <TabsList className='mb-2 h-9 w-full rounded-full'>
+          <TabsTrigger value='notice' className='gap-2 rounded-full px-4'>
+            <Bell className='size-4' />
+            {t('Notice')}
+          </TabsTrigger>
+          <TabsTrigger
+            value='announcements'
+            className='gap-2 rounded-full px-4'
+          >
+            <Megaphone className='size-4' />
+            {t('System Announcements')}
+          </TabsTrigger>
+        </TabsList>
+        <ScrollArea className='h-[min(52dvh,32rem)] pr-3'>
+          {notifications.loading && <LoadingState />}
+          {!notifications.loading && notifications.contentError && (
+            <ErrorState
+              title={t('Loading failed')}
+              onRetry={notifications.refetchContent}
+            />
+          )}
+          {!notifications.loading && !notifications.contentError && (
+            <>
+              <TabsContent value='notice' className='mt-0 py-3'>
+                {notifications.notice ? (
+                  <RichContent
+                    breaks
+                    content={notifications.notice}
+                    className='text-sm leading-7 break-words'
+                  />
+                ) : (
+                  <EmptyState
+                    icon={Bell}
+                    title={t('No announcements at this time')}
+                  />
+                )}
+              </TabsContent>
+              <TabsContent value='announcements' className='mt-0'>
+                {!notifications.announcements.length && (
+                  <EmptyState
+                    icon={Megaphone}
+                    title={t('No system announcements')}
+                  />
+                )}
+                {notifications.announcements.map((item) => {
+                  const date = new Date(item.publishDate)
+                  return (
+                    <article
+                      key={item.key}
+                      id={`announcement-${item.key}`}
+                      ref={
+                        item.key === notifications.selectedKey
+                          ? selectedArticle
+                          : undefined
+                      }
+                      className='border-border/60 space-y-3 border-b py-5 last:border-0'
+                    >
+                      <div className='flex items-start gap-3'>
+                        <span
+                          className={cn(
+                            'mt-2 size-2 shrink-0 rounded-full',
+                            getAnnouncementColorClass(item.type)
+                          )}
+                        />
+                        <div className='min-w-0 flex-1 space-y-3'>
+                          {item.title && (
+                            <h3 className='font-semibold'>{item.title}</h3>
+                          )}
+                          {Number.isFinite(date.getTime()) && (
+                            <time
+                              dateTime={item.publishDate}
+                              className='text-muted-foreground block text-xs'
+                            >
+                              {formatDateTimeObject(date)}
+                            </time>
+                          )}
+                          <RichContent
+                            breaks
+                            content={item.content}
+                            className='text-sm leading-7 break-words'
+                          />
+                          {item.extra && (
+                            <RichContent
+                              breaks
+                              content={item.extra}
+                              className='text-muted-foreground text-sm leading-7 break-words'
+                            />
+                          )}
+                        </div>
+                      </div>
+                    </article>
+                  )
+                })}
+              </TabsContent>
+            </>
+          )}
+        </ScrollArea>
+      </Tabs>
+    </Dialog>
   )
 }

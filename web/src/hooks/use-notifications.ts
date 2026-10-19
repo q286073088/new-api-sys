@@ -16,13 +16,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
-import { useState, useMemo } from 'react'
+import {
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
-import { getNotice } from '@/lib/api'
+import { api, getNotice } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
-import { useNotificationStore } from '@/stores/notification-store'
+import { useAuthStore } from '@/stores/auth-store'
+import {
+  EMPTY_NOTIFICATION_SESSION,
+  useNotificationStore,
+  type NotificationTab,
+} from '@/stores/notification-store'
 
 function hashString(input: string): string {
   let hash = 0
@@ -59,130 +69,186 @@ export function getAnnouncementKey(item: Record<string, unknown>): string {
   return `hash:${hashString(fingerprint)}`
 }
 
-/**
- * Hook to manage notifications (Notice + Announcements)
- * Provides unread counts and read status management
- */
-export function useNotifications() {
-  const [popoverOpen, setPopoverOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState<'notice' | 'announcements'>(
-    'notice'
-  )
+export interface NotificationAnnouncement {
+  key: string
+  content: string
+  extra: string
+  title: string
+  type: string
+  publishDate: string
+}
 
-  // Fetch Notice from API
-  const {
-    data: noticeResponse,
-    isLoading: noticeLoading,
-    refetch: refetchNotice,
-  } = useQuery({
+/** Shared data/cache and account-scoped UI state; only the header renders a dialog. */
+export function useNotifications() {
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const account = userId ? String(userId) : 'anonymous'
+  const session = useNotificationStore(
+    (state) => state.sessions[account] ?? EMPTY_NOTIFICATION_SESSION
+  )
+  const closedUntilDate = useNotificationStore(
+    (state) => state.closedUntilByAccount[account]
+  )
+  const openCenter = useNotificationStore((state) => state.openCenter)
+  const closeCenter = useNotificationStore((state) => state.closeCenter)
+  const setActiveTab = useNotificationStore((state) => state.setActiveTab)
+  const rememberPresented = useNotificationStore(
+    (state) => state.rememberPresented
+  )
+  const markGuestRead = useNotificationStore((state) => state.markGuestRead)
+  const queryClient = useQueryClient()
+  const noticeQuery = useQuery({
     queryKey: ['notice'],
     queryFn: async () => requireServerSuccess(await getNotice()),
-    staleTime: 1000 * 60 * 5, // 5 minutes
+    staleTime: 1000 * 60 * 5,
   })
-
-  // Fetch Announcements from status
-  const { status, loading: statusLoading } = useStatus()
-  const announcementsEnabled = status?.announcements_enabled ?? false
-  const announcements = useMemo<Record<string, unknown>[]>(() => {
-    if (!announcementsEnabled) return []
-    return (status?.announcements || []) as Record<string, unknown>[]
-  }, [announcementsEnabled, status?.announcements])
-
-  // Notification store
-  const {
-    lastReadNotice,
-    markNoticeRead,
-    markAnnouncementsRead,
-    readAnnouncementKeys,
-  } = useNotificationStore()
-
-  // Extract notice content
-  const noticeContent = noticeResponse?.success
-    ? (noticeResponse.data || '').trim()
+  const { status, loading: statusLoading, error: statusError } = useStatus()
+  const announcements = useMemo<NotificationAnnouncement[]>(() => {
+    if (status?.announcements_enabled === false) return []
+    const items = (status?.announcements ?? []) as Record<string, unknown>[]
+    const unique = new Map<string, NotificationAnnouncement>()
+    for (const item of items) {
+      if (typeof item.content !== 'string' || !item.content.trim()) continue
+      const key = getAnnouncementKey(item)
+      unique.set(key, {
+        key,
+        content: item.content,
+        extra: typeof item.extra === 'string' ? item.extra : '',
+        title: typeof item.title === 'string' ? item.title : '',
+        type: typeof item.type === 'string' ? item.type : '',
+        publishDate:
+          typeof item.publishDate === 'string' ? item.publishDate : '',
+      })
+    }
+    return [...unique.values()].sort((a, b) => {
+      const aTime = Date.parse(a.publishDate)
+      const bTime = Date.parse(b.publishDate)
+      const dateOrder =
+        (Number.isFinite(bTime) ? bTime : -Infinity) -
+        (Number.isFinite(aTime) ? aTime : -Infinity)
+      if (dateOrder && !Number.isNaN(dateOrder)) return dateOrder
+      const aId = a.key.startsWith('id:') ? Number(a.key.slice(3)) : Number.NaN
+      const bId = b.key.startsWith('id:') ? Number(b.key.slice(3)) : Number.NaN
+      const idOrder =
+        (Number.isFinite(bId) ? bId : -Infinity) -
+        (Number.isFinite(aId) ? aId : -Infinity)
+      if (idOrder && !Number.isNaN(idOrder)) return idOrder
+      // Content keys break equal-date/equal-ID ties independently of input order.
+      return a.key < b.key ? -1 : Number(a.key > b.key)
+    })
+  }, [status?.announcements, status?.announcements_enabled])
+  const notice = (noticeQuery.data?.data ?? '').trim()
+  const noticeKey = notice
+    ? `notice:${getAnnouncementKey({ content: notice })}`
     : ''
-
-  // Calculate unread counts
-  const unreadCounts = useMemo(() => {
-    const noticeUnread =
-      noticeContent && noticeContent !== lastReadNotice ? 1 : 0
-
-    const announcementsUnread = announcements.filter(
-      (item: Record<string, unknown>) => {
-        const key = getAnnouncementKey(item)
-        return !readAnnouncementKeys.includes(key)
+  const views = useQuery({
+    queryKey: ['announcement-views', userId],
+    enabled: Boolean(userId),
+    queryFn: async ({ signal }) =>
+      requireServerSuccess(
+        (
+          await api.get<{ success: boolean; data: string[] }>(
+            '/api/user/self/announcement-views',
+            { signal }
+          )
+        ).data
+      ).data,
+    staleTime: 60_000,
+    meta: { errorToast: false },
+  })
+  const readSet = useMemo(
+    () => new Set(userId ? (views.data ?? []) : session.guestReadKeys),
+    [userId, views.data, session.guestReadKeys]
+  )
+  const unreadNoticeKeys =
+    noticeKey && !readSet.has(noticeKey) ? [noticeKey] : []
+  const unreadAnnouncementKeys = announcements
+    .filter((item) => !readSet.has(item.key))
+    .map((item) => item.key)
+  const markingRead =
+    useIsMutating({ mutationKey: ['announcement-views', userId] }) > 0
+  const markViewed = useMutation({
+    mutationKey: ['announcement-views', userId],
+    mutationFn: async (request: {
+      userId: number
+      keys: string[]
+      tab: NotificationTab
+    }) => {
+      const queryKey = ['announcement-views', request.userId]
+      await queryClient.cancelQueries({ queryKey })
+      // Match the server's bounded batch size. Successful chunks remain read if
+      // a later chunk fails; failed keys are never optimistically acknowledged.
+      for (let start = 0; start < request.keys.length; start += 256) {
+        if (useAuthStore.getState().auth.user?.id !== request.userId) {
+          throw new Error('Account changed')
+        }
+        const keys = request.keys.slice(start, start + 256)
+        requireServerSuccess(
+          (await api.post('/api/user/self/announcement-views', { keys })).data
+        )
+        queryClient.setQueryData<string[]>(queryKey, (previous = []) => [
+          ...new Set([...previous, ...keys]),
+        ])
       }
-    ).length
-
-    return {
-      notice: noticeUnread,
-      announcements: announcementsUnread,
-      total: noticeUnread + announcementsUnread,
-    }
-  }, [noticeContent, lastReadNotice, announcements, readAnnouncementKeys])
-
-  const markAnnouncementsAsRead = () => {
-    if (announcements.length > 0) {
-      const allKeys = announcements.map((item: Record<string, unknown>) =>
-        getAnnouncementKey(item)
-      )
-      markAnnouncementsRead(allKeys)
-    }
-  }
-
-  // Handle popover open
-  const handleOpenPopover = (tab?: 'notice' | 'announcements') => {
-    const nextTab = tab || activeTab
-
-    // Mark currently visible content as read when opening the notification center
-    if (noticeContent) {
-      markNoticeRead(noticeContent)
-    }
-    if (nextTab === 'announcements') {
-      markAnnouncementsAsRead()
-    }
-
-    setActiveTab(nextTab)
-    setPopoverOpen(true)
-  }
-
-  const handlePopoverOpenChange = (open: boolean) => {
-    if (open) {
-      handleOpenPopover(activeTab)
+    },
+    retry: false,
+    meta: { errorToast: false },
+  })
+  const unreadKeys =
+    session.activeTab === 'notice' ? unreadNoticeKeys : unreadAnnouncementKeys
+  const markingCurrentTab =
+    markViewed.variables?.userId === userId &&
+    markViewed.variables?.tab === session.activeTab
+  const markVisibleRead = () => {
+    if (!unreadKeys.length) return
+    if (!userId) {
+      markGuestRead(unreadKeys)
       return
     }
-
-    setPopoverOpen(false)
-  }
-
-  // Handle tab change - mark announcements as read when switching to that tab
-  const handleTabChange = (tab: 'notice' | 'announcements') => {
-    setActiveTab(tab)
-
-    if (tab === 'announcements') {
-      markAnnouncementsAsRead()
-    }
+    if (!views.isSuccess || markingRead) return
+    markViewed.mutate({ userId, keys: unreadKeys, tab: session.activeTab })
   }
 
   return {
-    // Data
-    notice: noticeContent,
+    account,
+    userId,
+    notice,
+    noticeKey,
     announcements,
-    loading: noticeLoading || statusLoading,
-
-    // Unread counts
-    unreadCount: unreadCounts.total,
-    unreadNoticeCount: unreadCounts.notice,
-    unreadAnnouncementsCount: unreadCounts.announcements,
-
-    // Popover state
-    popoverOpen,
-    setPopoverOpen: handlePopoverOpenChange,
-    activeTab,
-    setActiveTab: handleTabChange,
-
-    // Actions
-    openPopover: handleOpenPopover,
-    closePopover: () => setPopoverOpen(false),
-    refetchNotice,
+    loading: noticeQuery.isLoading || statusLoading,
+    contentError: noticeQuery.isError || Boolean(statusError),
+    unreadCount: unreadNoticeKeys.length + unreadAnnouncementKeys.length,
+    unreadNoticeCount: unreadNoticeKeys.length,
+    unreadAnnouncementsCount: unreadAnnouncementKeys.length,
+    unreadKeys,
+    readSet,
+    viewsReady: !userId || views.isSuccess,
+    readError: views.isError || (markingCurrentTab && markViewed.isError),
+    markingRead,
+    popoverOpen: session.open,
+    activeTab: session.activeTab,
+    selectedKey: session.selectedKey,
+    presentedKeys: session.presentedKeys,
+    closedUntilDate,
+    openPopover: (tab?: NotificationTab, key?: string) =>
+      openCenter(account, tab, key),
+    closePopover: () => closeCenter(account),
+    setPopoverOpen: (open: boolean) => {
+      if (open) openCenter(account)
+      else closeCenter(account)
+    },
+    setActiveTab: (tab: NotificationTab) => setActiveTab(account, tab),
+    closeToday: () => closeCenter(account, new Date().toDateString()),
+    rememberPresented: (keys: string[]) => rememberPresented(account, keys),
+    markVisibleRead,
+    retryRead: () => {
+      if (views.isError) void views.refetch()
+      else markVisibleRead()
+    },
+    refetchContent: () => {
+      void noticeQuery.refetch()
+      void queryClient.invalidateQueries({ queryKey: ['status'] })
+    },
   }
 }
+
+export type Notifications = ReturnType<typeof useNotifications>

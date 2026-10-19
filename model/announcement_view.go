@@ -22,8 +22,14 @@ func GetAnnouncementViews(ctx context.Context, userID int) ([]string, error) {
 	return keys, err
 }
 
-func MarkAnnouncementViewed(ctx context.Context, userID int, key string) error {
-	return DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&AnnouncementView{
-		UserID: userID, Key: key, CreatedAt: common.GetTimestamp(),
-	}).Error
+func MarkAnnouncementViewed(ctx context.Context, userID int, keys ...string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	views := make([]AnnouncementView, 0, len(keys))
+	now := common.GetTimestamp()
+	for _, key := range keys {
+		views = append(views, AnnouncementView{UserID: userID, Key: key, CreatedAt: now})
+	}
+	return DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&views).Error
 }

@@ -6692,6 +6692,7 @@
     "Unable to retrieve the selected API key.": "選択した API キーを取得できません。",
     "Unable to review invoice": "請求書を確認できません",
     "Unable to submit invoice application": "申請を送信できません",
+    "Unable to sync read status. Please retry.": "既読状態を同期できません。再試行してください。",
     "Unable to verify synchronization": "同期状態を確認できません",
     "Unauthorized": "未認証",
     "Unauthorized Access": "不正アクセス",

@@ -6692,6 +6692,7 @@
     "Unable to retrieve the selected API key.": "無法取得所選 API 金鑰。",
     "Unable to review invoice": "無法審核發票",
     "Unable to submit invoice application": "無法提交開票申請",
+    "Unable to sync read status. Please retry.": "無法同步已讀狀態，請重試。",
     "Unable to verify synchronization": "無法確認同步狀態",
     "Unauthorized": "未經授權",
     "Unauthorized Access": "未經授權的存取",

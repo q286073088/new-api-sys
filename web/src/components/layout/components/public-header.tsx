@@ -20,8 +20,9 @@ import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Dialog } from '@/components/dialog'
+import { ConsoleAnnouncementDialog } from '@/components/console-announcement-dialog'
 import { CustomerServiceDialog } from '@/components/customer-service-dialog'
+import { Dialog } from '@/components/dialog'
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { NotificationPopover } from '@/components/notification-popover'
 import { ProfileDropdown } from '@/components/profile-dropdown'
@@ -295,11 +296,6 @@ export function PublicHeader(props: PublicHeaderProps) {
                   open={notifications.popoverOpen}
                   onOpenChange={notifications.setPopoverOpen}
                   unreadCount={notifications.unreadCount}
-                  activeTab={notifications.activeTab}
-                  onTabChange={notifications.setActiveTab}
-                  notice={notifications.notice}
-                  announcements={notifications.announcements}
-                  loading={notifications.loading}
                 />
               )}
               <CustomerServiceDialog />
@@ -431,6 +427,9 @@ export function PublicHeader(props: PublicHeaderProps) {
         </div>
       </div>
 
+      {showNotifications && (
+        <ConsoleAnnouncementDialog notifications={notifications} />
+      )}
       <Dialog
         open={!!authPromptTarget}
         onOpenChange={(open) => {
