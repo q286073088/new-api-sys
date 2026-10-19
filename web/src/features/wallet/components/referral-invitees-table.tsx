@@ -135,7 +135,7 @@ export function ReferralInviteesTable() {
   const sources = query.data?.sources ?? (source === undefined ? [] : [source])
   const sourceOptions = [
     { value: 'all', label: t('All channels') },
-    ...sources.map((value) => ({
+    ...[...new Set(['', ...sources])].map((value) => ({
       value: `source:${value}`,
       label: value || t('Untagged'),
     })),

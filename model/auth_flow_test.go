@@ -26,14 +26,21 @@ func TestAuthFlowIsBoundAndConsumedOnce(t *testing.T) {
 	require.NotEmpty(t, token)
 	assert.NotEqual(t, token, created.TokenHash)
 
-	_, err = ConsumeAuthFlow(token, AuthFlowMatch{
-		Purpose:   AuthFlowPurposeOAuth,
-		Provider:  "github",
-		Intent:    AuthFlowIntentBind,
-		UserId:    99,
-		SessionId: "session-a",
-	})
-	assert.ErrorIs(t, err, ErrAuthFlowInvalid)
+	for _, tc := range []struct {
+		name  string
+		match AuthFlowMatch
+	}{
+		{"purpose", AuthFlowMatch{Purpose: AuthFlowPurposeTwoFALogin}},
+		{"provider", AuthFlowMatch{Purpose: AuthFlowPurposeOAuth, Provider: "discord"}},
+		{"intent", AuthFlowMatch{Purpose: AuthFlowPurposeOAuth, Provider: "github", Intent: AuthFlowIntentLogin}},
+		{"account", AuthFlowMatch{Purpose: AuthFlowPurposeOAuth, Provider: "github", Intent: AuthFlowIntentBind, UserId: 99, SessionId: "session-a"}},
+		{"session", AuthFlowMatch{Purpose: AuthFlowPurposeOAuth, Provider: "github", Intent: AuthFlowIntentBind, UserId: 42, SessionId: "session-b"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ConsumeAuthFlow(token, tc.match)
+			assert.ErrorIs(t, err, ErrAuthFlowInvalid)
+		})
+	}
 
 	peeked, err := GetAuthFlow(token, AuthFlowMatch{Purpose: AuthFlowPurposeOAuth, Provider: "github"})
 	require.NoError(t, err)

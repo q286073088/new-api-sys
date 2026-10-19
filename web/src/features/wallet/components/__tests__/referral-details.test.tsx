@@ -118,9 +118,7 @@ beforeEach(() => {
                         params.source === '' ? null : row.invite_source,
                     },
                   ],
-            sources: params.parent_id
-              ? ['', '二级渠道']
-              : ['', '社群', '未使用'],
+            sources: params.parent_id ? ['二级渠道'] : ['社群', '未使用'],
             total: params.parent_id ? 1 : 11,
             page: params.p,
             page_size: 10,
