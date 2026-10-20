@@ -31,10 +31,13 @@ import { DatePicker } from '@/components/date-picker'
 import { Dialog } from '@/components/dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
+import { LoadingState } from '@/components/loading-state'
 import { MultiSelect } from '@/components/multi-select'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import dayjs from '@/lib/dayjs'
@@ -48,6 +51,7 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { getApiKeyDailyUsage } from '../api'
 import type { ApiKeyDailyUsage } from '../types'
+import { ApiKeyUsageChart, type ApiKeyUsageMetric } from './api-key-usage-chart'
 
 const EMPTY_USAGE: ApiKeyDailyUsage[] = []
 
@@ -86,6 +90,8 @@ function ApiKeyUsageContent() {
     return { start: start as Date | undefined, end: end as Date | undefined }
   })
   const [selectedIDs, setSelectedIDs] = useState<string[]>([])
+  const [view, setView] = useState('comparison')
+  const [metric, setMetric] = useState<ApiKeyUsageMetric>('quota')
   const startDate = range.start ? dayjs(range.start).format('YYYY-MM-DD') : ''
   const endDate = range.end ? dayjs(range.end).format('YYYY-MM-DD') : ''
   const start = Date.parse(`${startDate}T00:00:00+08:00`) / 1000
@@ -286,38 +292,85 @@ function ApiKeyUsageContent() {
           {t('Select up to 500 valid API keys.')}
         </p>
       )}
-      {validRange &&
-        validSelection &&
-        (query.isError ? (
-          <ErrorState
-            title={t('Unable to load API key usage. Please try again.')}
-            description={getServerErrorMessage(query.error)}
-            onRetry={() => void query.refetch()}
-          />
-        ) : (
-          <>
-            {!query.isLoading && rows.length === 0 ? (
-              <EmptyState
-                title={t('No API key usage in this date range')}
-                className='min-h-40'
-                bordered
-              />
-            ) : (
-              <DataTableView
-                table={table}
-                isLoading={query.isLoading}
-                tableClassName='min-w-[660px]'
-                tableContainerClassName='max-w-full overflow-x-auto'
-                getColumnClassName={(id) =>
-                  id === 'count' || id === 'token_used' || id === 'quota'
-                    ? 'text-end tabular-nums'
-                    : ''
+      {validRange && validSelection && (
+        <Tabs value={view} onValueChange={(value) => setView(String(value))}>
+          <div className='flex min-w-0 flex-wrap items-center justify-between gap-3'>
+            <TabsList aria-label={t('Usage statistics')}>
+              <TabsTrigger value='comparison'>
+                {t('Usage comparison')}
+              </TabsTrigger>
+              <TabsTrigger value='details'>{t('Daily details')}</TabsTrigger>
+            </TabsList>
+            {view === 'comparison' && (
+              <NativeSelect
+                aria-label={t('Usage metric')}
+                value={metric}
+                onChange={(event) =>
+                  setMetric(event.target.value as ApiKeyUsageMetric)
                 }
-              />
+              >
+                <NativeSelectOption value='quota'>
+                  {t('Quota consumed')}
+                </NativeSelectOption>
+                <NativeSelectOption value='count'>
+                  {t('Requests')}
+                </NativeSelectOption>
+                <NativeSelectOption value='token_used'>
+                  {t('Tokens consumed')}
+                </NativeSelectOption>
+              </NativeSelect>
             )}
-            <DataTablePagination table={table} compact />
-          </>
-        ))}
+          </div>
+          {query.isError ? (
+            <ErrorState
+              title={t('Unable to load API key usage. Please try again.')}
+              description={getServerErrorMessage(query.error)}
+              onRetry={() => void query.refetch()}
+            />
+          ) : (
+            <>
+              <TabsContent value='comparison' className='min-w-0 space-y-2'>
+                <p className='text-muted-foreground text-xs'>
+                  {t('Totals per key for the selected dates.')}
+                </p>
+                {query.isLoading && <LoadingState />}
+                {!query.isLoading && rows.length === 0 && (
+                  <EmptyState
+                    title={t('No API key usage in this date range')}
+                    className='min-h-40'
+                    bordered
+                  />
+                )}
+                {!query.isLoading && rows.length > 0 && (
+                  <ApiKeyUsageChart rows={rows} metric={metric} />
+                )}
+              </TabsContent>
+              <TabsContent value='details' className='min-w-0 space-y-3'>
+                {!query.isLoading && rows.length === 0 ? (
+                  <EmptyState
+                    title={t('No API key usage in this date range')}
+                    className='min-h-40'
+                    bordered
+                  />
+                ) : (
+                  <DataTableView
+                    table={table}
+                    isLoading={query.isLoading}
+                    tableClassName='min-w-[660px]'
+                    tableContainerClassName='max-w-full overflow-x-auto'
+                    getColumnClassName={(id) =>
+                      id === 'count' || id === 'token_used' || id === 'quota'
+                        ? 'text-end tabular-nums'
+                        : ''
+                    }
+                  />
+                )}
+                <DataTablePagination table={table} compact />
+              </TabsContent>
+            </>
+          )}
+        </Tabs>
+      )}
     </div>
   )
 }

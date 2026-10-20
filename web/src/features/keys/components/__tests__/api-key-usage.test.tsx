@@ -111,8 +111,14 @@ function renderUsage(open = true) {
   )
 }
 
-it('loads seven Shanghai dates including today and shows the three metrics, zero-cost requests and deleted keys', async () => {
+it('loads seven Shanghai dates including today and shows the three metrics, zero-cost requests and deleted keys in daily details', async () => {
+  const user = userEvent.setup()
   renderUsage()
+  expect(screen.getByRole('tab', { name: 'Usage comparison' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
+  await user.click(screen.getByRole('tab', { name: 'Daily details' }))
   await screen.findByText('Employee A #11')
   expect(api.get).toHaveBeenCalledWith('/api/data/token/daily-usage', {
     params: {
@@ -140,6 +146,7 @@ it('loads seven Shanghai dates including today and shows the three metrics, zero
 it('keeps all active key options available when selecting multiple keys and clearing the filter', async () => {
   const user = userEvent.setup()
   renderUsage()
+  await user.click(screen.getByRole('tab', { name: 'Daily details' }))
   await screen.findByText('Employee A #11')
   const selector = screen.getByRole('combobox', { name: 'API Keys' })
   await user.click(selector)
@@ -189,7 +196,7 @@ it('does not request data while closed and refreshes only on user action while o
       <ApiKeyUsageDialog open onOpenChange={() => undefined} />
     </QueryClientProvider>
   )
-  await screen.findByText('Employee A #11')
+  await screen.findByRole('figure', { name: 'Usage comparison' })
   expect(api.get).toHaveBeenCalledTimes(1)
   await act(async () => {
     window.dispatchEvent(new Event('focus'))
@@ -210,7 +217,7 @@ it('shows existing data with a collection-paused notice', async () => {
     },
   })
   renderUsage()
-  await screen.findByText('Employee A #11')
+  await screen.findByRole('figure', { name: 'Usage comparison' })
   expect(
     screen.getByText(
       'Usage collection is paused. Previously collected data is still available.'
@@ -219,7 +226,8 @@ it('shows existing data with a collection-paused notice', async () => {
   expect(screen.getByText(/Updates every 10 minutes/)).toBeInTheDocument()
 })
 
-it('shows an empty state for a date range without usage', async () => {
+it('shows an empty state in both views for a date range without usage', async () => {
+  const user = userEvent.setup()
   vi.mocked(api.get).mockResolvedValue({
     data: {
       success: true,
@@ -231,7 +239,13 @@ it('shows an empty state for a date range without usage', async () => {
   renderUsage()
   await screen.findByText('No API key usage in this date range')
   expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  expect(screen.queryByRole('figure')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('tab', { name: 'Daily details' }))
+  expect(
+    screen.getByText('No API key usage in this date range')
+  ).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Go to next page' })).toBeDisabled()
+  expect(api.get).toHaveBeenCalledTimes(1)
 })
 
 it('rejects failed business responses and retries from the error state', async () => {
@@ -243,10 +257,10 @@ it('rejects failed business responses and retries from the error state', async (
   await screen.findByRole('button', { name: 'Retry' })
   expect(screen.queryByRole('table')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Retry' }))
-  await screen.findByText('Employee A #11')
+  await screen.findByRole('figure', { name: 'Usage comparison' })
 })
 
-it('paginates key-day rows with the shared controls', async () => {
+it('paginates key comparisons and daily details with the shared controls', async () => {
   const user = userEvent.setup()
   vi.mocked(api.get).mockResolvedValue({
     data: {
@@ -261,6 +275,13 @@ it('paginates key-day rows with the shared controls', async () => {
     },
   })
   renderUsage()
+  await screen.findByRole('figure', { name: 'Usage comparison' })
+  expect(screen.getByText('Key 1 #1: $2')).toBeInTheDocument()
+  expect(screen.queryByText('Key 9 #9: $2')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  expect(screen.getByText('Key 9 #9: $2')).toBeInTheDocument()
+  expect(screen.queryByText('Key 1 #1: $2')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('tab', { name: 'Daily details' }))
   await screen.findByText('Key 1 #1')
   expect(screen.queryByText('Key 21 #21')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Go to next page' }))
@@ -271,7 +292,7 @@ it('paginates key-day rows with the shared controls', async () => {
 it('uses the shared date picker to change the range and blocks ranges over 31 days', async () => {
   const user = userEvent.setup()
   renderUsage()
-  await screen.findByText('Employee A #11')
+  await screen.findByRole('figure', { name: 'Usage comparison' })
   await user.click(screen.getByRole('button', { name: 'Start Date' }))
   await user.click(
     await screen.findByRole('button', { name: /October 13th, 2026/ })
@@ -305,7 +326,12 @@ it('uses the shared date picker to change the range and blocks ranges over 31 da
 it('updates numbers and calendar localization when the interface language changes', async () => {
   const user = userEvent.setup()
   renderUsage()
-  await screen.findByText('25,000')
+  await screen.findByRole('figure', { name: 'Usage comparison' })
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Usage metric' }),
+    'token_used'
+  )
+  expect(screen.getByText('Employee A #11: 25,000')).toBeInTheDocument()
   for (const language of [
     'zhCN',
     'zhTW',
@@ -317,7 +343,7 @@ it('updates numbers and calendar localization when the interface language change
     'invalid',
   ]) {
     await act(() => i18next.changeLanguage(language))
-    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getByRole('figure')).toBeInTheDocument()
     expect(screen.queryByText('Invalid Date')).not.toBeInTheDocument()
     if (language === 'zhCN' || language === 'zhTW') {
       await user.click(
@@ -328,7 +354,61 @@ it('updates numbers and calendar localization when the interface language change
     }
   }
   await act(() => i18next.changeLanguage('fr'))
+  expect(screen.getByText(/Employee A #11: 25\s000/u)).toBeInTheDocument()
+  await user.click(
+    screen.getByRole('tab', { name: i18next.t('Daily details') })
+  )
   expect(
     within(screen.getByRole('table')).getByText(/25\s000/u)
   ).toBeInTheDocument()
+})
+
+it('defaults to totals per key and preserves the chosen metric and data when switching views', async () => {
+  const user = userEvent.setup()
+  vi.mocked(api.get).mockResolvedValue({
+    data: {
+      success: true,
+      data: [
+        ...usage,
+        {
+          ...usage[0],
+          date: '2026-10-19',
+          count: 100,
+          token_used: 200,
+          quota: 500000,
+        },
+      ],
+      collection_enabled: true,
+      update_interval_minutes: 5,
+    },
+  })
+  renderUsage()
+  const chart = await screen.findByRole('figure', { name: 'Usage comparison' })
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  expect(
+    within(chart)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+  ).toEqual(['Employee A #11: $3', 'Deleted Key #13: $1', 'Employee B #12: $0'])
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Usage metric' }),
+    'count'
+  )
+  expect(screen.getByText('Employee A #11: 1,334')).toBeInTheDocument()
+  expect(screen.getByText('Employee B #12: 1')).toBeInTheDocument()
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Usage metric' }),
+    'token_used'
+  )
+  expect(screen.getByText('Employee A #11: 25,200')).toBeInTheDocument()
+  await user.click(screen.getByRole('tab', { name: 'Daily details' }))
+  expect(screen.getByRole('table')).toBeInTheDocument()
+  expect(screen.getAllByRole('row')).toHaveLength(5)
+  expect(screen.queryByRole('figure')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('tab', { name: 'Usage comparison' }))
+  expect(screen.getByRole('combobox', { name: 'Usage metric' })).toHaveValue(
+    'token_used'
+  )
+  expect(screen.getByText('Employee A #11: 25,200')).toBeInTheDocument()
+  expect(api.get).toHaveBeenCalledTimes(1)
 })
