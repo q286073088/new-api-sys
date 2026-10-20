@@ -39,9 +39,12 @@ import {
 } from '../../constants'
 import { CHANNEL_TYPE_ADVANCED_CUSTOM } from '../../lib/advanced-custom'
 import {
+  buildSettingJSON,
   CHANNEL_FORM_DEFAULT_VALUES,
+  transformChannelToFormDefaults,
   type ChannelFormValues,
 } from '../../lib/channel-form'
+import { channelSchema } from '../../types'
 import { ChannelQuickOptions } from '../channel-quick-options'
 import type { PassthroughKind } from '../dialogs/passthrough-warning-dialog'
 
@@ -51,6 +54,7 @@ type HarnessProps = {
   values?: Partial<ChannelFormValues>
   confirm: (kind: PassthroughKind) => Promise<boolean>
   onSave?: (values: ChannelFormValues) => void
+  sensitiveLocked?: boolean
 }
 
 function QuickOptionsHarness(props: HarnessProps) {
@@ -80,7 +84,7 @@ function QuickOptionsHarness(props: HarnessProps) {
           >
             <ChannelQuickOptions
               channelType={channelType}
-              sensitiveLocked={false}
+              sensitiveLocked={props.sensitiveLocked ?? false}
               disabled={false}
               layout={props.layout}
               confirmEnablePassthrough={props.confirm}
@@ -95,6 +99,84 @@ function QuickOptionsHarness(props: HarnessProps) {
 
 const HEADERS_SWITCH = { name: 'Pass Through Request Headers' }
 const BODY_SWITCH = { name: 'Pass Through Body' }
+
+describe('streaming-only quick option', () => {
+  test.each(['stacked', 'inline'] as const)(
+    '%s switch saves enabled and disabled without changing request overrides',
+    async (layout) => {
+      const user = userEvent.setup()
+      const saved: ChannelFormValues[] = []
+      render(
+        <QuickOptionsHarness
+          layout={layout}
+          values={{ param_override: '{"temperature":0.5}' }}
+          confirm={() => Promise.resolve(true)}
+          onSave={(values) => saved.push(values)}
+        />
+      )
+      const toggle = screen.getByRole('switch', {
+        name: 'Streaming requests only',
+      })
+      expect(toggle).not.toBeChecked()
+      await user.click(toggle)
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(saved).toHaveLength(1))
+      expect(JSON.parse(buildSettingJSON(saved[0])).stream_only).toBe(true)
+      expect(saved[0].param_override).toBe('{"temperature":0.5}')
+      toggle.focus()
+      await user.keyboard(' ')
+      await user.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() => expect(saved).toHaveLength(2))
+      expect(JSON.parse(buildSettingJSON(saved[1])).stream_only).toBeUndefined()
+    }
+  )
+
+  test.each([undefined, false, true])(
+    'editing preserves the stored setting %s',
+    (enabled) => {
+      const channel = channelSchema.parse({
+        id: 1,
+        name: 'Test',
+        key: '',
+        type: 1,
+        status: 1,
+        created_time: 0,
+        test_time: 0,
+        response_time: 0,
+        balance_updated_time: 0,
+        setting: JSON.stringify({ stream_only: enabled }),
+      })
+      const values = transformChannelToFormDefaults(channel)
+      expect(values.stream_only).toBe(enabled === true)
+      render(
+        <QuickOptionsHarness
+          values={values}
+          confirm={() => Promise.resolve(true)}
+        />
+      )
+      expect(
+        screen.getByRole('switch', { name: 'Streaming requests only' })
+      ).toHaveAttribute('aria-checked', String(enabled === true))
+    }
+  )
+
+  test('locked settings prevent changing stream-only routing', async () => {
+    const user = userEvent.setup()
+    render(
+      <QuickOptionsHarness
+        sensitiveLocked
+        values={{ stream_only: true }}
+        confirm={() => Promise.resolve(true)}
+      />
+    )
+    const toggle = screen.getByRole('switch', {
+      name: 'Streaming requests only',
+    })
+    expect(toggle).toHaveAttribute('aria-disabled', 'true')
+    await user.click(toggle)
+    expect(toggle).toBeChecked()
+  })
+})
 
 beforeEach(() => {
   vi.spyOn(api, 'get').mockResolvedValue({

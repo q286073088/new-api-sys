@@ -10,6 +10,7 @@ import (
 
 var filterEvalOrder = []dto.ChannelFilterKind{
 	dto.FilterRequestPath,
+	dto.FilterNonStreaming,
 	dto.FilterTaskPluginIdentity,
 	dto.FilterResponsesWebSocket,
 }
@@ -101,6 +102,8 @@ func candidatePassesKindFilters(ch *Channel, exists bool, modelName string, kind
 
 func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilter) bool {
 	switch filter.Kind {
+	case dto.FilterNonStreaming:
+		return !ch.GetSetting().StreamOnly
 	case dto.FilterRequestPath:
 		if filter.RequestPath == "" {
 			return true

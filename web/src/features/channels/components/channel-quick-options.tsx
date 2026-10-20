@@ -69,22 +69,30 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
   const id = useId()
   const formContext = useFormContext<ChannelFormValues>()
   const form = props.form ?? formContext
-  const [passthrough, headerOverride, autoBan, modelCheck, websocket] =
-    useWatch({
-      control: form.control,
-      name: [
-        'pass_through_body_enabled',
-        'header_override',
-        'auto_ban',
-        'upstream_model_update_check_enabled',
-        'responses_websocket_enabled',
-      ],
-    })
+  const [
+    passthrough,
+    headerOverride,
+    autoBan,
+    modelCheck,
+    websocket,
+    streamOnly,
+  ] = useWatch({
+    control: form.control,
+    name: [
+      'pass_through_body_enabled',
+      'header_override',
+      'auto_ban',
+      'upstream_model_update_check_enabled',
+      'responses_websocket_enabled',
+      'stream_only',
+    ],
+  })
   const sensitiveDisabled = props.sensitiveLocked || props.disabled
   const setOption = (
     name:
       | 'pass_through_body_enabled'
       | 'upstream_model_update_check_enabled'
+      | 'stream_only'
       | 'responses_websocket_enabled',
     value: boolean
   ) => form.setValue(name, value, { shouldDirty: true, shouldValidate: true })
@@ -100,6 +108,16 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
 
   const options: QuickOption[] = []
   if (props.channelType !== CHANNEL_TYPE_TASK_PLUGIN) {
+    options.push({
+      key: 'stream-only',
+      label: t('Streaming requests only'),
+      description: t(
+        'Skip this channel for non-streaming chat, Responses, Claude Messages and Gemini content generation requests'
+      ),
+      checked: streamOnly === true,
+      onCheckedChange: (value) => setOption('stream_only', value),
+      disabled: sensitiveDisabled,
+    })
     options.push({
       key: 'passthrough',
       label: t('Pass Through Body'),

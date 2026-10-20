@@ -47,6 +47,13 @@ func Distribute() func(c *gin.Context) {
 		})
 		service.AppendTaskPluginIdentityFilter(c, c.GetString("expected_task_plugin_key"))
 		modelRequest, shouldSelectChannel, err := getModelRequest(c)
+		if err == nil {
+			var nonStreaming bool
+			nonStreaming, err = requestRequiresNonStreamingChannel(c)
+			if nonStreaming && err == nil {
+				constraints.AddFilter(taskdto.ChannelFilter{Kind: taskdto.FilterNonStreaming})
+			}
+		}
 		common.MarkRequestPhase(c.Request.Context(), "model_request_parsed")
 		if err != nil {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, i18n.T(c, i18n.MsgDistributorInvalidRequest, map[string]any{"Error": err.Error()}))
@@ -130,6 +137,31 @@ func Distribute() func(c *gin.Context) {
 		if channel != nil && c.Writer != nil && c.Writer.Status() < http.StatusBadRequest {
 			service.RecordChannelAffinity(c, channel.Id)
 		}
+	}
+}
+
+// requestRequiresNonStreamingChannel scopes the capability check to text
+// generation endpoints. Other APIs and WebSocket connections remain unaffected.
+// Read the reusable body without changing the client's stream parameter.
+func requestRequiresNonStreamingChannel(c *gin.Context) (bool, error) {
+	if c.Request.Method != http.MethodPost {
+		return false, nil
+	}
+	path := c.Request.URL.Path
+	if strings.HasPrefix(path, "/v1beta/models/") || strings.HasPrefix(path, "/v1/models/") {
+		return strings.HasSuffix(path, ":generateContent"), nil
+	}
+	switch path {
+	case "/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/pg/chat/completions":
+		var request struct {
+			Stream bool `json:"stream"`
+		}
+		if err := common.UnmarshalBodyReusable(c, &request); err != nil {
+			return false, err
+		}
+		return !request.Stream, nil
+	default:
+		return false, nil
 	}
 }
 

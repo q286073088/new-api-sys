@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -192,7 +193,7 @@ func GetChannel(
 
 // filterAbilitiesByConstraints applies the same ChannelSatisfiesFilters
 // predicate used by the memory-cache path. A failed channel lookup fails
-// closed when a task-plugin identity is required and fails open otherwise.
+// closed when a task-plugin identity or non-streaming capability is required.
 func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters []dto.ChannelFilter) []Ability {
 	// Apply the local exclusion before any lookup, including its error fallback.
 	allowed := make([]Ability, 0, len(abilities))
@@ -218,7 +219,9 @@ func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters
 
 	var channels []*Channel
 	if err := DB.Where("id IN ?", channelIds).Find(&channels).Error; err != nil {
-		if identityFilterRequiresKey(filters) {
+		if identityFilterRequiresKey(filters) || slices.ContainsFunc(filters, func(filter dto.ChannelFilter) bool {
+			return filter.Kind == dto.FilterNonStreaming
+		}) {
 			return nil
 		}
 		return abilities

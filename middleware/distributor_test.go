@@ -3,22 +3,207 @@ package middleware
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	filterdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/model_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestRequestRequiresNonStreamingChannel(t *testing.T) {
+	for _, path := range []string{"/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/pg/chat/completions"} {
+		for _, tc := range []struct {
+			body    string
+			want    bool
+			invalid bool
+		}{
+			{`{"model":"text","stream":true}`, false, false},
+			{`{"model":"text","stream":false}`, true, false},
+			{`{"model":"text"}`, true, false},
+			{`{"model":"text","stream":null}`, true, false},
+			{`{"model":"text","stream":"true"}`, false, true},
+		} {
+			t.Run(path+tc.body, func(t *testing.T) {
+				c, _ := gin.CreateTestContext(httptest.NewRecorder())
+				c.Request = httptest.NewRequest(http.MethodPost, path, strings.NewReader(tc.body))
+				c.Request.Header.Set("Content-Type", "application/json")
+				got, err := requestRequiresNonStreamingChannel(c)
+				if tc.invalid {
+					require.Error(t, err)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
+				body, err := io.ReadAll(c.Request.Body)
+				require.NoError(t, err)
+				assert.Equal(t, tc.body, string(body), "routing must preserve the original request")
+			})
+		}
+	}
+	for _, tc := range []struct {
+		method, path string
+		want         bool
+	}{
+		{http.MethodPost, "/v1beta/models/gemini:generateContent", true},
+		{http.MethodPost, "/v1/models/gemini:generateContent", true},
+		{http.MethodPost, "/v1beta/models/gemini:streamGenerateContent", false},
+		{http.MethodPost, "/v1/models/gemini:streamGenerateContent", false},
+		{http.MethodPost, "/v1/models/gemini:embedContent", false},
+		{http.MethodPost, "/v1/embeddings", false},
+		{http.MethodPost, "/v1/images/generations", false},
+		{http.MethodPost, "/v1/responses/compact", false},
+		{http.MethodGet, "/v1/responses", false},
+		{http.MethodGet, "/v1/realtime", false},
+		{http.MethodGet, "/v1/videos/task", false},
+	} {
+		t.Run(tc.method+tc.path, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(tc.method, tc.path, nil)
+			got, err := requestRequiresNonStreamingChannel(c)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestStreamOnlyChannelRoutingMySQL(t *testing.T) {
+	dsn := os.Getenv("STREAM_ONLY_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("STREAM_ONLY_MYSQL_DSN must point to an empty disposable MySQL database")
+	}
+	originalDB, originalCache, originalMaster := model.DB, common.MemoryCacheEnabled, common.IsMasterNode
+	originalMain, originalLog := common.MainDatabaseType(), common.LogDatabaseType()
+	originalRedis := common.RedisEnabled
+	affinity := operation_setting.GetChannelAffinitySetting()
+	originalAffinity := *affinity
+	t.Cleanup(func() {
+		model.DB, common.MemoryCacheEnabled, common.IsMasterNode = originalDB, originalCache, originalMaster
+		common.SetDatabaseTypes(originalMain, originalLog)
+		common.RedisEnabled = originalRedis
+		*affinity = originalAffinity
+		if originalDB != nil && originalCache && originalDB.Migrator().HasTable(&model.Channel{}) && originalDB.Migrator().HasTable(&model.Ability{}) {
+			model.InitChannelCache()
+		}
+	})
+	t.Setenv("SQL_DSN", dsn)
+	common.IsMasterNode, common.RedisEnabled = false, false
+	require.NoError(t, model.InitDB())
+	db := model.DB
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	require.False(t, db.Migrator().HasTable(&model.Channel{}), "use an empty disposable database")
+	require.False(t, db.Migrator().HasTable(&model.Ability{}), "use an empty disposable database")
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}))
+	t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&model.Ability{}, &model.Channel{})) })
+	var version string
+	require.NoError(t, db.Raw("SELECT VERSION()").Scan(&version).Error)
+	t.Logf("MySQL version: %s", version)
+	require.NoError(t, i18n.Init())
+	*affinity = operation_setting.ChannelAffinitySetting{Enabled: true, DefaultTTLSeconds: 60, MaxEntries: 20, Rules: []operation_setting.ChannelAffinityRule{{
+		Name: "stream-only-test", ModelRegex: []string{"^stream-only-test$"}, SessionMode: "prefer", IncludeRuleName: true,
+		KeySources: []operation_setting.ChannelAffinityKeySource{{Type: "request_header", Key: "X-Test-Session"}},
+	}}}
+	t.Cleanup(func() {
+		_, err := service.ClearChannelAffinityCacheByRuleName("stream-only-test")
+		require.NoError(t, err)
+	})
+	stream := model.Channel{Name: "stream-only-test", Type: constant.ChannelTypeOpenAI, Key: "test", Models: "stream-only-test", Group: "default", Status: common.ChannelStatusEnabled, Priority: common.GetPointer[int64](100)}
+	stream.SetSetting(dto.ChannelSettings{StreamOnly: true})
+	require.NoError(t, stream.ValidateSettings())
+	require.NoError(t, db.Create(&stream).Error)
+	require.NoError(t, stream.AddAbilities(db))
+	regular := model.Channel{Name: "regular-test", Type: constant.ChannelTypeOpenAI, Key: "test", Models: "stream-only-test", Group: "default", Status: common.ChannelStatusEnabled}
+	require.NoError(t, db.Create(&regular).Error)
+	require.NoError(t, regular.AddAbilities(db))
+	var loaded model.Channel
+	require.NoError(t, db.First(&loaded, stream.Id).Error)
+	assert.True(t, loaded.GetSetting().StreamOnly)
+
+	for _, cached := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cache=%t", cached), func(t *testing.T) {
+			common.MemoryCacheEnabled = cached
+			model.InitChannelCache()
+			for _, tc := range []struct {
+				body string
+				want int
+			}{
+				{`{"model":"stream-only-test","stream":true}`, stream.Id},
+				{`{"model":"stream-only-test","stream":false}`, regular.Id},
+				{`{"model":"stream-only-test"}`, regular.Id},
+			} {
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(tc.body))
+				c.Request.Header.Set("Content-Type", "application/json")
+				common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+				Distribute()(c)
+				require.False(t, c.IsAborted(), recorder.Body.String())
+				assert.Equal(t, tc.want, c.GetInt("channel_id"))
+				if tc.want == stream.Id {
+					continue
+				}
+				retry := &service.RetryParam{Ctx: c, TokenGroup: "default", ModelName: "stream-only-test", Retry: common.GetPointer(1)}
+				selected, _, err := service.CacheGetRandomSatisfiedChannel(retry)
+				require.NoError(t, err)
+				require.NotNil(t, selected)
+				assert.Equal(t, regular.Id, selected.Id, "retry must retain the filter")
+				c.Request.Header.Set("X-Test-Session", fmt.Sprintf("%t-%s", cached, tc.body))
+				_, _ = service.GetPreferredChannelByAffinity(c, "stream-only-test", "default")
+				service.RecordChannelAffinity(c, stream.Id)
+				preferred, found := service.GetPreferredChannelByAffinity(c, "stream-only-test", "default")
+				require.True(t, found)
+				require.Equal(t, stream.Id, preferred)
+				retry.SetRetry(0)
+				affinity.Rules[0].SessionMode = "strict"
+				_, _, strictErr := service.SelectChannelForRequest(c, "stream-only-test", retry)
+				require.NotNil(t, strictErr)
+				assert.Equal(t, http.StatusServiceUnavailable, strictErr.StatusCode)
+				affinity.Rules[0].SessionMode = "prefer"
+				selected, _, selectErr := service.SelectChannelForRequest(c, "stream-only-test", retry)
+				require.Nil(t, selectErr)
+				require.NotNil(t, selected)
+				assert.Equal(t, regular.Id, selected.Id, "affinity must not bypass the filter")
+				service.GetChannelConstraints(c).AddPin(filterdto.ChannelPin{ChannelId: stream.Id, Source: filterdto.PinSourceToken})
+				_, _, selectErr = service.SelectChannelForRequest(c, "stream-only-test", retry)
+				require.NotNil(t, selectErr)
+				assert.Equal(t, filterdto.FilterNonStreaming, selectErr.FilterKind)
+			}
+			filters := []filterdto.ChannelFilter{{Kind: filterdto.FilterNonStreaming}}
+			require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", regular.Id).Update("enabled", false).Error)
+			require.NoError(t, db.Model(&regular).Update("status", common.ChannelStatusManuallyDisabled).Error)
+			model.InitChannelCache()
+			selected, err := model.GetRandomSatisfiedChannel("default", "stream-only-test", 0, filters)
+			require.NoError(t, err)
+			assert.Nil(t, selected, "all candidates were filtered")
+			loaded.SetSetting(dto.ChannelSettings{StreamOnly: false})
+			require.NoError(t, db.Model(&loaded).Update("setting", loaded.Setting).Error)
+			model.InitChannelCache()
+			selected, err = model.GetRandomSatisfiedChannel("default", "stream-only-test", 0, filters)
+			require.NoError(t, err)
+			require.NotNil(t, selected)
+			assert.Equal(t, stream.Id, selected.Id, "turning off the setting restores eligibility")
+			require.NoError(t, db.Model(&stream).Update("setting", stream.Setting).Error)
+			require.NoError(t, db.Model(&regular).Update("status", common.ChannelStatusEnabled).Error)
+			require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", regular.Id).Update("enabled", true).Error)
+		})
+	}
+}
 
 func TestChannelMatchesExpectedTaskPluginUsesGenericChannelSetting(t *testing.T) {
 	channel := &model.Channel{Type: constant.ChannelTypeTaskPlugin}

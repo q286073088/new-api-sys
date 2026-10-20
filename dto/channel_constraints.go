@@ -40,6 +40,7 @@ const (
 	FilterNodeExclusion      ChannelFilterKind = "node_channel_excluded"
 	FilterTaskPluginIdentity ChannelFilterKind = "task_plugin_identity"
 	FilterResponsesWebSocket ChannelFilterKind = "responses_websocket"
+	FilterNonStreaming       ChannelFilterKind = "non_streaming"
 )
 
 type ChannelFilter struct {
