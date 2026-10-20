@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
-import { RotateCw } from 'lucide-react'
+import { RotateCw, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -223,34 +223,43 @@ function ApiKeyUsageContent() {
           />
         </div>
       </div>
-      <div className='flex min-w-0 flex-wrap items-end gap-2'>
-        <div className='min-w-0 flex-1 basis-64 space-y-2'>
-          <Label htmlFor='key-usage-keys'>{t('API Keys')}</Label>
-          <MultiSelect
-            id='key-usage-keys'
-            aria-label={t('API Keys')}
-            options={options}
-            selected={selectedIDs}
-            onChange={setSelectedIDs}
-            placeholder={t('All keys with usage')}
-            maxVisibleChips={3}
-          />
+      <div className='space-y-2'>
+        <Label htmlFor='key-usage-keys'>{t('API Keys')}</Label>
+        <div className='flex min-w-0 items-start gap-2'>
+          <div className='min-w-0 flex-1'>
+            <MultiSelect
+              id='key-usage-keys'
+              aria-label={t('API Keys')}
+              options={options}
+              selected={selectedIDs}
+              onChange={setSelectedIDs}
+              placeholder={t('All keys with usage')}
+              maxVisibleChips={3}
+            />
+          </div>
+          <Button
+            variant='outline'
+            className='max-sm:size-8 max-sm:p-0'
+            aria-label={t('Clear filters')}
+            title={t('Clear filters')}
+            disabled={!selectedIDs.length}
+            onClick={() => setSelectedIDs([])}
+          >
+            <X className='sm:hidden' aria-hidden='true' />
+            <span className='hidden sm:inline'>{t('Clear filters')}</span>
+          </Button>
+          <Button
+            variant='outline'
+            className='max-sm:size-8 max-sm:p-0'
+            aria-label={t('Refresh')}
+            title={t('Refresh')}
+            disabled={!validRange || !validSelection || query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            <RotateCw aria-hidden='true' />
+            <span className='hidden sm:inline'>{t('Refresh')}</span>
+          </Button>
         </div>
-        <Button
-          variant='outline'
-          disabled={!selectedIDs.length}
-          onClick={() => setSelectedIDs([])}
-        >
-          {t('Clear filters')}
-        </Button>
-        <Button
-          variant='outline'
-          disabled={!validRange || !validSelection || query.isFetching}
-          onClick={() => void query.refetch()}
-        >
-          <RotateCw aria-hidden='true' />
-          {t('Refresh')}
-        </Button>
       </div>
       <p className='text-muted-foreground text-xs'>
         {t(
