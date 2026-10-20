@@ -16,16 +16,32 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { lazy, Suspense } from 'react'
+
 import { ApiKeysDeleteDialog } from './api-keys-delete-dialog'
 import { ApiKeysMutateDrawer } from './api-keys-mutate-drawer'
 import { useApiKeys } from './api-keys-provider'
 import { CCSwitchDialog } from './dialogs/cc-switch-dialog'
+
+const ApiKeyUsageDialog = lazy(() =>
+  import('./api-key-usage-dialog').then((module) => ({
+    default: module.ApiKeyUsageDialog,
+  }))
+)
 
 export function ApiKeysDialogs() {
   const { open, setOpen, currentRow, resolvedKey } = useApiKeys()
 
   return (
     <>
+      {open === 'usage' && (
+        <Suspense fallback={null}>
+          <ApiKeyUsageDialog
+            open
+            onOpenChange={(isOpen) => !isOpen && setOpen(null)}
+          />
+        </Suspense>
+      )}
       <ApiKeysMutateDrawer
         open={open === 'create' || open === 'update'}
         onOpenChange={(isOpen) => !isOpen && setOpen(null)}

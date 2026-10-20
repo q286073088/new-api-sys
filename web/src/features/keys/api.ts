@@ -20,6 +20,7 @@ import { api } from '@/lib/api'
 
 import type {
   ApiKey,
+  ApiKeyDailyUsageResponse,
   ApiResponse,
   GetApiKeysParams,
   GetApiKeysResponse,
@@ -123,5 +124,20 @@ export async function fetchTokenKeysBatch(ids: number[]): Promise<{
   data?: { keys: Record<number, string> }
 }> {
   const res = await api.post('/api/token/batch/keys', { ids })
+  return res.data
+}
+
+export async function getApiKeyDailyUsage(
+  params: {
+    start_timestamp: number
+    end_timestamp: number
+    token_ids?: string
+  },
+  signal?: AbortSignal
+): Promise<ApiKeyDailyUsageResponse> {
+  const res = await api.get<ApiKeyDailyUsageResponse>(
+    '/api/data/token/daily-usage',
+    { params, signal }
+  )
   return res.data
 }

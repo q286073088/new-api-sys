@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/middleware"
@@ -171,4 +172,47 @@ func GetUserFlowQuotaDates(c *gin.Context) {
 		"data":    dates,
 	})
 	return
+}
+
+// GetTokenDailyUsage is self-service even for administrators. Never accept an
+// owner or privilege override from query parameters.
+func GetTokenDailyUsage(c *gin.Context) {
+	userID := c.GetInt("id")
+	if userID <= 0 {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return
+	}
+	start, startErr := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	end, endErr := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	if startErr != nil || endErr != nil || start <= 0 || end < start || end-start >= model.TokenUsageMaxRange {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "code": "TOKEN_DAILY_USAGE_RANGE", "message": "Choose a time range of up to 31 days."})
+		return
+	}
+	tokenIDs := make([]int, 0)
+	seen := make(map[int]bool)
+	if rawIDs, provided := c.GetQuery("token_ids"); provided {
+		for rawID := range strings.SplitSeq(rawIDs, ",") {
+			id, err := strconv.Atoi(strings.TrimSpace(rawID))
+			if err != nil || id <= 0 || len(tokenIDs) >= 500 {
+				c.JSON(http.StatusBadRequest, gin.H{"success": false, "code": "TOKEN_DAILY_USAGE_KEYS", "message": "Select up to 500 valid API keys."})
+				return
+			}
+			if !seen[id] {
+				tokenIDs = append(tokenIDs, id)
+				seen[id] = true
+			}
+		}
+	}
+	rows, err := model.GetTokenDailyUsage(c.Request.Context(), userID, start, end, tokenIDs)
+	if err != nil {
+		common.SysError("daily API key usage query failed: " + err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "code": "TOKEN_DAILY_USAGE_FAILED", "message": "Unable to load API key usage. Please try again."})
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{
+		"success": true, "data": rows,
+		"collection_enabled":      common.DataExportEnabled && common.LogConsumeEnabled,
+		"update_interval_minutes": max(1, common.DataExportInterval),
+	})
 }

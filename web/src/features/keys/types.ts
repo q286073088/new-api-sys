@@ -111,3 +111,20 @@ export type ApiKeysDialogType =
   | 'delete'
   | 'batch-delete'
   | 'cc-switch'
+  | 'usage'
+
+export interface ApiKeyDailyUsage {
+  date: string
+  token_id: number
+  token_name: string
+  count: number
+  token_used: number
+  quota: number
+}
+
+export interface ApiKeyDailyUsageResponse extends ApiResponse<
+  ApiKeyDailyUsage[]
+> {
+  collection_enabled: boolean
+  update_interval_minutes: number
+}

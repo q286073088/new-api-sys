@@ -88,6 +88,9 @@ const serverErrorMessageKeys = {
   TELEGRAM_BIND_USER_DELETED: 'This user account no longer exists.',
   TELEGRAM_BIND_USER_DISABLED: 'This user account is disabled.',
   TELEGRAM_BIND_INTERNAL_ERROR: 'Telegram binding failed. Please try again.',
+  TOKEN_DAILY_USAGE_RANGE: 'Choose a time range of up to 31 days.',
+  TOKEN_DAILY_USAGE_KEYS: 'Select up to 500 valid API keys.',
+  TOKEN_DAILY_USAGE_FAILED: 'Unable to load API key usage. Please try again.',
 } as const
 
 function isRecord(value: unknown): value is Record<string, unknown> {
