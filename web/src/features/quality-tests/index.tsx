@@ -80,7 +80,7 @@ const statusLabels: Record<QualityStatus | '', string> = {
 }
 const statusColors: Record<QualityStatus | '', string> = {
   passed: 'bg-emerald-500',
-  pending: 'bg-rose-500',
+  pending: 'bg-amber-500',
   failed: 'bg-amber-500',
   running: 'bg-blue-500',
   '': 'bg-muted',

@@ -246,7 +246,7 @@ test('administrator overrides a judge failure and can restore the automatic resu
     verdict: '',
     reason: '',
     failure_stage: 'judge',
-    error: 'Model returned an error',
+    error: 'Invalid judge response: expected a JSON object',
     request_id: '',
     judge_request_id: '',
     duration_ms: 500,
@@ -266,7 +266,7 @@ test('administrator overrides a judge failure and can restore the automatic resu
       '/api/quality-tests/summary': {
         counts: { passed: 0, pending: 1, failed: 0, running: 0 },
         next_run_at: 0,
-        timeline: {},
+        timeline: { 1: [{ start: 100, status: 'pending', count: 1 }] },
         timeline_start: 0,
         server_time: 0,
       },
@@ -291,7 +291,18 @@ test('administrator overrides a judge failure and can restore the automatic resu
       <QualityTestSettings />
     </QueryClientProvider>
   )
-  fireEvent.click(await screen.findByRole('button', { name: 'View result' }))
+  const viewResult = await screen.findByRole('button', { name: 'View result' })
+  expect(
+    within(screen.getByRole('table'))
+      .getByText('Pending verification')
+      .querySelector('span')
+  ).toHaveClass('bg-amber-500')
+  expect(
+    within(screen.getByLabelText('48-hour test timeline')).getByRole('button', {
+      name: /Pending verification/,
+    })
+  ).toHaveClass('bg-amber-500')
+  fireEvent.click(viewResult)
   const review = await screen.findByRole('region', { name: 'Manual review' })
   expect(
     screen.queryByRole('button', { name: 'Restore automatic result' })

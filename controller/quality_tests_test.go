@@ -481,6 +481,8 @@ func TestQualityExecutionAndJudgement(t *testing.T) {
 		{"incorrect", "41", `{"verdict":"incorrect","reason":"Incorrect calculation"}`, "pending", "", "chat", 200, 2},
 		{"uncertain", "Maybe", `{"verdict":"uncertain","reason":"Insufficient evidence"}`, "pending", "", "chat", 200, 2},
 		{"invalid judge", "41", "correct", "pending", "judge", "chat", 200, 2},
+		{"chat judge upstream failure", "41", "<html>Service unavailable</html>", "pending", "judge", "chat", 503, 2},
+		{"responses judge upstream failure", "41", "Service unavailable", "pending", "judge", "responses", 503, 2},
 		{"empty answer", "", "", "failed", "test", "chat", 200, 1},
 		{"upstream failure", "", "", "failed", "test", "chat", 503, 1},
 		{"responses", "42", "", "passed", "", "responses", 200, 1},
@@ -526,7 +528,16 @@ func TestQualityExecutionAndJudgement(t *testing.T) {
 					assert.Equal(t, "judge", metadata.Stage)
 				}
 				w.Header().Set(common.RequestIdKey, fmt.Sprintf("request-%d", calls))
-				w.WriteHeader(tc.code)
+				code := http.StatusOK
+				if calls == tc.calls {
+					code = tc.code
+				}
+				w.WriteHeader(code)
+				if code != http.StatusOK {
+					_, err := io.WriteString(w, tc.judge)
+					require.NoError(t, err)
+					return
+				}
 				response := map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": answer}}}}
 				if tc.endpoint == "responses" {
 					assert.Equal(t, "/v1/responses", r.URL.Path)
@@ -543,10 +554,14 @@ func TestQualityExecutionAndJudgement(t *testing.T) {
 			assert.Equal(t, tc.stage, stored.FailureStage)
 			assert.Equal(t, tc.calls, calls)
 			assert.NotZero(t, stored.FinishedAt)
+			if tc.stage == "judge" {
+				assert.NotEmpty(t, stored.Error)
+				assert.Empty(t, stored.Verdict)
+				assert.Equal(t, tc.answer, stored.Answer)
+				assert.Equal(t, "request-2", stored.JudgeRequestID)
+			}
 			if tc.name == "invalid judge" {
 				assert.Contains(t, stored.Error, `Judge response preview: "correct"`)
-				assert.Empty(t, stored.Verdict)
-				assert.Equal(t, "request-2", stored.JudgeRequestID)
 			}
 		})
 	}
