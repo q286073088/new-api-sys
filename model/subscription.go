@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"strconv"
 	"strings"
@@ -1662,22 +1663,62 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 	if delta == 0 {
 		return nil
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		return postConsumeUserSubscriptionDeltaTx(tx, userSubscriptionId, delta)
-	})
+	return postConsumeUserSubscriptionDeltaTx(DB, userSubscriptionId, delta)
 }
 
 func postConsumeUserSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId int, delta int64) error {
-	var sub UserSubscription
-	if err := lockForUpdate(tx).
-		Where("id = ?", userSubscriptionId).
-		First(&sub).Error; err != nil {
-		return err
+	// A conditional UPDATE takes the row lock and checks the current quota in
+	// one statement. Concurrent nodes cannot overwrite a stale read or overdraw
+	// a limited subscription. The caller's transaction is retained for refunds.
+	query := tx.Session(&gorm.Session{SkipDefaultTransaction: true}).Model(&UserSubscription{}).
+		Where("id = ?", userSubscriptionId)
+	var amountUsed any
+	if delta > 0 {
+		query = query.Where("amount_used <= ?", int64(math.MaxInt64)-delta).
+			Where("amount_used <= CASE WHEN amount_total > 0 THEN amount_total - ? ELSE ? END", delta, int64(math.MaxInt64)-delta)
+		amountUsed = gorm.Expr("amount_used + ?", delta)
+	} else if delta == math.MinInt64 {
+		// Every valid nonnegative balance is smaller than this refund; avoid
+		// negating MinInt64 while preserving the existing clamp-to-zero rule.
+		amountUsed = int64(0)
+	} else {
+		amountUsed = gorm.Expr("CASE WHEN amount_used < ? THEN 0 ELSE amount_used + ? END", -delta, delta)
+		query = query.Where("amount_total <= 0 OR CASE WHEN amount_used < ? THEN 0 ELSE amount_used + ? END <= amount_total", -delta, delta)
 	}
-	newUsed := max(sub.AmountUsed+delta, 0)
-	if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
-		return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
+	result := query.UpdateColumns(map[string]any{
+		"amount_used": amountUsed,
+		"updated_at":  common.GetTimestamp(),
+	})
+	if result.Error != nil {
+		return result.Error
 	}
-	sub.AmountUsed = newUsed
-	return tx.Save(&sub).Error
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	// MySQL can report zero changed rows for a refund already clamped at zero
+	// in the same second. Nothing was changed, so resolve this cold path under
+	// a row lock; a concurrent charge/plan edit must not make us acknowledge an
+	// unapplied refund. Preserve a caller's outer transaction via a savepoint.
+	return tx.Transaction(func(locked *gorm.DB) error {
+		var sub UserSubscription
+		if err := lockForUpdate(locked).Select("id", "amount_total", "amount_used").
+			Where("id = ?", userSubscriptionId).First(&sub).Error; err != nil {
+			return err
+		}
+		if delta > 0 && sub.AmountUsed > math.MaxInt64-delta {
+			return errors.New("subscription used amount overflow")
+		}
+		newUsed := int64(0)
+		if delta != math.MinInt64 {
+			newUsed = max(sub.AmountUsed+delta, 0)
+		}
+		if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
+			return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
+		}
+		if newUsed == sub.AmountUsed {
+			return nil
+		}
+		return locked.Model(&UserSubscription{}).Where("id = ?", userSubscriptionId).
+			UpdateColumns(map[string]any{"amount_used": newUsed, "updated_at": common.GetTimestamp()}).Error
+	})
 }
