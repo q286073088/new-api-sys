@@ -307,21 +307,31 @@ test('administrator overrides a judge failure and can restore the automatic resu
   expect(
     screen.queryByRole('button', { name: 'Restore automatic result' })
   ).toBeNull()
+  expect(
+    within(screen.getByLabelText('Reviewed status')).getByRole('option', {
+      name: 'Not passed',
+    })
+  ).toHaveValue('rejected')
   fireEvent.change(screen.getByLabelText('Reviewed status'), {
-    target: { value: 'passed' },
+    target: { value: 'rejected' },
   })
   fireEvent.change(screen.getByLabelText('Review note'), {
-    target: { value: 'Judge failed; answer is correct' },
+    target: { value: 'Answer is incorrect after manual verification' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Save review' }))
   await waitFor(() => expect(put).toHaveBeenCalledOnce())
   expect(put).toHaveBeenCalledWith('/api/quality-tests/results/8/review', {
-    status: 'passed',
-    note: 'Judge failed; answer is correct',
+    status: 'rejected',
+    note: 'Answer is incorrect after manual verification',
   })
   expect(
     await screen.findByText(/Manually reviewed · Automatic result/)
   ).toHaveTextContent('Pending verification')
+  expect(
+    within(screen.getByRole('dialog'))
+      .getByText('Not passed', { selector: '[data-slot="badge"]' })
+      .querySelector('span')
+  ).toHaveClass('bg-rose-500')
   expect(review).not.toBeInTheDocument()
   fireEvent.click(
     await screen.findByRole('button', { name: 'Restore automatic result' })
@@ -335,6 +345,11 @@ test('administrator overrides a judge failure and can restore the automatic resu
   await waitFor(() =>
     expect(screen.queryByText(/Manually reviewed/)).toBeNull()
   )
+  expect(
+    within(screen.getByRole('dialog'))
+      .getByText('Pending verification', { selector: '[data-slot="badge"]' })
+      .querySelector('span')
+  ).toHaveClass('bg-amber-500')
   vi.restoreAllMocks()
 })
 
@@ -348,7 +363,7 @@ test('public viewers see that a result was reviewed but get no review controls',
     prompt: '6*7?',
     expected_answer: '42',
     answer: 'forty-two',
-    status: 'passed',
+    status: 'rejected',
     auto_status: 'pending',
     reviewed_at: 200,
     reason: '',
@@ -357,7 +372,7 @@ test('public viewers see that a result was reviewed but get no review controls',
     started_at: 100,
     finished_at: 101,
   }
-  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => {
     const data: Record<string, unknown> = {
       '/api/quality-test-results/source': {
         remote_url: '',
@@ -365,9 +380,9 @@ test('public viewers see that a result was reviewed but get no review controls',
       },
       '/api/quality-test-results': [task],
       '/api/quality-test-results/summary': {
-        counts: { passed: 1, pending: 0, failed: 0, running: 0 },
+        counts: { passed: 0, rejected: 1, pending: 0, failed: 0, running: 0 },
         next_run_at: 0,
-        timeline: {},
+        timeline: { 1: [{ start: 100, status: 'rejected', count: 1 }] },
         timeline_start: 0,
         server_time: 0,
       },
@@ -385,6 +400,29 @@ test('public viewers see that a result was reviewed but get no review controls',
     <QueryClientProvider client={client()}>
       <QualityTestsPage />
     </QueryClientProvider>
+  )
+  await screen.findByRole('button', { name: 'View result' })
+  expect(screen.getByText('0.0%')).toBeVisible()
+  expect(
+    within(screen.getByRole('table'))
+      .getByText('Not passed')
+      .querySelector('span')
+  ).toHaveClass('bg-rose-500')
+  expect(
+    within(screen.getByLabelText('48-hour test timeline')).getByRole('button', {
+      name: /Not passed/,
+    })
+  ).toHaveClass('bg-rose-500')
+  fireEvent.change(screen.getByLabelText('Status'), {
+    target: { value: 'rejected' },
+  })
+  await waitFor(() =>
+    expect(get).toHaveBeenCalledWith(
+      '/api/quality-test-results/results',
+      expect.objectContaining({
+        params: expect.objectContaining({ status: 'rejected' }),
+      })
+    )
   )
   fireEvent.click(await screen.findByRole('button', { name: 'View result' }))
   expect(

@@ -46,7 +46,12 @@ export type QualityTest = QualityTarget & {
   next_run_at: number
   requested_at: number
 }
-export type QualityStatus = 'passed' | 'pending' | 'failed' | 'running'
+export type QualityStatus =
+  | 'passed'
+  | 'rejected'
+  | 'pending'
+  | 'failed'
+  | 'running'
 export type QualityResult = {
   id: number
   test_id: number

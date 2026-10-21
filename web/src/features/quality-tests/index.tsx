@@ -73,6 +73,7 @@ import { QualitySourceForm, QualitySourceStatus } from './source'
 
 const statusLabels: Record<QualityStatus | '', string> = {
   passed: 'Passed',
+  rejected: 'Not passed',
   pending: 'Pending verification',
   failed: 'Request failed',
   running: 'Testing',
@@ -80,6 +81,7 @@ const statusLabels: Record<QualityStatus | '', string> = {
 }
 const statusColors: Record<QualityStatus | '', string> = {
   passed: 'bg-emerald-500',
+  rejected: 'bg-rose-500',
   pending: 'bg-amber-500',
   failed: 'bg-amber-500',
   running: 'bg-blue-500',
@@ -142,7 +144,7 @@ function QualityTimeline({
   )
 }
 
-const reviewStatuses = ['passed', 'pending', 'failed'] as const
+const reviewStatuses = ['passed', 'rejected', 'pending', 'failed'] as const
 
 // Lets an administrator correct a result the test or judge model got wrong.
 // The reviewed status drives counts and the timeline; reverting restores it.
@@ -379,7 +381,8 @@ function QualityData({
   const summaryData = summary.data?.data
   const historyData = history.data?.data
   const counts = summaryData?.counts
-  const answered = (counts?.passed ?? 0) + (counts?.pending ?? 0)
+  const answered =
+    (counts?.passed ?? 0) + (counts?.pending ?? 0) + (counts?.rejected ?? 0)
   const next = summaryData?.next_run_at ?? 0
   const seconds = Math.max(0, next - Math.floor(now / 1000))
   const countdown = `${Math.floor(seconds / 3600)
@@ -509,9 +512,12 @@ function QualityData({
             </CardHeader>
             <CardContent>
               <p className='text-3xl font-semibold'>
-                {(counts?.pending ?? 0) + (counts?.failed ?? 0)}
+                {(counts?.pending ?? 0) +
+                  (counts?.failed ?? 0) +
+                  (counts?.rejected ?? 0)}
               </p>
               <p className='text-muted-foreground mt-2 text-xs'>
+                {t('Not passed')} {counts?.rejected ?? 0} ·{' '}
                 {t('Pending verification')} {counts?.pending ?? 0} ·{' '}
                 {t('Request failed')} {counts?.failed ?? 0}
               </p>

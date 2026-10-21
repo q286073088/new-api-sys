@@ -131,7 +131,7 @@ type QualityResult struct {
 var ErrQualityResultRunning = errors.New("A running result cannot be reviewed")
 
 // QualityReviewStatuses are the finished outcomes an administrator may assign.
-var QualityReviewStatuses = []string{"passed", "pending", "failed"}
+var QualityReviewStatuses = []string{"passed", "rejected", "pending", "failed"}
 
 type QualitySnapshot struct {
 	Test  QualityTest  `json:"test"`

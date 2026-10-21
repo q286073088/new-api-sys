@@ -941,14 +941,21 @@ func TestQualityTriggersWithMixedBatchCollations(t *testing.T) {
 }
 
 func TestQualityManualReview(t *testing.T) {
-	db, target := qualityFixture(t, false)
+	db, target := qualityFixture(t, true)
+	var version string
+	versionSQL := "SELECT VERSION()"
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		versionSQL = "SELECT sqlite_version()"
+	}
+	require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
+	t.Logf("%s database version: %s", common.MainDatabaseType(), version)
 	test := model.QualityTest{Name: "review", QualityTarget: target, Public: true}
 	require.NoError(t, db.Create(&test).Error)
 	now := time.Now().Unix()
 	judgeFailed := model.QualityResult{TestID: test.ID, Status: "pending", FailureStage: "judge", Error: "Model returned an error", StartedAt: now - 10}
-	running := model.QualityResult{TestID: test.ID, Status: "running", StartedAt: now}
-	require.NoError(t, db.Create(&judgeFailed).Error)
+	running := model.QualityResult{TestID: test.ID, Status: "running", StartedAt: now - 7200}
 	require.NoError(t, db.Create(&running).Error)
+	require.NoError(t, db.Create(&judgeFailed).Error)
 	id := fmt.Sprint(judgeFailed.ID)
 
 	rec := qualityAPI(t, ReviewQualityResult, "/review", true, gin.H{"status": "correct"}, id)
@@ -974,20 +981,37 @@ func TestQualityManualReview(t *testing.T) {
 	assert.Equal(t, "failed", stored.Status)
 	assert.Equal(t, "pending", stored.AutoStatus)
 
-	// Counts, the timeline and history use the reviewed status.
-	rec = qualityAPI(t, ReviewQualityResult, "/review", true, gin.H{"status": "passed", "note": "internal note"}, id)
+	// Confirmed bad answers are distinct from request failures.
+	rec = qualityAPI(t, ReviewQualityResult, "/review", true, gin.H{"status": "rejected", "note": "internal note"}, id)
 	require.Equal(t, 200, rec.Code)
+	require.NoError(t, db.First(&stored, judgeFailed.ID).Error)
+	assert.Equal(t, "rejected", stored.Status)
+	assert.Equal(t, "pending", stored.AutoStatus)
+
+	// Counts, the timeline and filtered history use the reviewed status.
 	rec = qualityAPI(t, QualitySummary, "/summary", false, nil, "")
 	require.Equal(t, 200, rec.Code)
-	assert.Equal(t, int64(1), gjson.GetBytes(rec.Body.Bytes(), "data.counts.passed").Int())
+	assert.Equal(t, int64(1), gjson.GetBytes(rec.Body.Bytes(), "data.counts.rejected").Int())
+	assert.Zero(t, gjson.GetBytes(rec.Body.Bytes(), "data.counts.failed").Int())
 	assert.Zero(t, gjson.GetBytes(rec.Body.Bytes(), "data.counts.pending").Int())
-	rec = qualityAPI(t, ListQualityResults, "/results", false, nil, "")
+	assert.Equal(t, "rejected", gjson.GetBytes(rec.Body.Bytes(), fmt.Sprintf("data.timeline.%d.#(status==rejected).status", test.ID)).String())
+	rec = qualityAPI(t, ListQualityTests, "/tests", false, nil, "")
+	assert.Equal(t, "rejected", gjson.GetBytes(rec.Body.Bytes(), "data.0.latest_status").String())
+	rec = qualityAPI(t, ListQualityResults, "/results?status=rejected", false, nil, "")
 	require.Equal(t, 200, rec.Code)
+	assert.Equal(t, int64(1), gjson.GetBytes(rec.Body.Bytes(), "data.total").Int())
 	assert.NotContains(t, rec.Body.String(), "internal note", "public viewers do not see review notes")
 	reviewed := gjson.GetBytes(rec.Body.Bytes(), fmt.Sprintf("data.items.#(id==%d)", judgeFailed.ID))
-	assert.Equal(t, "passed", reviewed.Get("status").String())
+	assert.Equal(t, "rejected", reviewed.Get("status").String())
 	assert.Equal(t, "pending", reviewed.Get("auto_status").String())
 	assert.NotZero(t, reviewed.Get("reviewed_at").Int())
+	shared := qualityAPI(t, func(c *gin.Context) {
+		c.Set("quality_share", true)
+		ListQualityResults(c)
+	}, "/results?status=rejected", false, nil, "")
+	require.Equal(t, 200, shared.Code)
+	assert.Equal(t, "rejected", gjson.GetBytes(shared.Body.Bytes(), "data.items.0.status").String())
+	assert.NotContains(t, shared.Body.String(), "internal note")
 
 	rec = qualityAPI(t, RevertQualityResultReview, "/review", true, nil, id)
 	require.Equal(t, 200, rec.Code)

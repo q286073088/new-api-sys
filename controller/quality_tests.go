@@ -261,7 +261,7 @@ func qualityResultsQuery(c *gin.Context) (*gorm.DB, error) {
 		query = query.Where("model = ?", name)
 	}
 	if status := c.Query("status"); status != "" {
-		if !slices.Contains([]string{"passed", "pending", "failed", "running"}, status) {
+		if status != "running" && !slices.Contains(model.QualityReviewStatuses, status) {
 			return nil, errors.New("Invalid status")
 		}
 		query = query.Where("status = ?", status)
@@ -385,7 +385,7 @@ func ReviewQualityResult(c *gin.Context) {
 	}
 	review.Note = strings.TrimSpace(review.Note)
 	if !slices.Contains(model.QualityReviewStatuses, review.Status) || len(review.Note) > 2000 {
-		qualityError(c, 400, "Choose passed, pending or failed, with a note of up to 2000 bytes")
+		qualityError(c, 400, "Choose passed, rejected, pending or failed, with a note of up to 2000 bytes")
 		return
 	}
 	err = model.ReviewQualityResult(id, review.Status, review.Note, c.GetInt("id"), time.Now().Unix())
@@ -448,7 +448,7 @@ func QualitySummary(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	summary := map[string]int64{"passed": 0, "pending": 0, "failed": 0, "running": 0}
+	summary := map[string]int64{"passed": 0, "rejected": 0, "pending": 0, "failed": 0, "running": 0}
 	for _, count := range counts {
 		summary[count.Status] = count.Count
 	}
