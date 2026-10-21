@@ -1,8 +1,10 @@
 package model
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"sync"
@@ -10,6 +12,9 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/cachex"
+	sqlitedriver "github.com/glebarez/go-sqlite"
+	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/samber/hot"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -1367,7 +1372,117 @@ func PreConsumeUserSubscription(requestId string, userId int, group string, amou
 	if group == "" || group == "auto" {
 		return nil, errors.New("subscription billing requires a resolved group")
 	}
-	now := GetDBTimestamp()
+	// MySQL REPEATABLE READ takes gap locks for locking reads that find no row.
+	// This transaction rechecks request_id after locking the user's subscription;
+	// at the right edge of the unique index, independent requests on different
+	// nodes can then deadlock while inserting different IDs. READ COMMITTED keeps
+	// each request_id check current without taking missing-key gap locks. The
+	// isolation change is scoped to this transaction.
+	var txOptions *sql.TxOptions
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		txOptions = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	const maxTransactionAttempts = 3
+	for attempt := 0; attempt < maxTransactionAttempts; attempt++ {
+		now := GetDBTimestamp()
+		var result *SubscriptionPreConsumeResult
+		duplicateRequest := false
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			var existing SubscriptionPreConsumeRecord
+			query := tx.Where("request_id = ?", requestId).Limit(1).Find(&existing)
+			if query.Error != nil {
+				return query.Error
+			}
+			if query.RowsAffected > 0 {
+				var err error
+				result, err = subscriptionPreConsumeFromRecord(tx, &existing, userId)
+				return err
+			}
+			var subs []UserSubscription
+			if err := lockForUpdate(tx).Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
+				Order("end_time asc, id asc").Find(&subs).Error; err != nil {
+				return err
+			}
+			// At MySQL READ COMMITTED, this read sees reservations committed while
+			// waiting for the subscription lock, without locking a missing index gap.
+			query = tx.Where("request_id = ?", requestId).Limit(1).Find(&existing)
+			if query.Error != nil {
+				return query.Error
+			}
+			if query.RowsAffected > 0 {
+				var err error
+				result, err = subscriptionPreConsumeFromRecord(tx, &existing, userId)
+				return err
+			}
+			planIDs := make([]int, 0, len(subs))
+			for _, sub := range subs {
+				planIDs = append(planIDs, sub.PlanId)
+			}
+			var plans []SubscriptionPlan
+			if len(planIDs) > 0 {
+				if err := tx.Where("id IN ?", planIDs).Find(&plans).Error; err != nil {
+					return err
+				}
+			}
+			byID := make(map[int]*SubscriptionPlan, len(plans))
+			for i := range plans {
+				byID[plans[i].Id] = &plans[i]
+			}
+			unavailable := &SubscriptionQuotaError{NoMatchingGroup: true, AllowWallet: true}
+			for _, sub := range subs {
+				plan := byID[sub.PlanId]
+				if plan == nil {
+					return fmt.Errorf("subscription plan %d missing", sub.PlanId)
+				}
+				if !plan.AllowedGroups.Allows(group) {
+					continue
+				}
+				unavailable.NoMatchingGroup = false
+				if !sub.AllowWalletOverflow {
+					unavailable.AllowWallet = false
+				}
+				if err := maybeResetUserSubscriptionWithPlanTx(tx, &sub, plan, now); err != nil {
+					return err
+				}
+				usedBefore := sub.AmountUsed
+				if sub.AmountTotal > 0 && sub.AmountTotal-usedBefore < amount {
+					continue
+				}
+				record := &SubscriptionPreConsumeRecord{RequestId: requestId, UserId: userId, UserSubscriptionId: sub.Id,
+					PreConsumed: amount, Status: "consumed", AllowedGroups: plan.AllowedGroups}
+				if err := tx.Create(record).Error; err != nil {
+					duplicateRequest = isSubscriptionPreConsumeDuplicate(err)
+					return err
+				}
+				sub.AmountUsed += amount
+				if err := tx.Save(&sub).Error; err != nil {
+					return err
+				}
+				result = &SubscriptionPreConsumeResult{UserSubscriptionId: sub.Id, PreConsumed: amount, AmountTotal: sub.AmountTotal,
+					AmountUsedBefore: usedBefore, AmountUsedAfter: sub.AmountUsed, AllowedGroups: plan.AllowedGroups, PlanId: plan.Id, PlanTitle: plan.Title}
+				return nil
+			}
+			return unavailable
+		}, txOptions)
+		if err == nil {
+			return result, nil
+		}
+		// A concurrent retry may have won the unique request_id insert. Read it
+		// in a fresh transaction after this attempt has rolled back, avoiding a
+		// stale REPEATABLE READ snapshot and keeping billing idempotent.
+		if duplicateRequest {
+			return getExistingSubscriptionPreConsume(requestId, userId)
+		}
+		if !isSubscriptionTransactionDeadlock(err) || attempt == maxTransactionAttempts-1 {
+			return nil, err
+		}
+		// Retry only this database transaction; never replay the upstream request.
+		time.Sleep(time.Duration(25*(attempt+1)+rand.IntN(50)) * time.Millisecond)
+	}
+	return nil, errors.New("subscription pre-consume retry limit reached")
+}
+
+func getExistingSubscriptionPreConsume(requestId string, userId int) (*SubscriptionPreConsumeResult, error) {
 	var result *SubscriptionPreConsumeResult
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var existing SubscriptionPreConsumeRecord
@@ -1375,76 +1490,43 @@ func PreConsumeUserSubscription(requestId string, userId int, group string, amou
 		if query.Error != nil {
 			return query.Error
 		}
-		if query.RowsAffected > 0 {
-			var err error
-			result, err = subscriptionPreConsumeFromRecord(tx, &existing, userId)
-			return err
+		if query.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
 		}
-		var subs []UserSubscription
-		if err := lockForUpdate(tx).Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
-			Order("end_time asc, id asc").Find(&subs).Error; err != nil {
-			return err
-		}
-		// Recheck with a current read after waiting for concurrent reservations.
-		query = lockForUpdate(tx).Where("request_id = ?", requestId).Limit(1).Find(&existing)
-		if query.Error != nil {
-			return query.Error
-		}
-		if query.RowsAffected > 0 {
-			var err error
-			result, err = subscriptionPreConsumeFromRecord(tx, &existing, userId)
-			return err
-		}
-		planIDs := make([]int, 0, len(subs))
-		for _, sub := range subs {
-			planIDs = append(planIDs, sub.PlanId)
-		}
-		var plans []SubscriptionPlan
-		if len(planIDs) > 0 {
-			if err := tx.Where("id IN ?", planIDs).Find(&plans).Error; err != nil {
-				return err
-			}
-		}
-		byID := make(map[int]*SubscriptionPlan, len(plans))
-		for i := range plans {
-			byID[plans[i].Id] = &plans[i]
-		}
-		unavailable := &SubscriptionQuotaError{NoMatchingGroup: true, AllowWallet: true}
-		for _, sub := range subs {
-			plan := byID[sub.PlanId]
-			if plan == nil {
-				return fmt.Errorf("subscription plan %d missing", sub.PlanId)
-			}
-			if !plan.AllowedGroups.Allows(group) {
-				continue
-			}
-			unavailable.NoMatchingGroup = false
-			if !sub.AllowWalletOverflow {
-				unavailable.AllowWallet = false
-			}
-			if err := maybeResetUserSubscriptionWithPlanTx(tx, &sub, plan, now); err != nil {
-				return err
-			}
-			usedBefore := sub.AmountUsed
-			if sub.AmountTotal > 0 && sub.AmountTotal-usedBefore < amount {
-				continue
-			}
-			record := &SubscriptionPreConsumeRecord{RequestId: requestId, UserId: userId, UserSubscriptionId: sub.Id,
-				PreConsumed: amount, Status: "consumed", AllowedGroups: plan.AllowedGroups}
-			if err := tx.Create(record).Error; err != nil {
-				return err
-			}
-			sub.AmountUsed += amount
-			if err := tx.Save(&sub).Error; err != nil {
-				return err
-			}
-			result = &SubscriptionPreConsumeResult{UserSubscriptionId: sub.Id, PreConsumed: amount, AmountTotal: sub.AmountTotal,
-				AmountUsedBefore: usedBefore, AmountUsedAfter: sub.AmountUsed, AllowedGroups: plan.AllowedGroups, PlanId: plan.Id, PlanTitle: plan.Title}
-			return nil
-		}
-		return unavailable
+		var err error
+		result, err = subscriptionPreConsumeFromRecord(tx, &existing, userId)
+		return err
 	})
-	return result, err
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func isSubscriptionPreConsumeDuplicate(err error) bool {
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) {
+		return mysqlErr.Number == 1062
+	}
+	var postgresErr *pgconn.PgError
+	if errors.As(err, &postgresErr) {
+		return postgresErr.Code == "23505"
+	}
+	var sqliteErr *sqlitedriver.Error
+	// SQLite extended constraint codes: PRIMARYKEY and UNIQUE.
+	return errors.As(err, &sqliteErr) && (sqliteErr.Code() == 1555 || sqliteErr.Code() == 2067)
+}
+
+func isSubscriptionTransactionDeadlock(err error) bool {
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1213 {
+		return true
+	}
+	var postgresErr *pgconn.PgError
+	return errors.As(err, &postgresErr) && postgresErr.Code == "40P01"
 }
 
 // Idempotent requests retain their original scope after administrator edits.

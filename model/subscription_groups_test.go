@@ -1,13 +1,18 @@
 package model
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -180,6 +185,315 @@ func TestSubscriptionGroupsDatabaseMatrix(t *testing.T) {
 				assert.NotErrorAs(t, err, &unavailable)
 			})
 		}
+	}
+}
+
+func TestSubscriptionPreConsumeConcurrentMySQL(t *testing.T) {
+	setupReferralDatabase(t, "mysql", false)
+	sqlDB, err := DB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(24)
+	sqlDB.SetMaxIdleConns(24)
+	var isolationBefore string
+	require.NoError(t, DB.Raw("SELECT @@SESSION.transaction_isolation").Scan(&isolationBefore).Error)
+
+	const workers = 12
+	const requestPrefix = "parallel-different-request-"
+	now := GetDBTimestamp()
+	plan := SubscriptionPlan{Title: "Concurrent pre-consume", AllowedGroups: SubscriptionAllowedGroups{"vip"}}
+	require.NoError(t, DB.Create(&plan).Error)
+	subs := make([]UserSubscription, workers)
+	for i := range subs {
+		subs[i] = UserSubscription{Id: 8000 + i, UserId: 9000 + i, PlanId: plan.Id, AmountTotal: 1000, EndTime: now + 3600, Status: "active"}
+	}
+	require.NoError(t, DB.Create(&subs).Error)
+
+	// Hold every distinct request at the INSERT boundary. Under MySQL's default
+	// REPEATABLE READ this reproduces the missing-key gap-lock race; the
+	// pre-consume transaction must not deadlock when requests arrive at once.
+	ready := make(chan struct{}, workers)
+	start := make(chan struct{})
+	const callbackName = "test:subscription-preconsume-concurrent-insert"
+	require.NoError(t, DB.Callback().Create().Before("gorm:create").Register(callbackName, func(tx *gorm.DB) {
+		record, ok := tx.Statement.Dest.(*SubscriptionPreConsumeRecord)
+		if !ok || !strings.HasPrefix(record.RequestId, requestPrefix) {
+			return
+		}
+		select {
+		case <-start:
+			return // A retried transaction must not join the barrier again.
+		default:
+		}
+		ready <- struct{}{}
+		<-start
+	}))
+	t.Cleanup(func() { _ = DB.Callback().Create().Remove(callbackName) })
+
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Go(func() {
+			_, err := PreConsumeUserSubscription(fmt.Sprintf("%s%d", requestPrefix, i), 9000+i, "vip", 10)
+			errs <- err
+		})
+	}
+	for range workers {
+		select {
+		case <-ready:
+		case <-time.After(15 * time.Second):
+			close(start)
+			wg.Wait()
+			t.Fatal("concurrent requests did not all reach the insert boundary")
+		}
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	var recordCount int64
+	require.NoError(t, DB.Model(&SubscriptionPreConsumeRecord{}).Where("request_id LIKE ?", requestPrefix+"%").Count(&recordCount).Error)
+	assert.EqualValues(t, workers, recordCount)
+	for i := range subs {
+		var sub UserSubscription
+		require.NoError(t, DB.First(&sub, subs[i].Id).Error)
+		assert.EqualValues(t, 10, sub.AmountUsed)
+	}
+
+	// Same request ID concurrently submitted by its owner remains idempotent.
+	const replayWorkers = 8
+	replayResults := make(chan *SubscriptionPreConsumeResult, replayWorkers)
+	replayErrors := make(chan error, replayWorkers)
+	for range replayWorkers {
+		wg.Go(func() {
+			result, err := PreConsumeUserSubscription("parallel-same-request", 9000, "vip", 10)
+			replayResults <- result
+			replayErrors <- err
+		})
+	}
+	wg.Wait()
+	close(replayErrors)
+	for err := range replayErrors {
+		require.NoError(t, err)
+	}
+	close(replayResults)
+	for result := range replayResults {
+		require.NotNil(t, result)
+		assert.EqualValues(t, 10, result.PreConsumed)
+	}
+	var ownerSubscription UserSubscription
+	require.NoError(t, DB.First(&ownerSubscription, subs[0].Id).Error)
+	assert.EqualValues(t, 20, ownerSubscription.AmountUsed, "same request ID must reserve quota only once")
+	require.NoError(t, DB.Model(&SubscriptionPreConsumeRecord{}).Where("request_id = ?", "parallel-same-request").Count(&recordCount).Error)
+	assert.EqualValues(t, 1, recordCount)
+
+	// Exhaust the subscription exactly once: waiters must see the winner's
+	// request record even when there is no remaining quota for another debit.
+	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", subs[0].Id).Update("amount_total", 30).Error)
+	exactErrors := make(chan error, replayWorkers)
+	for range replayWorkers {
+		wg.Go(func() {
+			_, err := PreConsumeUserSubscription("parallel-exact-quota", 9000, "vip", 10)
+			exactErrors <- err
+		})
+	}
+	wg.Wait()
+	close(exactErrors)
+	for err := range exactErrors {
+		require.NoError(t, err)
+	}
+	require.NoError(t, DB.First(&ownerSubscription, subs[0].Id).Error)
+	assert.EqualValues(t, 30, ownerSubscription.AmountUsed)
+
+	// Independent IDs for the same subscriber still serialize on its quota row.
+	require.NoError(t, DB.Model(&UserSubscription{}).Where("id = ?", subs[1].Id).Update("amount_total", 50).Error)
+	var successful atomic.Int32
+	var exhausted atomic.Int32
+	quotaErrors := make(chan error, replayWorkers)
+	for i := range replayWorkers {
+		wg.Go(func() {
+			_, err := PreConsumeUserSubscription(fmt.Sprintf("same-subscriber-%d", i), 9001, "vip", 10)
+			var quotaErr *SubscriptionQuotaError
+			switch {
+			case err == nil:
+				successful.Add(1)
+			case errors.As(err, &quotaErr):
+				exhausted.Add(1)
+			default:
+				quotaErrors <- err
+			}
+		})
+	}
+	wg.Wait()
+	close(quotaErrors)
+	for err := range quotaErrors {
+		require.NoError(t, err)
+	}
+	assert.EqualValues(t, 4, successful.Load())
+	assert.EqualValues(t, 4, exhausted.Load())
+	var limited UserSubscription
+	require.NoError(t, DB.First(&limited, subs[1].Id).Error)
+	assert.EqualValues(t, 50, limited.AmountUsed, "quota must never be overspent")
+
+	var isolationAfter string
+	require.NoError(t, DB.Raw("SELECT @@SESSION.transaction_isolation").Scan(&isolationAfter).Error)
+	assert.Equal(t, isolationBefore, isolationAfter, "transaction isolation must not change the session default")
+}
+
+func TestSubscriptionPreConsumeRequestOwnership(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupReferralDatabase(t, dialect, false)
+			now := GetDBTimestamp()
+			plan := SubscriptionPlan{Title: "Request ownership", AllowedGroups: SubscriptionAllowedGroups{"vip"}}
+			require.NoError(t, DB.Create(&plan).Error)
+			subs := []UserSubscription{
+				{UserId: 9500, PlanId: plan.Id, AmountTotal: 100, EndTime: now + 3600, Status: "active"},
+				{UserId: 9501, PlanId: plan.Id, AmountTotal: 100, EndTime: now + 3600, Status: "active"},
+			}
+			require.NoError(t, DB.Create(&subs).Error)
+			const requestID = "request-owner-collision"
+			results := make(chan error, len(subs))
+			if dialect == "sqlite" {
+				for _, sub := range subs {
+					_, err := PreConsumeUserSubscription(requestID, sub.UserId, "vip", 10)
+					results <- err
+				}
+			} else {
+				// Force different users to race on the same unique ID. The losing
+				// INSERT must roll back and must not reuse another user's charge.
+				ready := make(chan struct{}, len(subs))
+				start := make(chan struct{})
+				const callbackName = "test:subscription-request-owner-insert"
+				require.NoError(t, DB.Callback().Create().Before("gorm:create").Register(callbackName, func(tx *gorm.DB) {
+					record, ok := tx.Statement.Dest.(*SubscriptionPreConsumeRecord)
+					if !ok || record.RequestId != requestID {
+						return
+					}
+					select {
+					case <-start:
+						return
+					default:
+					}
+					ready <- struct{}{}
+					<-start
+				}))
+				t.Cleanup(func() { _ = DB.Callback().Create().Remove(callbackName) })
+				var wg sync.WaitGroup
+				for _, sub := range subs {
+					wg.Go(func() {
+						_, err := PreConsumeUserSubscription(requestID, sub.UserId, "vip", 10)
+						results <- err
+					})
+				}
+				for range subs {
+					select {
+					case <-ready:
+					case <-time.After(15 * time.Second):
+						close(start)
+						wg.Wait()
+						t.Fatal("request collision did not reach the insert boundary")
+					}
+				}
+				close(start)
+				wg.Wait()
+			}
+			close(results)
+			successes := 0
+			for err := range results {
+				if err == nil {
+					successes++
+				} else {
+					assert.ErrorContains(t, err, "subscription pre-consume unavailable or already refunded")
+				}
+			}
+			assert.Equal(t, 1, successes)
+			var record SubscriptionPreConsumeRecord
+			require.NoError(t, DB.Where("request_id = ?", requestID).First(&record).Error)
+			for _, sub := range subs {
+				var current UserSubscription
+				require.NoError(t, DB.First(&current, sub.Id).Error)
+				if sub.UserId == record.UserId {
+					assert.EqualValues(t, 10, current.AmountUsed)
+				} else {
+					assert.Zero(t, current.AmountUsed, "another user's duplicate ID must not debit quota")
+				}
+			}
+			require.NoError(t, RefundSubscriptionPreConsume(requestID))
+			result, err := PreConsumeUserSubscription(requestID, record.UserId, "vip", 10)
+			require.ErrorContains(t, err, "subscription pre-consume unavailable or already refunded")
+			assert.Nil(t, result, "a refunded reservation must not be revived")
+			var owner UserSubscription
+			require.NoError(t, DB.First(&owner, record.UserSubscriptionId).Error)
+			assert.Zero(t, owner.AmountUsed)
+		})
+	}
+}
+
+func TestSubscriptionPreConsumeTransactionRollback(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupReferralDatabase(t, dialect, false)
+			now := GetDBTimestamp()
+			plan := SubscriptionPlan{Title: "Reservation rollback", AllowedGroups: SubscriptionAllowedGroups{"vip"}}
+			require.NoError(t, DB.Create(&plan).Error)
+			sub := UserSubscription{UserId: 9400, PlanId: plan.Id, AmountTotal: 1000, EndTime: now + 3600, Status: "active"}
+			require.NoError(t, DB.Create(&sub).Error)
+
+			var deadlockErr error = &mysql.MySQLError{Number: 1213}
+			if dialect == "postgres" {
+				deadlockErr = &pgconn.PgError{Code: "40P01"}
+			}
+
+			// Fail after both the request record and quota update have executed.
+			// Every retry must start a fresh transaction; no failed attempt can
+			// leave either half of a reservation behind.
+			for _, tc := range []struct {
+				name         string
+				failures     int32
+				err          error
+				wantAttempts int32
+				wantSuccess  bool
+			}{
+				{name: "deadlock_then_success", failures: 2, err: fmt.Errorf("wrapped: %w", deadlockErr), wantAttempts: 3, wantSuccess: true},
+				{name: "deadlock_limit", failures: 5, err: deadlockErr, wantAttempts: 3},
+				{name: "non_retryable_error", failures: 5, err: errors.New("database unavailable"), wantAttempts: 1},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					var attempts atomic.Int32
+					callbackName := "test:subscription-reservation-rollback"
+					require.NoError(t, DB.Callback().Update().After("gorm:update").Register(callbackName, func(tx *gorm.DB) {
+						if tx.Statement.Schema != nil && tx.Statement.Schema.Table == "user_subscriptions" && attempts.Add(1) <= tc.failures {
+							_ = tx.AddError(tc.err)
+						}
+					}))
+					t.Cleanup(func() { require.NoError(t, DB.Callback().Update().Remove(callbackName)) })
+					requestID := "rollback-" + tc.name
+					result, err := PreConsumeUserSubscription(requestID, sub.UserId, "vip", 10)
+					if tc.wantSuccess {
+						require.NoError(t, err)
+						require.NotNil(t, result)
+						assert.EqualValues(t, 10, result.PreConsumed)
+					} else {
+						require.ErrorIs(t, err, tc.err)
+						assert.Nil(t, result)
+					}
+					assert.Equal(t, tc.wantAttempts, attempts.Load())
+					var records int64
+					require.NoError(t, DB.Model(&SubscriptionPreConsumeRecord{}).Where("request_id = ?", requestID).Count(&records).Error)
+					if tc.wantSuccess {
+						assert.EqualValues(t, 1, records)
+					} else {
+						assert.Zero(t, records)
+					}
+					var current UserSubscription
+					require.NoError(t, DB.First(&current, sub.Id).Error)
+					assert.EqualValues(t, 10, current.AmountUsed, "only the successful reservation may debit quota")
+				})
+			}
+		})
 	}
 }
 
