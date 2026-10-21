@@ -74,7 +74,15 @@ func main() {
 
 	kitutil.Debug.Store(common.DebugEnabled)
 
+	model.InitAsyncConsumeLogger()
 	defer func() {
+		logCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := model.StopAsyncConsumeLogger(logCtx); err != nil {
+			common.SysError(err.Error() + "; pending consume logs may be lost on exit")
+			// Do not close a connection while the log worker is still using it.
+			return
+		}
 		err := model.CloseDB()
 		if err != nil {
 			common.FatalLog("failed to close database: " + err.Error())

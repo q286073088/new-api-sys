@@ -408,7 +408,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		UpstreamRequestId: upstreamRequestId,
 		Other:             otherStr,
 	}
-	err := createLog(log)
+	err := recordConsumptionLog(log)
 	if err != nil {
 		logger.LogError(c, "failed to record log: "+err.Error())
 	}
@@ -467,7 +467,12 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		Group:     params.Group,
 		Other:     params.Other.JSONString(),
 	}
-	err := createLog(log)
+	var err error
+	if params.LogType == LogTypeConsume {
+		err = recordConsumptionLog(log)
+	} else {
+		err = createLog(log)
+	}
 	if err != nil {
 		common.SysLog("failed to record task billing log: " + err.Error())
 	}
