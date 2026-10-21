@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -19,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // LogTaskConsumption 记录任务消费日志和统计信息（仅记录，不涉及实际扣费）。
@@ -115,6 +117,17 @@ func taskIsSubscription(task *model.Task) bool {
 // taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
 func taskAdjustFunding(task *model.Task, delta int) error {
 	if taskIsSubscription(task) {
+		if execution := task.PrivateData.Execution; execution != nil && execution.RequestID != "" {
+			if task.Quota < 0 || delta > 0 && task.Quota > math.MaxInt-delta || delta < 0 && delta < -task.Quota {
+				return errors.New("invalid task subscription settlement amount")
+			}
+			err := model.AdjustTaskSubscriptionPreConsume(execution.RequestID, int64(task.Quota), int64(task.Quota)+int64(delta))
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
+		// Older tasks may have no request ledger. Preserve their existing
+		// adjustment path instead of making their refunds impossible.
 		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
 	}
 	if delta > 0 {

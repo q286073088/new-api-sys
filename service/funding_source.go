@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"math"
 	"time"
 
 	"github.com/QuantumNous/new-api/model"
@@ -102,6 +103,7 @@ func (s *SubscriptionFunding) PreConsume(_ int) error {
 	}
 	s.subscriptionId = res.UserSubscriptionId
 	s.preConsumed = res.PreConsumed
+	s.amount = res.PreConsumed
 	s.AmountTotal = res.AmountTotal
 	s.AmountUsedAfter = res.AmountUsedAfter
 	s.PlanId, s.PlanTitle = res.PlanId, res.PlanTitle
@@ -110,10 +112,10 @@ func (s *SubscriptionFunding) PreConsume(_ int) error {
 }
 
 func (s *SubscriptionFunding) Settle(delta int) error {
-	if delta == 0 {
-		return nil
+	if delta > 0 && s.amount > math.MaxInt64-int64(delta) || delta < 0 && int64(delta) < -s.amount {
+		return errors.New("invalid subscription settlement amount")
 	}
-	return model.PostConsumeUserSubscriptionDelta(s.subscriptionId, int64(delta))
+	return model.SettleSubscriptionPreConsume(s.requestId, s.amount+int64(delta))
 }
 
 func (s *SubscriptionFunding) Refund() error {

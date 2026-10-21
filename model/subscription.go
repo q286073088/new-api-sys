@@ -267,8 +267,9 @@ type UserSubscription struct {
 	UserId int `json:"user_id" gorm:"index;index:idx_user_sub_active,priority:1"`
 	PlanId int `json:"plan_id" gorm:"index"`
 
-	AmountTotal int64 `json:"amount_total" gorm:"type:bigint;not null;default:0"`
-	AmountUsed  int64 `json:"amount_used" gorm:"type:bigint;not null;default:0"`
+	AmountTotal       int64 `json:"amount_total" gorm:"type:bigint;not null;default:0"`
+	AmountUsed        int64 `json:"amount_used" gorm:"type:bigint;not null;default:0"`
+	QuotaResetVersion int64 `json:"quota_reset_version" gorm:"type:bigint;not null;default:0"`
 
 	StartTime int64  `json:"start_time" gorm:"bigint"`
 	EndTime   int64  `json:"end_time" gorm:"bigint;index;index:idx_user_sub_active,priority:3"`
@@ -1048,6 +1049,10 @@ func resetUserSubscriptionTx(tx *gorm.DB, sub *UserSubscription, plan *Subscript
 	if tx == nil || sub == nil || plan == nil {
 		return errors.New("invalid reset args")
 	}
+	if sub.QuotaResetVersion == math.MaxInt64 {
+		return errors.New("subscription reset version overflow")
+	}
+	sub.QuotaResetVersion++
 	sub.AmountUsed = 0
 	if advanceResetTime {
 		nextReset := calcNextResetTime(time.Unix(now, 0), plan, sub.EndTime)
@@ -1311,7 +1316,10 @@ type SubscriptionPreConsumeRecord struct {
 	UserId             int                       `json:"user_id" gorm:"index"`
 	UserSubscriptionId int                       `json:"user_subscription_id" gorm:"index"`
 	PreConsumed        int64                     `json:"pre_consumed" gorm:"type:bigint;not null;default:0"`
-	Status             string                    `json:"status" gorm:"type:varchar(32);index"` // consumed/refunded
+	QuotaResetVersion  int64                     `json:"quota_reset_version" gorm:"type:bigint;not null;default:0"`
+	SettledAmount      int64                     `json:"settled_amount" gorm:"type:bigint;not null;default:0"`
+	LifecycleVersion   int64                     `json:"lifecycle_version" gorm:"type:bigint;not null;default:0"`
+	Status             string                    `json:"status" gorm:"type:varchar(32);index"` // consumed/settled/task_settled/refunded
 	CreatedAt          int64                     `json:"created_at" gorm:"bigint"`
 	UpdatedAt          int64                     `json:"updated_at" gorm:"bigint;index"`
 }
@@ -1358,6 +1366,10 @@ func maybeResetUserSubscriptionWithPlanTx(tx *gorm.DB, sub *UserSubscription, pl
 		}
 		return nil
 	}
+	if sub.QuotaResetVersion == math.MaxInt64 {
+		return errors.New("subscription reset version overflow")
+	}
+	sub.QuotaResetVersion++
 	sub.AmountUsed = 0
 	sub.LastResetTime = base.Unix()
 	sub.NextResetTime = next
@@ -1446,10 +1458,13 @@ func PreConsumeUserSubscription(requestId string, userId int, group string, amou
 					return err
 				}
 				usedBefore := sub.AmountUsed
+				if usedBefore < 0 || usedBefore > math.MaxInt64-amount {
+					return errors.New("subscription quota overflow")
+				}
 				if sub.AmountTotal > 0 && sub.AmountTotal-usedBefore < amount {
 					continue
 				}
-				record := &SubscriptionPreConsumeRecord{RequestId: requestId, UserId: userId, UserSubscriptionId: sub.Id,
+				record := &SubscriptionPreConsumeRecord{LifecycleVersion: 1, QuotaResetVersion: sub.QuotaResetVersion, RequestId: requestId, UserId: userId, UserSubscriptionId: sub.Id,
 					PreConsumed: amount, Status: "consumed", AllowedGroups: plan.AllowedGroups}
 				if err := tx.Create(record).Error; err != nil {
 					duplicateRequest = isSubscriptionPreConsumeDuplicate(err)
@@ -1547,29 +1562,166 @@ func subscriptionPreConsumeFromRecord(tx *gorm.DB, record *SubscriptionPreConsum
 		AmountUsedBefore: sub.AmountUsed, AmountUsedAfter: sub.AmountUsed, AllowedGroups: record.AllowedGroups, PlanId: sub.PlanId, PlanTitle: plan.Title}, nil
 }
 
-// RefundSubscriptionPreConsume is idempotent and refunds pre-consumed subscription quota by requestId.
-func RefundSubscriptionPreConsume(requestId string) error {
-	if strings.TrimSpace(requestId) == "" {
+// withSubscriptionPreConsumeTx serializes a request before its subscription.
+// PreConsumeUserSubscription only reads existing records without locking them;
+// resets only lock subscriptions, so neither introduces a reverse record lock.
+func withSubscriptionPreConsumeTx(db *gorm.DB, requestID string, apply func(*gorm.DB, *SubscriptionPreConsumeRecord, *UserSubscription) error) error {
+	if strings.TrimSpace(requestID) == "" {
 		return errors.New("requestId is empty")
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
 		var record SubscriptionPreConsumeRecord
-		if err := lockForUpdate(tx).
-			Where("request_id = ?", requestId).First(&record).Error; err != nil {
+		if err := lockForUpdate(tx).Where("request_id = ?", requestID).First(&record).Error; err != nil {
 			return err
 		}
+		// Refunded records are terminal, including records predating migration.
 		if record.Status == "refunded" {
+			return apply(tx, &record, nil)
+		}
+		var sub UserSubscription
+		if err := lockForUpdate(tx).Where("id = ?", record.UserSubscriptionId).First(&sub).Error; err != nil {
+			return err
+		}
+		if record.PreConsumed < 0 || record.SettledAmount < 0 || sub.AmountUsed < 0 {
+			return errors.New("invalid subscription quota state")
+		}
+		return apply(tx, &record, &sub)
+	})
+}
+
+// applySubscriptionConsumptionTx adjusts actual consumption without a plan cap.
+// Negative amounts cannot reverse another request's consumption. Both operands
+// are validated nonnegative before subtraction by the lifecycle operations.
+func applySubscriptionConsumptionTx(tx *gorm.DB, sub *UserSubscription, delta int64) error {
+	if delta > 0 && sub.AmountUsed > math.MaxInt64-delta {
+		return errors.New("subscription quota overflow")
+	}
+	if delta < 0 && sub.AmountUsed < -delta {
+		return errors.New("subscription quota underflow")
+	}
+	if delta == 0 {
+		return nil
+	}
+	sub.AmountUsed += delta
+	return tx.Save(sub).Error
+}
+
+// ReserveSubscriptionPreConsume changes an outstanding reservation. Unlike
+// completed consumption, positive reservations must fit the subscription cap.
+// This delta API is not idempotent; callers must not replay successful changes.
+func ReserveSubscriptionPreConsume(requestID string, delta int64) error {
+	return withSubscriptionPreConsumeTx(DB, requestID, func(tx *gorm.DB, record *SubscriptionPreConsumeRecord, sub *UserSubscription) error {
+		if record.Status != "consumed" {
+			return errors.New("subscription reservation is no longer consumed")
+		}
+		if record.QuotaResetVersion != sub.QuotaResetVersion {
+			return errors.New("subscription reservation belongs to an earlier quota cycle")
+		}
+		if delta == math.MinInt64 || delta < -record.PreConsumed || delta > 0 && record.PreConsumed > math.MaxInt64-delta {
+			return errors.New("invalid subscription reservation delta")
+		}
+		if delta > 0 && sub.AmountTotal > 0 && (sub.AmountUsed > sub.AmountTotal || delta > sub.AmountTotal-sub.AmountUsed) {
+			return errors.New("subscription used exceeds total")
+		}
+		if err := applySubscriptionConsumptionTx(tx, sub, delta); err != nil {
+			return err
+		}
+		record.PreConsumed += delta
+		return tx.Save(record).Error
+	})
+}
+
+// SettleSubscriptionPreConsume finalizes actual consumption. Repeating the same
+// amount is safe; a different amount requires explicit task correction instead.
+func SettleSubscriptionPreConsume(requestID string, actual int64) error {
+	return settleSubscriptionPreConsume(DB, requestID, actual)
+}
+
+func settleSubscriptionPreConsume(db *gorm.DB, requestID string, actual int64) error {
+	if actual < 0 {
+		return errors.New("subscription actual consumption cannot be negative")
+	}
+	return withSubscriptionPreConsumeTx(db, requestID, func(tx *gorm.DB, record *SubscriptionPreConsumeRecord, sub *UserSubscription) error {
+		previous := record.PreConsumed
+		switch record.Status {
+		case "task_settled":
+			return nil
+		case "settled":
+			if record.SettledAmount == actual {
+				return nil
+			}
+			return errors.New("subscription already settled with a different amount")
+		case "consumed":
+		default:
+			return errors.New("subscription consumption cannot be settled")
+		}
+		if record.QuotaResetVersion == sub.QuotaResetVersion {
+			if err := applySubscriptionConsumptionTx(tx, sub, actual-previous); err != nil {
+				return err
+			}
+		}
+		record.Status = "settled"
+		record.SettledAmount = actual
+		return tx.Save(record).Error
+	})
+}
+
+// AdjustTaskSubscriptionPreConsume publishes a task's absolute consumption.
+// Legacy consumed records did not track submission settlement, so their baseline
+// comes from the persisted task quota. Modern reservations track it themselves.
+// Task completion wins over a later session settlement; subsequent corrections
+// compare the caller's previous task quota to prevent stale absolute replays.
+func AdjustTaskSubscriptionPreConsume(requestID string, previousTaskQuota, actual int64) error {
+	return adjustTaskSubscriptionPreConsume(DB, requestID, previousTaskQuota, actual)
+}
+
+func adjustTaskSubscriptionPreConsume(db *gorm.DB, requestID string, previousTaskQuota, actual int64) error {
+	if previousTaskQuota < 0 || actual < 0 {
+		return errors.New("subscription task consumption cannot be negative")
+	}
+	return withSubscriptionPreConsumeTx(db, requestID, func(tx *gorm.DB, record *SubscriptionPreConsumeRecord, sub *UserSubscription) error {
+		previous := record.PreConsumed
+		switch record.Status {
+		case "consumed":
+			if record.LifecycleVersion == 0 {
+				previous = previousTaskQuota
+			}
+		case "settled", "task_settled":
+			if record.SettledAmount != actual && record.SettledAmount != previousTaskQuota {
+				return errors.New("subscription task consumption conflicts with previous quota")
+			}
+			previous = record.SettledAmount
+		default:
+			return errors.New("subscription task consumption cannot be adjusted")
+		}
+		if record.QuotaResetVersion == sub.QuotaResetVersion {
+			if err := applySubscriptionConsumptionTx(tx, sub, actual-previous); err != nil {
+				return err
+			}
+		}
+		record.Status = "task_settled"
+		record.SettledAmount = actual
+		return tx.Save(record).Error
+	})
+}
+
+// RefundSubscriptionPreConsume only cancels an outstanding reservation. A
+// settled consumption must use the explicit task correction API instead.
+func RefundSubscriptionPreConsume(requestID string) error {
+	return withSubscriptionPreConsumeTx(DB, requestID, func(tx *gorm.DB, record *SubscriptionPreConsumeRecord, sub *UserSubscription) error {
+		if record.Status == "refunded" || record.Status == "settled" || record.Status == "task_settled" {
 			return nil
 		}
-		if record.PreConsumed <= 0 {
-			record.Status = "refunded"
-			return tx.Save(&record).Error
+		if record.Status != "consumed" {
+			return errors.New("settled subscription consumption cannot be refunded")
 		}
-		if err := postConsumeUserSubscriptionDeltaTx(tx, record.UserSubscriptionId, -record.PreConsumed); err != nil {
-			return err
+		if record.QuotaResetVersion == sub.QuotaResetVersion {
+			if err := applySubscriptionConsumptionTx(tx, sub, -record.PreConsumed); err != nil {
+				return err
+			}
 		}
 		record.Status = "refunded"
-		return tx.Save(&record).Error
+		return tx.Save(record).Error
 	})
 }
 

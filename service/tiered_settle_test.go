@@ -5,6 +5,7 @@ import (
 	"math/rand"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -1157,6 +1158,122 @@ func TestSubscriptionGroupsBillingPreference(t *testing.T) {
 				assert.Zero(t, sub.AmountUsed)
 				assert.Equal(t, 993, balance)
 			}
+		})
+	}
+}
+
+func TestSubscriptionBillingSessionAccounting(t *testing.T) {
+	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.SubscriptionPreConsumeRecord{}))
+	for _, scenario := range []string{"completed over limit", "zero delta terminal", "reserve rollback", "refund extra once", "task final correction", "task correction after reset", "task finishes before submit settles", "task refunds before submit settles", "legacy task correction"} {
+		t.Run(scenario, func(t *testing.T) {
+			truncate(t)
+			const userID = 8910
+			seedUser(t, userID, 1000)
+			plan := &model.SubscriptionPlan{Title: scenario}
+			require.NoError(t, model.DB.Create(plan).Error)
+			t.Cleanup(func() {
+				model.DB.Delete(plan)
+				model.DB.Where("user_id = ?", userID).Delete(&model.SubscriptionPreConsumeRecord{})
+				model.InvalidateSubscriptionPlanCache(plan.Id)
+			})
+			sub := &model.UserSubscription{UserId: userID, PlanId: plan.Id, AmountTotal: 100, Status: "active", EndTime: common.GetTimestamp() + 3600}
+			require.NoError(t, model.DB.Create(sub).Error)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			info := &relaycommon.RelayInfo{UserId: userID, UsingGroup: "default", RequestId: scenario, IsPlayground: true, ForcePreConsume: true}
+			if scenario == "task finishes before submit settles" || scenario == "task refunds before submit settles" {
+				seedToken(t, 8910, userID, "early-task-token", 1000)
+				info.IsPlayground, info.TokenId, info.TokenKey = false, 8910, "early-task-token"
+			}
+			info.UserSetting.BillingPreference = "subscription_only"
+			session, apiErr := NewBillingSession(c, info, 10)
+			require.Nil(t, apiErr)
+			want := int64(10)
+			switch scenario {
+			case "completed over limit":
+				_, err := model.PreConsumeUserSubscription("competitor", userID, "default", 90)
+				require.NoError(t, err)
+				require.NoError(t, session.Settle(20), "completed consumption must be charged even while another request holds quota")
+				require.NoError(t, session.Settle(20))
+				_, err = model.PreConsumeUserSubscription("over-limit", userID, "default", 1)
+				require.Error(t, err, "over-limit settlement must not admit new requests")
+				require.NoError(t, model.RefundSubscriptionPreConsume("competitor"))
+				want = 20
+			case "zero delta terminal":
+				require.NoError(t, session.Settle(10))
+				require.NoError(t, model.RefundSubscriptionPreConsume(info.RequestId))
+				assert.False(t, session.NeedsRefund())
+			case "reserve rollback":
+				seedToken(t, 8910, userID, "reserve-rollback-token", 0)
+				info.IsPlayground, info.TokenId, info.TokenKey = false, 8910, "reserve-rollback-token"
+				require.Error(t, session.Reserve(30))
+				assert.Equal(t, 10, session.GetPreConsumedQuota())
+				var record model.SubscriptionPreConsumeRecord
+				require.NoError(t, model.DB.Where("request_id = ?", info.RequestId).First(&record).Error)
+				assert.EqualValues(t, 10, record.PreConsumed)
+				info.IsPlayground = true
+				require.NoError(t, session.Settle(15))
+				want = 15
+			case "refund extra once":
+				require.NoError(t, session.Reserve(30))
+				_, err := model.PreConsumeUserSubscription("competitor", userID, "default", 40)
+				require.NoError(t, err)
+				session.Refund(c)
+				session.Refund(c)
+				require.Eventually(t, func() bool {
+					var record model.SubscriptionPreConsumeRecord
+					return model.DB.Where("request_id = ?", info.RequestId).First(&record).Error == nil && record.Status == "refunded"
+				}, 2*time.Second, 10*time.Millisecond)
+				require.Error(t, session.Settle(20), "refund must be terminal")
+				want = 40
+			case "task final correction", "task correction after reset":
+				require.NoError(t, session.Reserve(30))
+				require.NoError(t, session.Settle(25))
+				task := makeTask(userID, 0, 25, 0, BillingSourceSubscription, sub.Id)
+				task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: info.RequestId}
+				if scenario == "task correction after reset" {
+					require.NoError(t, model.DB.First(sub, sub.Id).Error)
+					require.NoError(t, model.DB.Model(sub).Updates(map[string]any{"quota_reset_version": sub.QuotaResetVersion + 1, "amount_used": 40}).Error)
+				}
+				require.NoError(t, taskAdjustFunding(task, 95))
+				require.NoError(t, taskAdjustFunding(task, 95), "repeating an absolute final charge must not double charge")
+				task.Quota = 120
+				require.NoError(t, taskAdjustFunding(task, -120))
+				task.Quota = 25
+				require.Error(t, taskAdjustFunding(task, 95), "a stale correction must not recharge a refunded task")
+				want = 0
+				if scenario == "task correction after reset" {
+					want = 40
+				}
+			case "task finishes before submit settles", "task refunds before submit settles":
+				require.NoError(t, session.Reserve(30))
+				task := makeTask(userID, 0, 25, 0, BillingSourceSubscription, sub.Id)
+				task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: info.RequestId}
+				actual := 15
+				if scenario == "task refunds before submit settles" {
+					actual = 0
+				}
+				require.NoError(t, taskAdjustFunding(task, actual-task.Quota))
+				task.PrivateData.TokenId = info.TokenId
+				taskAdjustTokenQuota(c, task, actual-task.Quota)
+				require.NoError(t, session.Settle(25), "late submit settlement must preserve task final consumption")
+				require.NoError(t, model.RefundSubscriptionPreConsume(info.RequestId))
+				assert.Equal(t, 1000-actual, getTokenRemainQuota(t, info.TokenId), "task and submit token deltas must both be applied")
+				want = int64(actual)
+			case "legacy task correction":
+				// The old release already applied the submit delta but left the
+				// reservation record in consumed state with its initial amount.
+				require.NoError(t, model.DB.Model(&model.SubscriptionPreConsumeRecord{}).Where("request_id = ?", info.RequestId).Update("lifecycle_version", 0).Error)
+				require.NoError(t, model.PostConsumeUserSubscriptionDelta(sub.Id, 15))
+				task := makeTask(userID, 0, 25, 0, BillingSourceSubscription, sub.Id)
+				task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: info.RequestId}
+				require.NoError(t, taskAdjustFunding(task, -25))
+				want = 0
+			}
+			require.NoError(t, model.DB.First(sub, sub.Id).Error)
+			assert.Equal(t, want, sub.AmountUsed)
+			balance, err := model.GetUserQuota(userID, false)
+			require.NoError(t, err)
+			assert.Equal(t, 1000, balance, "subscription settlement must never silently charge the wallet")
 		})
 	}
 }

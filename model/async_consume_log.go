@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	sqlite "github.com/glebarez/go-sqlite"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -140,23 +141,27 @@ func (w *consumeLogWriter) flush(batch []Log) {
 	}
 	var err error
 	for attempt := range 3 {
-		// GORM assigns IDs before commit; never reuse them after rollback.
-		entries := append([]Log(nil), batch...)
-		ctx, cancel := context.WithTimeout(context.Background(), w.writeTimeout)
-		err = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			return tx.CreateInBatches(&entries, w.batchSize).Error
-		})
-		cancel()
+		var rolledBack bool
+		err, rolledBack = w.writeBatch(batch)
 		if err == nil {
 			return
 		}
-		// These errors guarantee the transaction did not commit. Transport and
-		// commit errors are not retried: logs.request_id is not a unique key.
+		// Never replay an uncertain commit or a failed rollback: request_id is
+		// not unique. Only confirmed rollbacks can be retried or split.
+		if !rolledBack {
+			break
+		}
+		if isConsumeLogRecordError(err) && len(batch) > 1 {
+			mid := len(batch) / 2
+			w.flush(batch[:mid])
+			w.flush(batch[mid:])
+			return
+		}
 		var mysqlErr *mysql.MySQLError
 		var pgErr *pgconn.PgError
-		rolledBack := errors.As(err, &mysqlErr) && mysqlErr.Number == 1213 ||
+		retryable := errors.As(err, &mysqlErr) && mysqlErr.Number == 1213 ||
 			errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "40001")
-		if !rolledBack || attempt == 2 {
+		if !retryable || attempt == 2 {
 			break
 		}
 		time.Sleep(time.Duration(attempt+1) * 50 * time.Millisecond)
@@ -166,4 +171,52 @@ func (w *consumeLogWriter) flush(batch []Log) {
 	for _, entry := range batch {
 		common.SysError("async consume log write failed; recovery_record=" + common.GetJsonString(entry) + ": " + err.Error())
 	}
+}
+
+// writeBatch reports rollback confirmation separately from the insert error.
+// GORM's Transaction helper does not expose rollback failures, and a commit
+// error alone cannot establish whether the server persisted the records.
+func (w *consumeLogWriter) writeBatch(batch []Log) (error, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), w.writeTimeout)
+	defer cancel()
+	tx := w.db.WithContext(ctx).Begin()
+	if tx.Error != nil {
+		return tx.Error, false
+	}
+	defer tx.Rollback() // Also release the transaction if an insert callback panics.
+	// GORM assigns IDs before commit. Each retry or split starts with the
+	// original immutable snapshots, never IDs from rolled-back inserts.
+	entries := append([]Log(nil), batch...)
+	err := tx.Session(&gorm.Session{SkipDefaultTransaction: true}).CreateInBatches(&entries, w.batchSize).Error
+	if err != nil {
+		// Call the underlying transaction so GORM cannot mix a previous error
+		// into the rollback result used to authorize replay.
+		rollbackErr := tx.Statement.ConnPool.(gorm.TxCommitter).Rollback()
+		if rollbackErr != nil {
+			return errors.Join(err, fmt.Errorf("consume log rollback failed: %w", rollbackErr)), false
+		}
+		return err, true
+	}
+	return tx.Commit().Error, false
+}
+
+// Only driver-identified value/constraint errors qualify for record isolation.
+// Unknown, transport, schema and resource errors must not trigger replay.
+func isConsumeLogRecordError(err error) bool {
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) {
+		switch mysqlErr.Number {
+		case 1048, 1062, 1264, 1366, 1406, 1452, 3819:
+			return true
+		}
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "22001", "22003", "22P02", "22021", "23502", "23503", "23505", "23514":
+			return true
+		}
+	}
+	var sqliteErr *sqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == 19 // SQLITE_CONSTRAINT, including extended codes.
 }
