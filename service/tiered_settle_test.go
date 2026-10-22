@@ -1,9 +1,14 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"math"
 	"math/rand"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,9 +21,14 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 // Claude Sonnet-style tiered expression: standard vs long-context
@@ -1090,6 +1100,282 @@ func TestSamePriceCacheReadsRemainInInput(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, previousCost, cost, "folding cache reads into input must preserve the charge")
 			assert.Equal(t, separateParams.Len, params.Len, "tier conditions keep the full context length")
+		})
+	}
+}
+
+// Count synchronous database round trips at the real billing entry point. A
+// rejected subscription must not debit/refund a token before wallet fallback.
+type billingSQLRecorder struct {
+	gormlogger.Interface
+	subscriptionReads int
+	tokenWrites       int
+}
+
+func (r *billingSQLRecorder) Trace(_ context.Context, _ time.Time, query func() (string, int64), _ error) {
+	sql, _ := query()
+	sql = strings.ToLower(strings.TrimSpace(sql))
+	if strings.HasPrefix(sql, "select") && (strings.Contains(sql, "subscription") || strings.Contains(sql, "unix_timestamp") || strings.Contains(sql, "extract(epoch") || strings.Contains(sql, "strftime")) {
+		r.subscriptionReads++
+	}
+	if strings.HasPrefix(sql, "update") && strings.Contains(sql, "tokens") {
+		r.tokenWrites++
+	}
+}
+
+func setupBillingDatabase(t *testing.T, dialect string) {
+	t.Helper()
+	var driver gorm.Dialector
+	kind := common.DatabaseTypeSQLite
+	switch dialect {
+	case "sqlite":
+		driver = sqlite.Open(filepath.Join(t.TempDir(), "billing.db"))
+	case "mysql", "postgres":
+		dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+		if dsn == "" {
+			t.Skip("set TEST_" + strings.ToUpper(dialect) + "_DSN for the real database matrix")
+		}
+		if dialect == "mysql" {
+			driver, kind = mysql.Open(dsn), common.DatabaseTypeMySQL
+		} else {
+			driver, kind = postgres.Open(dsn), common.DatabaseTypePostgreSQL
+		}
+	}
+	db, err := gorm.Open(driver, &gorm.Config{PrepareStmt: true})
+	require.NoError(t, err)
+	tables, err := db.Migrator().GetTables()
+	require.NoError(t, err)
+	require.Empty(t, tables, "billing tests require an empty disposable database")
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	// Also catch accidental requests for a second pooled connection while a
+	// subscription reservation already owns the only connection.
+	sqlDB.SetMaxOpenConns(1)
+	previousDB := model.DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	model.DB = db
+	common.SetDatabaseTypes(kind, previousLog)
+	t.Cleanup(func() {
+		for _, table := range []any{&model.SubscriptionPreConsumeRecord{}, &model.UserSubscription{}, &model.SubscriptionPlan{}, &model.Token{}, &model.User{}} {
+			assert.NoError(t, db.Migrator().DropTable(table))
+		}
+		assert.NoError(t, sqlDB.Close())
+		model.DB = previousDB
+		common.SetDatabaseTypes(previousMain, previousLog)
+	})
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}))
+}
+
+func TestSubscriptionBillingRoundTrips(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupBillingDatabase(t, dialect)
+			for _, tc := range []struct {
+				name, group, preference, source string
+				subs, wantWrites, wantReads     int
+				overflow, unlimited, available  bool
+			}{
+				{name: "no subscriptions", wantWrites: 1, wantReads: 1},
+				{name: "no subscriptions auto group", group: "auto", wantWrites: 1, wantReads: 1},
+				{name: "two exhausted subscriptions", subs: 2, overflow: true, wantWrites: 1, wantReads: 1},
+				{name: "unlimited token", subs: 2, overflow: true, unlimited: true, wantWrites: 1, wantReads: 1},
+				{name: "overflow forbidden", subs: 2, wantReads: 1},
+				{name: "outside subscription group", group: "default", subs: 2, wantWrites: 1, wantReads: 1},
+				{name: "subscription only exhausted", preference: "subscription_only", subs: 2, overflow: true, wantReads: 1},
+				{name: "wallet only", preference: "wallet_only", subs: 2, wantWrites: 1},
+				{name: "available subscription", available: true, subs: 2, wantWrites: 1, wantReads: 4, source: BillingSourceSubscription},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					const userID = 8930
+					seedUser(t, userID, 1000)
+					seedToken(t, userID, userID, "round-trip-token", 1000)
+					plan := model.SubscriptionPlan{Title: tc.name, AllowedGroups: model.SubscriptionAllowedGroups{"vip"}}
+					require.NoError(t, model.DB.Create(&plan).Error)
+					for range tc.subs {
+						sub := model.UserSubscription{UserId: userID, PlanId: plan.Id, Status: "active", AmountTotal: 100, AmountUsed: 100, EndTime: common.GetTimestamp() + 3600, AllowWalletOverflow: tc.overflow}
+						if tc.available {
+							sub.AmountUsed = 0
+						}
+						require.NoError(t, model.DB.Create(&sub).Error)
+					}
+					db := model.DB
+					t.Cleanup(func() {
+						model.DB = db
+						for _, table := range []string{"subscription_pre_consume_records", "user_subscriptions", "subscription_plans", "tokens", "users"} {
+							require.NoError(t, db.Exec("DELETE FROM "+table).Error)
+						}
+					})
+					recorder := &billingSQLRecorder{Interface: gormlogger.Default}
+					model.DB = db.Session(&gorm.Session{Logger: recorder})
+					c, _ := gin.CreateTestContext(httptest.NewRecorder())
+					info := &relaycommon.RelayInfo{UserId: userID, TokenId: userID, TokenKey: "round-trip-token", TokenUnlimited: tc.unlimited, UsingGroup: "vip", RequestId: tc.name, ForcePreConsume: true}
+					info.UserSetting.BillingPreference = "subscription_first"
+					if tc.group != "" {
+						info.UsingGroup = tc.group
+					}
+					if tc.preference != "" {
+						info.UserSetting.BillingPreference = tc.preference
+					}
+					session, apiErr := NewBillingSession(c, info, 10)
+					assert.Equal(t, tc.wantReads, recorder.subscriptionReads, "subscription reads must fit the synchronous round-trip budget")
+					assert.Equal(t, tc.wantWrites, recorder.tokenWrites, "only the chosen funding source may pre-consume token quota")
+					model.DB = db
+					if tc.wantWrites == 0 {
+						require.NotNil(t, apiErr)
+						assert.Equal(t, 403, apiErr.StatusCode)
+					} else {
+						require.Nil(t, apiErr)
+						wantSource := tc.source
+						if wantSource == "" {
+							wantSource = BillingSourceWallet
+						}
+						assert.Equal(t, wantSource, info.BillingSource)
+						require.NoError(t, session.Settle(7))
+					}
+					var user model.User
+					var token model.Token
+					require.NoError(t, db.First(&user, userID).Error)
+					require.NoError(t, db.First(&token, userID).Error)
+					wantBalance := 1000
+					if tc.wantWrites > 0 {
+						wantBalance -= 7
+					}
+					wantUserBalance := wantBalance
+					if tc.source == BillingSourceSubscription {
+						wantUserBalance = 1000
+					}
+					assert.Equal(t, wantUserBalance, user.Quota)
+					assert.Equal(t, wantBalance, token.RemainQuota)
+				})
+			}
+		})
+	}
+}
+
+func TestSubscriptionPreparationLifecycle(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupBillingDatabase(t, dialect)
+			for _, scenario := range []string{"last quota idempotency", "refunded request", "settled request", "quota taken", "plan group changed", "expired", "reset changed", "reset already due", "token insufficient", "ledger write failed", "snapshot read failed"} {
+				t.Run(scenario, func(t *testing.T) {
+					const userID = 8940
+					seedUser(t, userID, 1000)
+					seedToken(t, userID, userID, "preparation-token", 1000)
+					now := model.GetDBTimestamp()
+					plan := model.SubscriptionPlan{Title: scenario, AllowedGroups: model.SubscriptionAllowedGroups{"vip"}, QuotaResetPeriod: model.SubscriptionResetCustom, QuotaResetCustomSeconds: 3600}
+					require.NoError(t, model.DB.Create(&plan).Error)
+					sub := model.UserSubscription{UserId: userID, PlanId: plan.Id, Status: "active", AmountTotal: 100, AmountUsed: 90, StartTime: now - 7200, LastResetTime: now - 1800, NextResetTime: now + 1800, EndTime: now + 7200, AllowWalletOverflow: true}
+					if scenario == "reset already due" {
+						sub.AmountUsed, sub.LastResetTime, sub.NextResetTime = 100, now-3601, now-1
+					}
+					require.NoError(t, model.DB.Create(&sub).Error)
+					db := model.DB
+					t.Cleanup(func() {
+						for _, table := range []string{"subscription_pre_consume_records", "user_subscriptions", "subscription_plans", "tokens", "users"} {
+							require.NoError(t, db.Exec("DELETE FROM "+table).Error)
+						}
+					})
+
+					if scenario == "token insufficient" || scenario == "ledger write failed" || scenario == "snapshot read failed" {
+						failureInjected := false
+						if scenario == "token insufficient" {
+							require.NoError(t, db.Model(&model.Token{}).Where("id = ?", userID).Update("remain_quota", 0).Error)
+						} else if scenario == "ledger write failed" {
+							const callback = "test:billing-ledger-failure"
+							require.NoError(t, db.Callback().Create().Before("gorm:create").Register(callback, func(tx *gorm.DB) {
+								if tx.Statement.Table == "subscription_pre_consume_records" {
+									failureInjected = true
+									tx.AddError(errors.New("ledger unavailable"))
+								}
+							}))
+							t.Cleanup(func() { require.NoError(t, db.Callback().Create().Remove(callback)) })
+						} else {
+							const callback = "test:billing-snapshot-failure"
+							require.NoError(t, db.Callback().Row().Before("gorm:row").Register(callback, func(tx *gorm.DB) {
+								if tx.Statement.TableExpr != nil && strings.Contains(tx.Statement.TableExpr.SQL, "AS clock") {
+									failureInjected = true
+									tx.AddError(errors.New("snapshot unavailable"))
+								}
+							}))
+							t.Cleanup(func() { require.NoError(t, db.Callback().Row().Remove(callback)) })
+						}
+						c, _ := gin.CreateTestContext(httptest.NewRecorder())
+						info := &relaycommon.RelayInfo{UserId: userID, TokenId: userID, TokenKey: "preparation-token", UsingGroup: "vip", RequestId: scenario, ForcePreConsume: true}
+						info.UserSetting.BillingPreference = "subscription_first"
+						_, apiErr := NewBillingSession(c, info, 10)
+						require.NotNil(t, apiErr, "database failures must never silently charge the wallet")
+						if scenario == "token insufficient" {
+							assert.ErrorContains(t, apiErr, "token quota is not enough")
+						} else {
+							assert.True(t, failureInjected)
+						}
+						var user model.User
+						var token model.Token
+						require.NoError(t, db.First(&user, userID).Error)
+						require.NoError(t, db.First(&token, userID).Error)
+						assert.Equal(t, 1000, user.Quota)
+						wantToken := 1000
+						if scenario == "token insufficient" {
+							wantToken = 0
+						}
+						assert.Equal(t, wantToken, token.RemainQuota)
+						require.NoError(t, db.First(&sub, sub.Id).Error)
+						assert.EqualValues(t, 90, sub.AmountUsed)
+						return
+					}
+
+					prepared, err := model.PrepareUserSubscriptionPreConsume(scenario, userID, "vip", 10)
+					require.NoError(t, err)
+					wantUsed := int64(100)
+					switch scenario {
+					case "last quota idempotency", "refunded request", "settled request":
+						_, err = prepared.PreConsume()
+						require.NoError(t, err)
+						prepared, err = model.PrepareUserSubscriptionPreConsume(scenario, userID, "vip", 10)
+						require.NoError(t, err, "the existing reservation wins even when no subscription quota remains")
+						_, ownershipErr := model.PrepareUserSubscriptionPreConsume(scenario, userID+1, "vip", 10)
+						require.Error(t, ownershipErr)
+						if scenario == "refunded request" {
+							require.NoError(t, model.RefundSubscriptionPreConsume(scenario))
+							wantUsed = 90
+						} else if scenario == "settled request" {
+							require.NoError(t, model.SettleSubscriptionPreConsume(scenario, 10))
+						}
+					case "quota taken":
+						_, err = model.PreConsumeUserSubscription("competing-request", userID, "vip", 10)
+						require.NoError(t, err)
+					case "plan group changed":
+						require.NoError(t, db.Model(&plan).Update("allowed_groups", model.SubscriptionAllowedGroups{"other"}).Error)
+						wantUsed = 90
+					case "expired":
+						require.NoError(t, db.Model(&sub).Update("end_time", now-1).Error)
+						wantUsed = 90
+					case "reset changed":
+						require.NoError(t, db.Model(&sub).Updates(map[string]any{"amount_used": 20, "last_reset_time": now - 3601, "next_reset_time": now - 1}).Error)
+						wantUsed = 10
+					case "reset already due":
+						wantUsed = 10
+					}
+					result, err := prepared.PreConsume()
+					switch scenario {
+					case "refunded request", "settled request":
+						require.Error(t, err, "a terminal ledger record must not be revived after preparation")
+					case "quota taken", "plan group changed", "expired":
+						var unavailable *model.SubscriptionQuotaError
+						require.ErrorAs(t, err, &unavailable)
+						assert.True(t, unavailable.AllowWallet)
+					default:
+						require.NoError(t, err)
+						assert.EqualValues(t, 10, result.PreConsumed)
+					}
+					require.NoError(t, db.First(&sub, sub.Id).Error)
+					assert.Equal(t, wantUsed, sub.AmountUsed)
+					if strings.HasPrefix(scenario, "reset") {
+						assert.EqualValues(t, 1, sub.QuotaResetVersion)
+						assert.Greater(t, sub.NextResetTime, now)
+					}
+				})
+			}
 		})
 	}
 }

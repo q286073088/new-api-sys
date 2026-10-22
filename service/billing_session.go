@@ -413,6 +413,14 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		if subConsume <= 0 {
 			subConsume = 1
 		}
+		prepared, err := model.PrepareUserSubscriptionPreConsume(relayInfo.RequestId, relayInfo.UserId, relayInfo.UsingGroup, subConsume)
+		if err != nil {
+			var quotaErr *model.SubscriptionQuotaError
+			if errors.As(err, &quotaErr) {
+				return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+			}
+			return nil, types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
+		}
 		session := &BillingSession{
 			relayInfo: relayInfo,
 			funding: &SubscriptionFunding{
@@ -420,6 +428,7 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 				userId:    relayInfo.UserId,
 				group:     relayInfo.UsingGroup,
 				amount:    subConsume,
+				prepared:  prepared,
 			},
 		}
 		// 必须传 subConsume 而非 preConsumedQuota，保证 SubscriptionFunding.amount、
@@ -448,14 +457,6 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 	case "subscription_first":
 		fallthrough
 	default:
-		// Wallet-only accounts do not need a subscription reservation transaction.
-		hasSub, err := model.HasActiveUserSubscription(relayInfo.UserId)
-		if err != nil {
-			return nil, types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
-		}
-		if !hasSub {
-			return tryWallet()
-		}
 		session, apiErr := trySubscription()
 		if apiErr != nil {
 			var quotaErr *model.SubscriptionQuotaError

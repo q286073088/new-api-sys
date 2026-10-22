@@ -1399,61 +1399,76 @@ const maxSubscriptionTransactionAttempts = 3
 
 type subscriptionPreConsumeCandidate struct {
 	UserSubscription `gorm:"embedded"`
+	DBNow            int64          `gorm:"column:preconsume_now"`
+	ExistingRecordId int            `gorm:"column:preconsume_record_id"`
 	JoinedPlanId     int            `gorm:"column:preconsume_plan_id"`
 	AllowedGroupsRaw sql.NullString `gorm:"column:preconsume_plan_allowed_groups"`
 	ResetPeriod      string         `gorm:"column:preconsume_plan_reset_period"`
 	ResetCustomSecs  int64          `gorm:"column:preconsume_plan_reset_custom_secs"`
 }
 
-// PreConsumeUserSubscription reserves subscription quota for one request.
-//
-// The common path takes a single row lock: one conditional UPDATE both acquires
-// the row lock and enforces the remaining quota. A non-locking joined snapshot
-// replaces a separate subscription-list read and filters rows that are clearly
-// unavailable; candidates that may be charged are revalidated against the plan
-// inside the transaction. No cache I/O runs while a row lock is held.
-func PreConsumeUserSubscription(requestId string, userId int, group string, amount int64) (*SubscriptionPreConsumeResult, error) {
+// SubscriptionPreConsumePreparation belongs to one billing attempt. Its snapshot
+// only selects candidates; PreConsume revalidates quota, plans and idempotency
+// inside the short reservation transaction before any subscription is charged.
+type SubscriptionPreConsumePreparation struct {
+	requestId   string
+	userId      int
+	group       string
+	amount      int64
+	subs        []UserSubscription
+	unavailable SubscriptionQuotaError
+}
+
+// PrepareUserSubscriptionPreConsume determines eligibility before token quota is
+// reserved. The clock, request ledger and subscriptions share one consistent
+// SELECT snapshot, so a committed reservation cannot look like exhausted quota
+// and accidentally fall back to the wallet. No row locks or writes are needed.
+func PrepareUserSubscriptionPreConsume(requestId string, userId int, group string, amount int64) (*SubscriptionPreConsumePreparation, error) {
 	if userId <= 0 || strings.TrimSpace(requestId) == "" || amount <= 0 {
 		return nil, errors.New("invalid subscription pre-consume arguments")
-	}
-	if group == "" || group == "auto" {
-		return nil, errors.New("subscription billing requires a resolved group")
-	}
-	// MySQL REPEATABLE READ takes gap locks for locking reads that find no row.
-	// At the right edge of the unique request_id index, independent requests on
-	// different nodes can then deadlock while inserting different IDs. READ
-	// COMMITTED keeps each request_id check current without taking missing-key
-	// gap locks. The isolation change is scoped to these transactions.
-	var txOptions *sql.TxOptions
-	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
-		txOptions = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
 	}
 	ctx, cancel := context.WithTimeout(DB.Statement.Context, 12*time.Second)
 	defer cancel()
 	db := DB.WithContext(ctx)
 
-	now := getDBTimestampTx(db)
-	if existing, found, err := loadSubscriptionPreConsumeRecord(db, requestId, userId); err != nil {
-		return nil, err
-	} else if found {
-		return existing, nil
-	}
-
 	var snapshots []subscriptionPreConsumeCandidate
-	if err := db.Table("user_subscriptions").
-		Select("user_subscriptions.*, subscription_plans.id AS preconsume_plan_id, subscription_plans.allowed_groups AS preconsume_plan_allowed_groups, subscription_plans.quota_reset_period AS preconsume_plan_reset_period, subscription_plans.quota_reset_custom_seconds AS preconsume_plan_reset_custom_secs").
+	if err := db.Table("(?) AS clock", db.Raw("SELECT "+dbTimestampExpression()+" AS now")).
+		Select("user_subscriptions.*, clock.now AS preconsume_now, ledger.id AS preconsume_record_id, subscription_plans.id AS preconsume_plan_id, subscription_plans.allowed_groups AS preconsume_plan_allowed_groups, subscription_plans.quota_reset_period AS preconsume_plan_reset_period, subscription_plans.quota_reset_custom_seconds AS preconsume_plan_reset_custom_secs").
+		Joins("LEFT JOIN subscription_pre_consume_records AS ledger ON ledger.request_id = ?", requestId).
+		Joins("LEFT JOIN user_subscriptions ON user_subscriptions.user_id = ? AND user_subscriptions.status = ? AND user_subscriptions.end_time > clock.now", userId, "active").
 		Joins("LEFT JOIN subscription_plans ON subscription_plans.id = user_subscriptions.plan_id").
-		Where("user_subscriptions.user_id = ? AND user_subscriptions.status = ? AND user_subscriptions.end_time > ?", userId, "active", now).
 		Order("user_subscriptions.end_time asc, user_subscriptions.id asc").
 		Scan(&snapshots).Error; err != nil {
 		return nil, err
 	}
-	if len(snapshots) == 0 {
+	prepared := &SubscriptionPreConsumePreparation{
+		requestId: requestId, userId: userId, group: group, amount: amount,
+		unavailable: SubscriptionQuotaError{NoMatchingGroup: true, AllowWallet: true},
+	}
+	if len(snapshots) == 0 || snapshots[0].DBNow <= 0 {
+		return nil, errors.New("subscription snapshot did not return database time")
+	}
+	if snapshots[0].ExistingRecordId != 0 {
+		// Validate ownership and lifecycle before any token write. PreConsume
+		// reads the record again, so a concurrent refund is still terminal.
+		if _, found, err := loadSubscriptionPreConsumeRecord(db, requestId, userId); err != nil {
+			return nil, err
+		} else if !found {
+			return nil, gorm.ErrRecordNotFound
+		}
+		return prepared, nil
+	}
+	if snapshots[0].Id == 0 {
+		// Preserve subscription_first wallet fallback for users without an
+		// active subscription, including requests whose group is still auto.
 		return nil, &SubscriptionQuotaError{NoMatchingGroup: true, AllowWallet: true}
 	}
+	if group == "" || group == "auto" {
+		return nil, errors.New("subscription billing requires a resolved group")
+	}
 
-	var result *SubscriptionPreConsumeResult
-	unavailable := &SubscriptionQuotaError{NoMatchingGroup: true, AllowWallet: true}
+	now := snapshots[0].DBNow
+	unavailable := &prepared.unavailable
 	subs := make([]UserSubscription, 0, len(snapshots))
 	for i := range snapshots {
 		candidate := &snapshots[i]
@@ -1495,19 +1510,46 @@ func PreConsumeUserSubscription(requestId string, userId int, group string, amou
 		subs = append(subs, candidate.UserSubscription)
 	}
 	if len(subs) == 0 {
-		if existing, found, err := loadSubscriptionPreConsumeRecord(db, requestId, userId); err != nil {
-			return nil, err
-		} else if found {
-			return existing, nil
-		}
 		return nil, unavailable
 	}
+	prepared.subs = subs
+	return prepared, nil
+}
+
+// PreConsumeUserSubscription preserves the direct model entry point. Service
+// callers prepare first and reuse the result after reserving token quota.
+func PreConsumeUserSubscription(requestId string, userId int, group string, amount int64) (*SubscriptionPreConsumeResult, error) {
+	if group == "" || group == "auto" {
+		return nil, errors.New("subscription billing requires a resolved group")
+	}
+	prepared, err := PrepareUserSubscriptionPreConsume(requestId, userId, group, amount)
+	if err != nil {
+		return nil, err
+	}
+	return prepared.PreConsume()
+}
+
+func (p *SubscriptionPreConsumePreparation) PreConsume() (*SubscriptionPreConsumeResult, error) {
+	if p == nil || p.userId <= 0 || p.amount <= 0 || p.requestId == "" || p.group == "" || p.group == "auto" {
+		return nil, errors.New("invalid subscription pre-consume preparation")
+	}
+	requestId, userId, group, amount := p.requestId, p.userId, p.group, p.amount
+	unavailable := p.unavailable
+	// Keep the missing-key idempotency check free of MySQL gap locks.
+	var txOptions *sql.TxOptions
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		txOptions = &sql.TxOptions{Isolation: sql.LevelReadCommitted}
+	}
+	ctx, cancel := context.WithTimeout(DB.Statement.Context, 12*time.Second)
+	defer cancel()
+	db := DB.WithContext(ctx)
+	var result *SubscriptionPreConsumeResult
 	run := func(query *gorm.DB) error {
 	candidates:
-		for i := range subs {
-			snapshot := &subs[i]
+		for i := range p.subs {
+			snapshot := &p.subs[i]
 			for attempt := 1; ; attempt++ {
-				candidateResult, duplicate, err := reserveSubscriptionQuota(query, txOptions, requestId, userId, group, amount, now, snapshot, unavailable)
+				candidateResult, duplicate, err := reserveSubscriptionQuota(query, txOptions, requestId, userId, group, amount, snapshot, &unavailable)
 				switch {
 				case err == nil:
 					result = candidateResult
@@ -1535,13 +1577,13 @@ func PreConsumeUserSubscription(requestId string, userId int, group string, amou
 		}
 		// Every candidate was rejected, but a concurrent request with the same
 		// ID may have reserved quota after our last check.
-		if existing, found, err := loadSubscriptionPreConsumeRecord(db, requestId, userId); err != nil {
+		if existing, found, err := loadSubscriptionPreConsumeRecord(query, requestId, userId); err != nil {
 			return err
 		} else if found {
 			result = existing
 			return nil
 		}
-		return unavailable
+		return &unavailable
 	}
 
 	if !common.UsingMainDatabase(common.DatabaseTypeMySQL) {
@@ -1583,7 +1625,7 @@ func PreConsumeUserSubscription(requestId string, userId int, group string, amou
 // transaction. It returns errSubscriptionCandidateUnavailable when the caller
 // should try the next candidate, and duplicate=true when another request with
 // the same ID won the unique insert and the transaction was rolled back.
-func reserveSubscriptionQuota(query *gorm.DB, txOptions *sql.TxOptions, requestId string, userId int, group string, amount, now int64, snapshot *UserSubscription, unavailable *SubscriptionQuotaError) (*SubscriptionPreConsumeResult, bool, error) {
+func reserveSubscriptionQuota(query *gorm.DB, txOptions *sql.TxOptions, requestId string, userId int, group string, amount int64, snapshot *UserSubscription, unavailable *SubscriptionQuotaError) (*SubscriptionPreConsumeResult, bool, error) {
 	var result *SubscriptionPreConsumeResult
 	duplicate := false
 	err := query.Transaction(func(tx *gorm.DB) error {
@@ -1593,12 +1635,19 @@ func reserveSubscriptionQuota(query *gorm.DB, txOptions *sql.TxOptions, requestI
 			result = existing
 			return nil
 		}
-		var plan SubscriptionPlan
-		if err := tx.Where("id = ?", snapshot.PlanId).First(&plan).Error; err != nil {
+		var current struct {
+			SubscriptionPlan `gorm:"embedded"`
+			DBNow            int64 `gorm:"column:preconsume_now"`
+		}
+		if err := tx.Model(&SubscriptionPlan{}).Select("subscription_plans.*, "+dbTimestampExpression()+" AS preconsume_now").Where("id = ?", snapshot.PlanId).First(&current).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return fmt.Errorf("subscription plan %d missing", snapshot.PlanId)
 			}
 			return err
+		}
+		plan, now := current.SubscriptionPlan, current.DBNow
+		if now <= 0 {
+			return errors.New("subscription plan did not return database time")
 		}
 		// Group restrictions come from the database, not the plan cache, so an
 		// edit made on another instance applies on the next request.
@@ -1616,7 +1665,8 @@ func reserveSubscriptionQuota(query *gorm.DB, txOptions *sql.TxOptions, requestI
 			// slow path below re-evaluates the current plan under the row lock.
 			updated := tx.Model(&UserSubscription{}).
 				Where("id = ? AND user_id = ? AND plan_id = ? AND status = ? AND end_time > ?", snapshot.Id, userId, snapshot.PlanId, "active", now).
-				Where("amount_used <= ?", int64(math.MaxInt64)-amount).
+				Where("quota_reset_version = ? AND next_reset_time = ? AND last_reset_time = ? AND start_time = ?", snapshot.QuotaResetVersion, snapshot.NextResetTime, snapshot.LastResetTime, snapshot.StartTime).
+				Where("amount_used >= 0 AND amount_used <= ?", int64(math.MaxInt64)-amount).
 				Where("(amount_total <= 0 OR amount_used + ? <= amount_total)", amount).
 				UpdateColumns(map[string]any{
 					"amount_used": gorm.Expr("amount_used + ?", amount),

@@ -14,17 +14,22 @@ func GetDBTimestamp() int64 {
 // Use the active transaction to avoid waiting for another pooled connection.
 func getDBTimestampTx(tx *gorm.DB) int64 {
 	var ts int64
-	var err error
-	switch {
-	case common.UsingMainDatabase(common.DatabaseTypePostgreSQL):
-		err = tx.Raw("SELECT EXTRACT(EPOCH FROM NOW())::bigint").Scan(&ts).Error
-	case common.UsingMainDatabase(common.DatabaseTypeSQLite):
-		err = tx.Raw("SELECT strftime('%s','now')").Scan(&ts).Error
-	default:
-		err = tx.Raw("SELECT UNIX_TIMESTAMP()").Scan(&ts).Error
-	}
+	err := tx.Raw("SELECT " + dbTimestampExpression()).Scan(&ts).Error
 	if err != nil || ts <= 0 {
 		return common.GetTimestamp()
 	}
 	return ts
+}
+
+// dbTimestampExpression can share an existing read instead of requiring a
+// separate round trip. UNIX timestamps are independent of display time zones.
+func dbTimestampExpression() string {
+	switch {
+	case common.UsingMainDatabase(common.DatabaseTypePostgreSQL):
+		return "EXTRACT(EPOCH FROM NOW())::bigint"
+	case common.UsingMainDatabase(common.DatabaseTypeSQLite):
+		return "CAST(strftime('%s','now') AS bigint)"
+	default:
+		return "UNIX_TIMESTAMP()"
+	}
 }
