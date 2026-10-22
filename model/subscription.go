@@ -1397,12 +1397,21 @@ var errSubscriptionCandidateUnavailable = errors.New("subscription candidate una
 // rolled-back transaction. It never replays the upstream request.
 const maxSubscriptionTransactionAttempts = 3
 
+type subscriptionPreConsumeCandidate struct {
+	UserSubscription `gorm:"embedded"`
+	JoinedPlanId     int            `gorm:"column:preconsume_plan_id"`
+	AllowedGroupsRaw sql.NullString `gorm:"column:preconsume_plan_allowed_groups"`
+	ResetPeriod      string         `gorm:"column:preconsume_plan_reset_period"`
+	ResetCustomSecs  int64          `gorm:"column:preconsume_plan_reset_custom_secs"`
+}
+
 // PreConsumeUserSubscription reserves subscription quota for one request.
 //
 // The common path takes a single row lock: one conditional UPDATE both acquires
-// the row lock and enforces the remaining quota. Plans are always read from the
-// database inside the transaction, so an edit made on another instance applies
-// immediately and no cache I/O ever runs while a row lock is held.
+// the row lock and enforces the remaining quota. A non-locking joined snapshot
+// replaces a separate subscription-list read and filters rows that are clearly
+// unavailable; candidates that may be charged are revalidated against the plan
+// inside the transaction. No cache I/O runs while a row lock is held.
 func PreConsumeUserSubscription(requestId string, userId int, group string, amount int64) (*SubscriptionPreConsumeResult, error) {
 	if userId <= 0 || strings.TrimSpace(requestId) == "" || amount <= 0 {
 		return nil, errors.New("invalid subscription pre-consume arguments")
@@ -1430,17 +1439,69 @@ func PreConsumeUserSubscription(requestId string, userId int, group string, amou
 		return existing, nil
 	}
 
-	var subs []UserSubscription
-	if err := db.Where("user_id = ? AND status = ? AND end_time > ?", userId, "active", now).
-		Order("end_time asc, id asc").Find(&subs).Error; err != nil {
+	var snapshots []subscriptionPreConsumeCandidate
+	if err := db.Table("user_subscriptions").
+		Select("user_subscriptions.*, subscription_plans.id AS preconsume_plan_id, subscription_plans.allowed_groups AS preconsume_plan_allowed_groups, subscription_plans.quota_reset_period AS preconsume_plan_reset_period, subscription_plans.quota_reset_custom_seconds AS preconsume_plan_reset_custom_secs").
+		Joins("LEFT JOIN subscription_plans ON subscription_plans.id = user_subscriptions.plan_id").
+		Where("user_subscriptions.user_id = ? AND user_subscriptions.status = ? AND user_subscriptions.end_time > ?", userId, "active", now).
+		Order("user_subscriptions.end_time asc, user_subscriptions.id asc").
+		Scan(&snapshots).Error; err != nil {
 		return nil, err
 	}
-	if len(subs) == 0 {
+	if len(snapshots) == 0 {
 		return nil, &SubscriptionQuotaError{NoMatchingGroup: true, AllowWallet: true}
 	}
 
 	var result *SubscriptionPreConsumeResult
 	unavailable := &SubscriptionQuotaError{NoMatchingGroup: true, AllowWallet: true}
+	subs := make([]UserSubscription, 0, len(snapshots))
+	for i := range snapshots {
+		candidate := &snapshots[i]
+		if candidate.JoinedPlanId == 0 {
+			// Preserve the existing missing-plan error for corrupt references.
+			subs = append(subs, candidate.UserSubscription)
+			continue
+		}
+		allowedGroups := SubscriptionAllowedGroups{}
+		if candidate.AllowedGroupsRaw.Valid {
+			if err := allowedGroups.UnmarshalJSON([]byte(candidate.AllowedGroupsRaw.String)); err != nil {
+				// Keep malformed rows in order so they fail only if reached, as they
+				// did when each plan was loaded inside its candidate transaction.
+				subs = append(subs, candidate.UserSubscription)
+				continue
+			}
+		}
+		if !allowedGroups.Allows(group) {
+			continue
+		}
+		plan := &SubscriptionPlan{
+			Id:                      candidate.JoinedPlanId,
+			AllowedGroups:           allowedGroups,
+			QuotaResetPeriod:        candidate.ResetPeriod,
+			QuotaResetCustomSeconds: candidate.ResetCustomSecs,
+		}
+		_, _, resetDue, initializeSchedule := subscriptionResetState(&candidate.UserSubscription, plan, now)
+		quotaUnavailable := candidate.AmountUsed >= 0 && candidate.AmountTotal > 0 &&
+			candidate.AmountTotal-candidate.AmountUsed < amount
+		if !resetDue && !initializeSchedule && quotaUnavailable {
+			// The joined snapshot establishes group eligibility, fallback policy,
+			// and that no reset is due, so skip the row without a transaction/lock.
+			unavailable.NoMatchingGroup = false
+			if !candidate.AllowWalletOverflow {
+				unavailable.AllowWallet = false
+			}
+			continue
+		}
+		subs = append(subs, candidate.UserSubscription)
+	}
+	if len(subs) == 0 {
+		if existing, found, err := loadSubscriptionPreConsumeRecord(db, requestId, userId); err != nil {
+			return nil, err
+		} else if found {
+			return existing, nil
+		}
+		return nil, unavailable
+	}
 	run := func(query *gorm.DB) error {
 	candidates:
 		for i := range subs {

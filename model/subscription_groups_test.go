@@ -422,6 +422,104 @@ func TestSubscriptionPreConsumeSkipsLockedNonMatchingGroupSubscriptions(t *testi
 	}
 }
 
+func TestSubscriptionPreConsumeSkipsLockedExhaustedSubscription(t *testing.T) {
+	for _, dialect := range []string{"mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupReferralDatabase(t, dialect, false)
+			sqlDB, err := DB.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(4)
+
+			now := GetDBTimestamp()
+			plan := SubscriptionPlan{Title: "Exhausted subscription", AllowedGroups: SubscriptionAllowedGroups{"vip"}}
+			require.NoError(t, DB.Create(&plan).Error)
+			subs := []UserSubscription{
+				{Id: 8151, UserId: 9151, PlanId: plan.Id, AmountTotal: 10, AmountUsed: 10, NextResetTime: now + 3600, EndTime: now + 7200, Status: "active"},
+				{Id: 8152, UserId: 9151, PlanId: plan.Id, AmountTotal: 100, EndTime: now + 10800, Status: "active"},
+			}
+			require.NoError(t, DB.Create(&subs).Error)
+
+			locked := make(chan error, 1)
+			release := make(chan struct{})
+			var releaseOnce sync.Once
+			releaseLock := func() { releaseOnce.Do(func() { close(release) }) }
+			t.Cleanup(releaseLock)
+			lockDone := make(chan error, 1)
+			go func() {
+				lockDone <- DB.Transaction(func(tx *gorm.DB) error {
+					var current UserSubscription
+					if err := lockForUpdate(tx).First(&current, subs[0].Id).Error; err != nil {
+						return err
+					}
+					locked <- nil
+					<-release
+					return nil
+				})
+			}()
+			select {
+			case err := <-locked:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				releaseLock()
+				require.NoError(t, <-lockDone)
+				t.Fatal("could not acquire the exhausted subscription lock")
+			}
+
+			type preConsumeOutcome struct {
+				result *SubscriptionPreConsumeResult
+				err    error
+			}
+			outcome := make(chan preConsumeOutcome, 1)
+			go func() {
+				result, err := PreConsumeUserSubscription("skip-locked-exhausted-subscription", 9151, "vip", 10)
+				outcome <- preConsumeOutcome{result: result, err: err}
+			}()
+
+			completedWhileLocked := false
+			var preConsume preConsumeOutcome
+			select {
+			case preConsume = <-outcome:
+				completedWhileLocked = true
+			case <-time.After(2 * time.Second):
+			}
+			releaseLock()
+			require.NoError(t, <-lockDone)
+			if !completedWhileLocked {
+				select {
+				case preConsume = <-outcome:
+				case <-time.After(5 * time.Second):
+					t.Fatal("pre-consume did not finish after the exhausted row lock was released")
+				}
+			}
+			require.NoError(t, preConsume.err)
+			require.NotNil(t, preConsume.result)
+			assert.True(t, completedWhileLocked, "an exhausted subscription must be filtered before it can block on its row lock")
+			assert.Equal(t, subs[1].Id, preConsume.result.UserSubscriptionId)
+		})
+	}
+}
+
+func TestSubscriptionPreConsumeDoesNotScanUnusedMalformedPlanGroups(t *testing.T) {
+	setupReferralDatabase(t, "sqlite", false)
+	now := GetDBTimestamp()
+	plans := []SubscriptionPlan{
+		{Title: "Usable plan", AllowedGroups: SubscriptionAllowedGroups{"vip"}},
+		{Title: "Unused malformed plan", AllowedGroups: SubscriptionAllowedGroups{"other"}},
+	}
+	require.NoError(t, DB.Create(&plans).Error)
+	subs := []UserSubscription{
+		{Id: 8161, UserId: 9161, PlanId: plans[0].Id, AmountTotal: 100, EndTime: now + 1800, Status: "active"},
+		{Id: 8162, UserId: 9161, PlanId: plans[1].Id, AmountTotal: 100, EndTime: now + 3600, Status: "active"},
+	}
+	require.NoError(t, DB.Create(&subs).Error)
+	require.NoError(t, DB.Model(&SubscriptionPlan{}).Where("id = ?", plans[1].Id).Update("allowed_groups", `{"invalid":true}`).Error)
+
+	result, err := PreConsumeUserSubscription("unused-malformed-plan-groups", 9161, "vip", 10)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	assert.Equal(t, subs[0].Id, result.UserSubscriptionId)
+}
+
 func TestSubscriptionPreConsumeRetriesMySQLLockTimeout(t *testing.T) {
 	setupReferralDatabase(t, "mysql", false)
 	sqlDB, err := DB.DB()
