@@ -342,6 +342,191 @@ func TestSubscriptionPreConsumeConcurrentMySQL(t *testing.T) {
 	assert.Equal(t, isolationBefore, isolationAfter, "transaction isolation must not change the session default")
 }
 
+func TestSubscriptionPreConsumeSkipsLockedNonMatchingGroupSubscriptions(t *testing.T) {
+	for _, dialect := range []string{"mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupReferralDatabase(t, dialect, false)
+			sqlDB, err := DB.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(4)
+
+			now := GetDBTimestamp()
+			plans := []SubscriptionPlan{
+				{Title: "Earlier non-matching plan", AllowedGroups: SubscriptionAllowedGroups{"other"}},
+				{Title: "Matching plan", AllowedGroups: SubscriptionAllowedGroups{"vip"}},
+			}
+			require.NoError(t, DB.Create(&plans).Error)
+			subs := []UserSubscription{
+				{Id: 8101, UserId: 9101, PlanId: plans[0].Id, AmountTotal: 100, EndTime: now + 1800, Status: "active"},
+				{Id: 8102, UserId: 9101, PlanId: plans[1].Id, AmountTotal: 100, EndTime: now + 3600, Status: "active"},
+			}
+			require.NoError(t, DB.Create(&subs).Error)
+
+			locked := make(chan error, 1)
+			release := make(chan struct{})
+			var releaseOnce sync.Once
+			releaseLock := func() { releaseOnce.Do(func() { close(release) }) }
+			t.Cleanup(releaseLock)
+			lockDone := make(chan error, 1)
+			go func() {
+				lockDone <- DB.Transaction(func(tx *gorm.DB) error {
+					var sub UserSubscription
+					if err := lockForUpdate(tx).First(&sub, subs[0].Id).Error; err != nil {
+						return err
+					}
+					locked <- nil
+					<-release
+					return nil
+				})
+			}()
+			select {
+			case err := <-locked:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				releaseLock()
+				require.NoError(t, <-lockDone)
+				t.Fatal("could not acquire the unrelated subscription lock")
+			}
+
+			type preConsumeOutcome struct {
+				result *SubscriptionPreConsumeResult
+				err    error
+			}
+			outcome := make(chan preConsumeOutcome, 1)
+			go func() {
+				result, err := PreConsumeUserSubscription("skip-nonmatching-locked-subscription", 9101, "vip", 10)
+				outcome <- preConsumeOutcome{result: result, err: err}
+			}()
+
+			completedWhileLocked := false
+			var preConsume preConsumeOutcome
+			select {
+			case preConsume = <-outcome:
+				completedWhileLocked = true
+			case <-time.After(2 * time.Second):
+			}
+			releaseLock()
+			require.NoError(t, <-lockDone)
+			if !completedWhileLocked {
+				select {
+				case preConsume = <-outcome:
+				case <-time.After(5 * time.Second):
+					t.Fatal("pre-consume did not finish after the unrelated lock was released")
+				}
+			}
+			require.NoError(t, preConsume.err)
+			require.NotNil(t, preConsume.result)
+			assert.Equal(t, subs[1].Id, preConsume.result.UserSubscriptionId)
+			assert.True(t, completedWhileLocked, "pre-consume must not wait for a subscription whose plan excludes the requested group")
+		})
+	}
+}
+
+func TestSubscriptionPreConsumeRetriesMySQLLockTimeout(t *testing.T) {
+	setupReferralDatabase(t, "mysql", false)
+	sqlDB, err := DB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(4)
+
+	var lockWaitBefore int
+	require.NoError(t, DB.Raw("SELECT @@SESSION.innodb_lock_wait_timeout").Scan(&lockWaitBefore).Error)
+	timedOut := make(chan struct{}, 1)
+	// Pre-consume takes the quota row lock with a conditional UPDATE, so the
+	// 1205 surfaces on the update callbacks rather than on a locking read.
+	const queryCallbackName = "test:subscription-lock-timeout-query"
+	require.NoError(t, DB.Callback().Query().After("gorm:query").Register(queryCallbackName, func(tx *gorm.DB) {
+		var mysqlErr *mysql.MySQLError
+		if errors.As(tx.Error, &mysqlErr) && mysqlErr.Number == 1205 {
+			select {
+			case timedOut <- struct{}{}:
+			default:
+			}
+		}
+	}))
+	t.Cleanup(func() { require.NoError(t, DB.Callback().Query().Remove(queryCallbackName)) })
+	const updateCallbackName = "test:subscription-lock-timeout-update"
+	require.NoError(t, DB.Callback().Update().After("gorm:update").Register(updateCallbackName, func(tx *gorm.DB) {
+		var mysqlErr *mysql.MySQLError
+		if errors.As(tx.Error, &mysqlErr) && mysqlErr.Number == 1205 {
+			select {
+			case timedOut <- struct{}{}:
+			default:
+			}
+		}
+	}))
+	t.Cleanup(func() { require.NoError(t, DB.Callback().Update().Remove(updateCallbackName)) })
+	now := GetDBTimestamp()
+	plan := SubscriptionPlan{Title: "Lock timeout retry", AllowedGroups: SubscriptionAllowedGroups{"vip"}}
+	require.NoError(t, DB.Create(&plan).Error)
+	sub := UserSubscription{Id: 8201, UserId: 9201, PlanId: plan.Id, AmountTotal: 100, EndTime: now + 3600, Status: "active"}
+	require.NoError(t, DB.Create(&sub).Error)
+
+	locked := make(chan error, 1)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseLock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseLock)
+	lockDone := make(chan error, 1)
+	go func() {
+		lockDone <- DB.Transaction(func(tx *gorm.DB) error {
+			var current UserSubscription
+			if err := lockForUpdate(tx).First(&current, sub.Id).Error; err != nil {
+				return err
+			}
+			locked <- nil
+			<-release
+			return nil
+		})
+	}()
+	select {
+	case err := <-locked:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		releaseLock()
+		require.NoError(t, <-lockDone)
+		t.Fatal("could not acquire the subscription lock")
+	}
+
+	type preConsumeOutcome struct {
+		result *SubscriptionPreConsumeResult
+		err    error
+	}
+	outcome := make(chan preConsumeOutcome, 1)
+	started := time.Now()
+	go func() {
+		result, err := PreConsumeUserSubscription("retry-after-lock-timeout", sub.UserId, "vip", 10)
+		outcome <- preConsumeOutcome{result: result, err: err}
+	}()
+	observedTimeout := false
+	select {
+	case <-timedOut:
+		observedTimeout = true
+	case <-time.After(6 * time.Second):
+	}
+	releaseLock()
+	require.NoError(t, <-lockDone)
+	select {
+	case result := <-outcome:
+		assert.Less(t, time.Since(started), 8*time.Second, "MySQL lock timeout must be bounded and the rolled-back reservation retried")
+		require.NoError(t, result.err)
+		require.NotNil(t, result.result)
+		assert.EqualValues(t, 10, result.result.PreConsumed)
+	case <-time.After(8 * time.Second):
+		t.Fatal("pre-consume did not retry after the lock was released")
+	}
+	assert.True(t, observedTimeout, "a real MySQL 1205 must trigger before releasing the blocking transaction")
+
+	var lockWaitAfter int
+	require.NoError(t, DB.Raw("SELECT @@SESSION.innodb_lock_wait_timeout").Scan(&lockWaitAfter).Error)
+	assert.Equal(t, lockWaitBefore, lockWaitAfter, "pre-consume must restore the pooled MySQL session setting")
+	var recordCount int64
+	require.NoError(t, DB.Model(&SubscriptionPreConsumeRecord{}).Where("request_id = ?", "retry-after-lock-timeout").Count(&recordCount).Error)
+	assert.EqualValues(t, 1, recordCount, "only the successful retry may persist a reservation")
+	var current UserSubscription
+	require.NoError(t, DB.First(&current, sub.Id).Error)
+	assert.EqualValues(t, 10, current.AmountUsed)
+}
+
 func TestSubscriptionPreConsumeRequestOwnership(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
@@ -443,13 +628,16 @@ func TestSubscriptionPreConsumeTransactionRollback(t *testing.T) {
 			require.NoError(t, DB.Create(&sub).Error)
 
 			var deadlockErr error = &mysql.MySQLError{Number: 1213}
+			var lockTimeoutErr error = &mysql.MySQLError{Number: 1205}
 			if dialect == "postgres" {
 				deadlockErr = &pgconn.PgError{Code: "40P01"}
+				lockTimeoutErr = errors.New("non-retryable PostgreSQL statement timeout")
 			}
 
 			// Fail after both the request record and quota update have executed.
 			// Every retry must start a fresh transaction; no failed attempt can
 			// leave either half of a reservation behind.
+			var expectedUsed int64
 			for _, tc := range []struct {
 				name         string
 				failures     int32
@@ -460,8 +648,13 @@ func TestSubscriptionPreConsumeTransactionRollback(t *testing.T) {
 				{name: "deadlock_then_success", failures: 2, err: fmt.Errorf("wrapped: %w", deadlockErr), wantAttempts: 3, wantSuccess: true},
 				{name: "deadlock_limit", failures: 5, err: deadlockErr, wantAttempts: 3},
 				{name: "non_retryable_error", failures: 5, err: errors.New("database unavailable"), wantAttempts: 1},
+				{name: "lock_timeout_then_success", failures: 2, err: lockTimeoutErr, wantAttempts: 3, wantSuccess: true},
+				{name: "lock_timeout_limit", failures: 5, err: lockTimeoutErr, wantAttempts: 3},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
+					if strings.HasPrefix(tc.name, "lock_timeout") && dialect != "mysql" {
+						t.Skip("MySQL lock-wait timeout recovery")
+					}
 					var attempts atomic.Int32
 					callbackName := "test:subscription-reservation-rollback"
 					require.NoError(t, DB.Callback().Update().After("gorm:update").Register(callbackName, func(tx *gorm.DB) {
@@ -485,12 +678,13 @@ func TestSubscriptionPreConsumeTransactionRollback(t *testing.T) {
 					require.NoError(t, DB.Model(&SubscriptionPreConsumeRecord{}).Where("request_id = ?", requestID).Count(&records).Error)
 					if tc.wantSuccess {
 						assert.EqualValues(t, 1, records)
+						expectedUsed += 10
 					} else {
 						assert.Zero(t, records)
 					}
 					var current UserSubscription
 					require.NoError(t, DB.First(&current, sub.Id).Error)
-					assert.EqualValues(t, 10, current.AmountUsed, "only the successful reservation may debit quota")
+					assert.Equal(t, expectedUsed, current.AmountUsed, "only the successful reservation may debit quota")
 				})
 			}
 		})
