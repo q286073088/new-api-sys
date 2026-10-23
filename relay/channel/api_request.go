@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"regexp"
 	"strings"
 	"sync"
@@ -565,14 +566,17 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		StartedAt: time.Now(),
 		Host:      req.URL.Host,
 		Timeout:   relayClient.Timeout,
+		BodyBytes: req.ContentLength,
 	}
 	info.UpstreamDiagnostics = diagnostics
+	diagnostics.Transport = common.NewUpstreamTransportDiagnostics(diagnostics.StartedAt)
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), diagnostics.Transport.Trace()))
 	common2.MarkRequestPhase(c.Request.Context(), "upstream_request_started")
 	resp, err := relayClient.Do(req)
-	common2.MarkRequestPhase(c.Request.Context(), "upstream_headers_finished")
 	diagnostics.CompletedAt = time.Now()
 	diagnostics.Err = err
 	if resp != nil {
+		common2.MarkRequestPhase(c.Request.Context(), "upstream_headers_finished")
 		diagnostics.StatusCode = resp.StatusCode
 		diagnostics.Protocol = resp.Proto
 		for _, header := range []string{common2.RequestIdKey, "X-Request-Id", "Request-Id", "X-Amzn-Requestid"} {
@@ -583,6 +587,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 	}
 	if err != nil {
+		common2.MarkRequestPhase(c.Request.Context(), "upstream_request_failed")
 		logger.LogError(c, "do request failed: "+err.Error())
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
 	}
@@ -601,8 +606,8 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		))
 	}
 
-	if upID := resp.Header.Get(common2.RequestIdKey); upID != "" {
-		c.Set(common2.UpstreamRequestIdKey, upID)
+	if diagnostics.RequestID != "" {
+		c.Set(common2.UpstreamRequestIdKey, diagnostics.RequestID)
 	}
 
 	_ = req.Body.Close()

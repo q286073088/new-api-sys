@@ -15,19 +15,39 @@ import (
 )
 
 func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo, other *model.LogOther) {
-	if info == nil || ctx.Request == nil {
+	if info == nil || ctx == nil || ctx.Request == nil || other == nil {
 		return
 	}
 	ss, upstream := info.StreamStatus, info.UpstreamDiagnostics
 	clientErr := ctx.Request.Context().Err()
-	streamFailed := ss != nil && (!ss.IsNormalEnd() || ss.HasErrors() || ss.EndError != nil)
+	streamFailed := ss != nil && (!ss.IsNormalEnd() || ss.HasErrors() || ss.ResponseFailed() || ss.EndError != nil)
 	upstreamFailed := upstream != nil && (upstream.Err != nil || upstream.StatusCode >= 400)
-	if !streamFailed && !upstreamFailed && clientErr == nil && !info.MissingBillableUsage {
+	received, phases, truncated := common.RequestTimelineSnapshot(ctx.Request.Context())
+	slowStages := make([]string, 0, 4)
+	if !received.IsZero() && !info.StartTime.IsZero() && info.StartTime.Sub(received) >= 10*time.Second {
+		slowStages = append(slowStages, "before_relay")
+	}
+	if !info.StartTime.IsZero() && info.FirstResponseTime.After(info.StartTime) && info.FirstResponseTime.Sub(info.StartTime) >= 10*time.Second {
+		slowStages = append(slowStages, "first_response")
+	}
+	if upstream != nil {
+		if !info.StartTime.IsZero() && upstream.StartedAt.Sub(info.StartTime) >= 10*time.Second {
+			slowStages = append(slowStages, "upstream_preparation")
+		}
+		if upstream.CompletedAt.Sub(upstream.StartedAt) >= 10*time.Second {
+			if upstream.StatusCode > 0 {
+				slowStages = append(slowStages, "upstream_headers")
+			} else {
+				slowStages = append(slowStages, "upstream_request")
+			}
+		}
+	}
+	if !streamFailed && !upstreamFailed && clientErr == nil && !info.MissingBillableUsage && len(slowStages) == 0 {
 		return
 	}
 
 	diagnostics := map[string]any{
-		"diagnostics_version":    3,
+		"diagnostics_version":    4,
 		"gateway_request_id":     info.RequestId,
 		"gateway_version":        common.Version,
 		"request_path":           ctx.Request.URL.Path,
@@ -38,6 +58,9 @@ func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo
 		"client_user_agent":      relayDiagnosticText(info, ctx.Request.UserAgent()),
 		"attempt_number":         info.RetryIndex + 1,
 		"request_host":           relayDiagnosticText(info, ctx.Request.Host),
+	}
+	if len(slowStages) > 0 {
+		diagnostics["slow_stages"] = slowStages
 	}
 	if ray := ctx.GetHeader("CF-Ray"); ray != "" {
 		diagnostics["cloudflare_ray"] = relayDiagnosticText(info, ray)
@@ -64,7 +87,7 @@ func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo
 		}
 	}
 	diagnosticStart := info.StartTime
-	if received, _, _ := common.RequestTimelineSnapshot(ctx.Request.Context()); !received.IsZero() {
+	if !received.IsZero() {
 		diagnosticStart = received
 	}
 	if connection, ok := common.GetConnectionDiagnostics(ctx.Request.Context()); ok {
@@ -89,11 +112,25 @@ func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo
 	}
 	if upstream != nil {
 		diagnostics["upstream_host"] = upstream.Host
+		if upstream.BodyBytes >= 0 {
+			diagnostics["upstream_request_body_bytes"] = upstream.BodyBytes
+		}
+		diagnostics["upstream_started_at"] = common.DiagnosticTime(upstream.StartedAt)
+		if !upstream.CompletedAt.IsZero() {
+			diagnostics["upstream_completed_at"] = common.DiagnosticTime(upstream.CompletedAt)
+			diagnostics["upstream_elapsed_ms"] = max(0, upstream.CompletedAt.Sub(upstream.StartedAt).Milliseconds())
+			if upstream.StatusCode > 0 {
+				diagnostics["upstream_headers_finished_at"] = common.DiagnosticTime(upstream.CompletedAt)
+				diagnostics["headers_elapsed_ms"] = max(0, upstream.CompletedAt.Sub(upstream.StartedAt).Milliseconds())
+			}
+		}
+		if upstream.Transport != nil {
+			diagnostics["upstream_transport"] = upstream.Transport.Snapshot()
+		}
 		diagnostics["relay_timeout_seconds"] = upstream.Timeout.Seconds()
 		if upstream.StatusCode > 0 {
 			diagnostics["upstream_status"] = upstream.StatusCode
 			diagnostics["upstream_protocol"] = upstream.Protocol
-			diagnostics["headers_elapsed_ms"] = max(0, upstream.CompletedAt.Sub(upstream.StartedAt).Milliseconds())
 		}
 		if upstream.RequestID != "" {
 			diagnostics["upstream_request_id"] = relayDiagnosticText(info, upstream.RequestID)
@@ -174,10 +211,15 @@ func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo
 	}
 
 	diagnostics["timezone"] = "Asia/Shanghai (UTC+08:00)"
-	if started, phases, truncated := common.RequestTimelineSnapshot(ctx.Request.Context()); !started.IsZero() {
-		diagnostics["gateway_received_at"] = common.DiagnosticTime(started)
-		diagnostics["gateway_elapsed_ms"] = max(0, time.Since(started).Milliseconds())
-		diagnostics["before_relay_elapsed_ms"] = max(0, info.StartTime.Sub(started).Milliseconds())
+	if !received.IsZero() {
+		diagnostics["gateway_received_at"] = common.DiagnosticTime(received)
+		diagnostics["gateway_elapsed_ms"] = max(0, time.Since(received).Milliseconds())
+		if !info.StartTime.IsZero() {
+			diagnostics["before_relay_elapsed_ms"] = max(0, info.StartTime.Sub(received).Milliseconds())
+			if info.FirstResponseTime.After(info.StartTime) {
+				diagnostics["gateway_first_response_ms"] = max(0, info.FirstResponseTime.Sub(received).Milliseconds())
+			}
+		}
 		diagnostics["request_phases"] = phases
 		diagnostics["request_phases_truncated"] = truncated
 		diagnostics["downstream_keepalive"] = common.RequestKeepaliveSnapshot(ctx.Request.Context())

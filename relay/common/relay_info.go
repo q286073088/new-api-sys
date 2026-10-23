@@ -90,6 +90,8 @@ type UpstreamDiagnostics struct {
 	RequestID   string
 	Timeout     time.Duration
 	Err         error
+	Transport   *UpstreamTransportDiagnostics
+	BodyBytes   int64
 }
 type RelayInfo struct {
 	MissingBillableUsage bool
