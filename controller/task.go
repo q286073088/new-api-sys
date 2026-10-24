@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay"
@@ -53,6 +54,11 @@ func GetTask(c *gin.Context) {
 	failReason := task.FailReason
 	if task.Status == model.TaskStatusSuccess && taskFailReasonIsLegacyResultURL(task.FailReason) {
 		failReason = ""
+	}
+	if failReason != "" && !service.IsAdminViewer(c) {
+		// Provider messages can name the upstream or echo its payload. Users get
+		// the generic text; the real reason stays in the task row and admin logs.
+		failReason = service.TaskFailureMessageForViewer(c)
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"task_id":     task.TaskID,
@@ -416,7 +422,7 @@ func GetAllTask(c *gin.Context) {
 	queryParams := model.SyncTaskQueryParams{Platform: constant.TaskPlatform(c.Query("platform")), TaskID: c.Query("task_id"), Status: c.Query("status"), Action: c.Query("action"), StartTimestamp: startTimestamp, EndTimestamp: endTimestamp, ChannelID: c.Query("channel_id")}
 	items := model.TaskGetAllTasks(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
 	pageInfo.SetTotal(int(model.TaskCountAllTasks(queryParams)))
-	pageInfo.SetItems(tasksToDto(items, true, c.GetInt("role")))
+	pageInfo.SetItems(tasksToDto(items, true, c.GetInt("role"), i18n.GetLangFromContext(c)))
 	common.ApiSuccess(c, pageInfo)
 }
 
@@ -428,11 +434,11 @@ func GetUserTask(c *gin.Context) {
 	queryParams := model.SyncTaskQueryParams{Platform: constant.TaskPlatform(c.Query("platform")), TaskID: c.Query("task_id"), Status: c.Query("status"), Action: c.Query("action"), StartTimestamp: startTimestamp, EndTimestamp: endTimestamp}
 	items := model.TaskGetAllUserTask(userID, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
 	pageInfo.SetTotal(int(model.TaskCountAllUserTask(userID, queryParams)))
-	pageInfo.SetItems(tasksToDto(items, false, common.RoleCommonUser))
+	pageInfo.SetItems(tasksToDto(items, false, common.RoleCommonUser, i18n.GetLangFromContext(c)))
 	common.ApiSuccess(c, pageInfo)
 }
 
-func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskDto {
+func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int, lang string) []*dto.TaskDto {
 	var userIDMap map[int]*model.UserBase
 	if fillUser {
 		userIDMap = make(map[int]*model.UserBase)
@@ -460,6 +466,14 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskD
 			item.ResultURL = ""
 			if taskFailReasonIsLegacyResultURL(task.FailReason) {
 				item.FailReason = ""
+			}
+		}
+		if viewerRole < common.RoleAdminUser {
+			// Ordinary users see the model they requested, never the mapped
+			// upstream name, and a generic failure reason.
+			item.Properties = service.PublicTaskProperties(task.Properties)
+			if item.FailReason != "" {
+				item.FailReason = service.TaskFailureMessage(lang)
 			}
 		}
 		if viewerRole >= common.RoleAdminUser {

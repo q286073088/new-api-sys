@@ -241,6 +241,13 @@ export interface LogOtherData {
     };
     // Reject / intercept reason (admin only)
     reject_reason?: string;
+    // Provider's own failure text, kept when the message shown to the log
+    // owner was replaced by a generic failure (admin only).
+    upstream_error?: string;
+    // Exact refund reason when the public one is generic (admin only).
+    reason_detail?: string;
+    // Model name the channel actually maps to, for task logs (admin only).
+    upstream_model_name?: string;
     task_plugin?: TaskPluginInfo;
   };
   root_info?: {

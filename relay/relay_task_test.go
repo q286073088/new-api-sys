@@ -457,6 +457,7 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 				assert.Equal(t, tc.wantCode, taskErr.Code)
 				assert.Equal(t, tc.status, taskErr.StatusCode)
 				assert.Contains(t, taskErr.Message, "upstream body")
+				assert.True(t, taskErr.Upstream, "the operator-facing error keeps the provider body")
 				assert.Nil(t, result)
 				return
 			}

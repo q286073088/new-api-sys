@@ -361,7 +361,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	// or 202 Accepted, and parseSubmitResponse receives the exact status code.
 	if resp.StatusCode/100 != 2 {
 		responseBody, _ := io.ReadAll(resp.Body)
-		return nil, service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode)
+		// The body is the provider's own error payload: keep it in the channel
+		// error log only, never in the client-visible task error.
+		return nil, service.TaskErrorWrapperUpstream(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode)
 	}
 
 	// 10. Parse only. The controller presents the response after the durable
@@ -507,6 +509,11 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 				taskResp = service.TaskErrorWrapper(err, "convert_to_openai_video_failed", http.StatusInternalServerError)
 				return
 			}
+			// Renderers echo the persisted provider snapshot, including its
+			// error message; only operators may read that text.
+			if !service.IsAdminViewer(c) {
+				openAIVideoData = service.PublicOpenAIVideoBody(openAIVideoData, c)
+			}
 			respBody = openAIVideoData
 			return
 		}
@@ -514,10 +521,18 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 		return
 	}
 
-	// 通用 TaskDto 格式
+	// 通用 TaskDto 格式。该响应直接返回给用户，模型映射与上游失败原文都属于
+	// 运营信息，只在管理员视图中保留。
+	taskDto := TaskModel2Dto(originTask)
+	if !service.IsAdminViewer(c) {
+		taskDto.Properties = service.PublicTaskProperties(originTask.Properties)
+		if taskDto.FailReason != "" {
+			taskDto.FailReason = service.TaskFailureMessageForViewer(c)
+		}
+	}
 	respBody, err = common.Marshal(dto.TaskResponse[any]{
 		Code: "success",
-		Data: TaskModel2Dto(originTask),
+		Data: taskDto,
 	})
 	if err != nil {
 		taskResp = service.TaskErrorWrapper(err, "marshal_response_failed", http.StatusInternalServerError)

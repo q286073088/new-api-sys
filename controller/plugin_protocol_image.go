@@ -103,9 +103,13 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 		}
 	}
 	if task.Status == model.TaskStatusFailure {
+		// The persisted reason is the provider's own text; the caller only gets
+		// the generic failure message.
 		reason := strings.TrimSpace(task.FailReason)
 		if reason == "" {
 			reason = "image generation failed"
+		} else {
+			reason = service.TaskFailureMessageForViewer(c)
 		}
 		respondTaskPluginImageError(c, service.TaskErrorWrapperLocal(errors.New(reason), "image_generation_failed", http.StatusBadRequest))
 		return

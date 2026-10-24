@@ -64,8 +64,10 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		other.SetPublic("user_group_ratio", info.PriceData.GroupRatioInfo.GroupSpecialRatio)
 	}
 	if info.IsModelMapped {
+		// Users see the model they requested; the mapped upstream name is an
+		// operator detail and stays under admin_info.
 		other.SetPublic("is_model_mapped", true)
-		other.SetPublic("upstream_model_name", info.UpstreamModelName)
+		other.SetAdmin("upstream_model_name", info.UpstreamModelName)
 	}
 	if snap := info.TieredBillingSnapshot; snap != nil {
 		other.SetPublic("billing_mode", "tiered_expr")
@@ -189,7 +191,7 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 	props := task.Properties
 	if props.UpstreamModelName != "" && props.UpstreamModelName != props.OriginModelName {
 		other.SetPublic("is_model_mapped", true)
-		other.SetPublic("upstream_model_name", props.UpstreamModelName)
+		other.SetAdmin("upstream_model_name", props.UpstreamModelName)
 	}
 	appendTaskLogInfo(task, other)
 	return other
@@ -294,7 +296,12 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	// 4. 记录日志
 	other := taskBillingOther(task)
 	other.SetPublic("task_id", task.TaskID)
-	other.SetPublic("reason", reason)
+	// The refund reason may quote the provider, so only the operator view keeps
+	// the exact text; the log owner sees why money came back in general terms.
+	if strings.TrimSpace(reason) != "" {
+		other.SetPublic("reason", TaskFailureMessage(model.GetUserLanguage(task.UserId)))
+		other.SetAdmin("reason_detail", reason)
+	}
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
 		UserId:    task.UserId,
 		LogType:   model.LogTypeRefund,

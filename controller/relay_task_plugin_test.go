@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
@@ -661,6 +662,29 @@ func TestRespondTaskSubmissionErrorWithoutCause(t *testing.T) {
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "request_failed", Source: "system"}, events[0].Decision)
 	assert.Equal(t, http.StatusServiceUnavailable, events[0].Status)
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "local_rejection", Source: "system"}, decideTaskRetry(c, &dto.TaskError{StatusCode: http.StatusForbidden, LocalError: true, Message: "billing"}, 2), "local errors stop once the status rules do not force a retry")
+}
+
+// A provider body attached to a failed submission must never reach the caller;
+// the operator-visible error log keeps it (see TestProcessChannelErrorUsesSnapshot...).
+func TestRespondTaskSubmissionErrorHidesUpstreamBody(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/plugin/submit", strings.NewReader(`{}`))
+	taskErr := &dto.TaskError{
+		Code:       "fail_to_fetch_task",
+		Message:    `{"code":"invalid_json","message":"json: cannot unmarshal string into Go struct field .Alias.generate_audio of type bool"}`,
+		StatusCode: http.StatusBadGateway,
+		Upstream:   true,
+	}
+
+	respondTaskSubmissionError(c, taskErr)
+
+	assert.Equal(t, http.StatusBadGateway, c.Writer.Status())
+	body := recorder.Body.String()
+	assert.NotContains(t, body, "cannot unmarshal")
+	assert.NotContains(t, body, "generate_audio")
+	assert.Contains(t, body, service.TaskFailureMessage(i18n.DefaultLang))
+	assert.Equal(t, "fail_to_fetch_task", taskErr.Code, "the caller mutates only its own copy")
 }
 
 func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {

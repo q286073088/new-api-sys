@@ -9,8 +9,10 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -95,5 +97,28 @@ func TestProcessChannelErrorUsesSnapshotWithoutLeakingChannelMetadata(t *testing
 	assert.NotContains(t, userOther, "admin_info")
 	for _, key := range []string{"channel_id", "channel_name", "channel_type"} {
 		assert.NotContains(t, userOther, key)
+	}
+
+	// A provider-supplied failure is generic for the log owner, while the
+	// operator keeps the exact text under admin_info.upstream_error.
+	processChannelError(ctx, channelSnapshot,
+		types.NewOpenAIError(errors.New(`{"code":"invalid_json","message":"upstream said no"}`),
+			types.ErrorCodeBadResponseStatusCode, http.StatusBadRequest),
+		nil, service.ChannelErrorOptions{RedactUpstreamText: true})
+
+	var redacted model.Log
+	require.NoError(t, database.Order("id desc").First(&redacted).Error)
+	assert.Equal(t, service.TaskFailureMessage(i18n.DefaultLang), redacted.Content)
+	redactedOther, err := common.StrToMap(redacted.Other)
+	require.NoError(t, err)
+	redactedAdmin, ok := redactedOther["admin_info"].(map[string]any)
+	require.True(t, ok)
+	assert.Contains(t, redactedAdmin["upstream_error"], "upstream said no")
+
+	userLogs, _, err := model.GetUserLogs(7, model.LogTypeError, 0, 0, "", "", 0, 10, "", "", "")
+	require.NoError(t, err)
+	require.Len(t, userLogs, 2)
+	for _, entry := range userLogs {
+		assert.NotContains(t, entry.Content, "upstream said no")
 	}
 }

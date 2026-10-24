@@ -197,6 +197,14 @@ func TaskErrorWrapperLocal(err error, code string, statusCode int) *taskdto.Task
 	return openaiErr
 }
 
+// TaskErrorWrapperUpstream tags a provider-supplied message so the client
+// response can be generic while the channel error log keeps the real text.
+func TaskErrorWrapperUpstream(err error, code string, statusCode int) *taskdto.TaskError {
+	taskErr := TaskErrorWrapper(err, code, statusCode)
+	taskErr.Upstream = true
+	return taskErr
+}
+
 func TaskErrorWrapper(err error, code string, statusCode int) *taskdto.TaskError {
 	text := err.Error()
 	lowerText := strings.ToLower(text)
