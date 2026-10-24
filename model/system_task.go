@@ -23,6 +23,7 @@ const (
 	SystemTaskTypeAsyncTaskPoll      = "async_task_poll"
 	SystemTaskTypeReferralSettlement = "referral_settlement"
 	SystemTaskTypeEmailDelivery      = "email_delivery"
+	SystemTaskTypeChannelLatency     = "channel_latency_alert"
 )
 
 var ErrSystemTaskLockLost = errors.New("system task lock lost")

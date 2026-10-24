@@ -18,6 +18,11 @@ type MonitorSetting struct {
 	ChannelTestPrompt      string  `json:"channel_test_prompt"`
 	ChannelTestMaxTokens   int     `json:"channel_test_max_tokens"`
 	ChannelTestModels      string  `json:"channel_test_models"`
+
+	ChannelLatencyAlertEnabled         bool `json:"channel_latency_alert_enabled"`
+	ChannelLatencyThresholdSeconds     int  `json:"channel_latency_threshold_seconds"`
+	ChannelLatencyAlertConsecutive     int  `json:"channel_latency_alert_consecutive"`
+	ChannelLatencyAlertCooldownMinutes int  `json:"channel_latency_alert_cooldown_minutes"`
 }
 
 const (
@@ -37,15 +42,34 @@ const (
 	DefaultChannelTestMaxTokens     = 4096
 	MaxChannelTestMaxTokens         = 32768
 	MaxChannelTestModelsLength      = 20000
+
+	ChannelLatencyAlertEnabledOptionKey         = "monitor_setting.channel_latency_alert_enabled"
+	ChannelLatencyThresholdSecondsOptionKey     = "monitor_setting.channel_latency_threshold_seconds"
+	ChannelLatencyAlertConsecutiveOptionKey     = "monitor_setting.channel_latency_alert_consecutive"
+	ChannelLatencyAlertCooldownMinutesOptionKey = "monitor_setting.channel_latency_alert_cooldown_minutes"
+
+	DefaultChannelLatencyThresholdSeconds     = 10
+	MinChannelLatencyThresholdSeconds         = 1
+	MaxChannelLatencyThresholdSeconds         = 600
+	DefaultChannelLatencyAlertConsecutive     = 3
+	MinChannelLatencyAlertConsecutive         = 1
+	MaxChannelLatencyAlertConsecutive         = 100
+	DefaultChannelLatencyAlertCooldownMinutes = 30
+	MinChannelLatencyAlertCooldownMinutes     = 1
+	MaxChannelLatencyAlertCooldownMinutes     = 1440
 )
 
 // 默认配置
 var monitorSetting = MonitorSetting{
-	AutoTestChannelEnabled: false,
-	AutoTestChannelMinutes: 10,
-	ChannelTestMode:        ChannelTestModeScheduledAll,
-	ChannelTestConcurrency: DefaultChannelTestConcurrency,
-	ChannelTestMaxTokens:   DefaultChannelTestMaxTokens,
+	AutoTestChannelEnabled:             false,
+	AutoTestChannelMinutes:             10,
+	ChannelTestMode:                    ChannelTestModeScheduledAll,
+	ChannelTestConcurrency:             DefaultChannelTestConcurrency,
+	ChannelTestMaxTokens:               DefaultChannelTestMaxTokens,
+	ChannelLatencyAlertEnabled:         false,
+	ChannelLatencyThresholdSeconds:     DefaultChannelLatencyThresholdSeconds,
+	ChannelLatencyAlertConsecutive:     DefaultChannelLatencyAlertConsecutive,
+	ChannelLatencyAlertCooldownMinutes: DefaultChannelLatencyAlertCooldownMinutes,
 }
 
 func init() {
@@ -75,6 +99,9 @@ func GetMonitorSetting() *MonitorSetting {
 		monitorSetting.ChannelTestMode = ChannelTestModeScheduledAll
 	}
 	monitorSetting.ChannelTestConcurrency = NormalizeChannelTestConcurrency(monitorSetting.ChannelTestConcurrency)
+	monitorSetting.ChannelLatencyThresholdSeconds = NormalizeChannelLatencyThresholdSeconds(monitorSetting.ChannelLatencyThresholdSeconds)
+	monitorSetting.ChannelLatencyAlertConsecutive = NormalizeChannelLatencyAlertConsecutive(monitorSetting.ChannelLatencyAlertConsecutive)
+	monitorSetting.ChannelLatencyAlertCooldownMinutes = NormalizeChannelLatencyAlertCooldownMinutes(monitorSetting.ChannelLatencyAlertCooldownMinutes)
 	return &monitorSetting
 }
 
@@ -145,6 +172,67 @@ func ValidateChannelTestConcurrency(value string) error {
 	concurrency, err := strconv.Atoi(value)
 	if err != nil || concurrency < 1 || concurrency > MaxChannelTestConcurrency {
 		return fmt.Errorf("channel test concurrency must be between 1 and %d", MaxChannelTestConcurrency)
+	}
+	return nil
+}
+
+func NormalizeChannelLatencyThresholdSeconds(seconds int) int {
+	if seconds < MinChannelLatencyThresholdSeconds {
+		return DefaultChannelLatencyThresholdSeconds
+	}
+	if seconds > MaxChannelLatencyThresholdSeconds {
+		return MaxChannelLatencyThresholdSeconds
+	}
+	return seconds
+}
+
+func ValidateChannelLatencyThresholdSeconds(value string) error {
+	seconds, err := strconv.Atoi(value)
+	if err != nil || seconds < MinChannelLatencyThresholdSeconds || seconds > MaxChannelLatencyThresholdSeconds {
+		return fmt.Errorf("channel first-byte threshold must be between %d and %d seconds", MinChannelLatencyThresholdSeconds, MaxChannelLatencyThresholdSeconds)
+	}
+	return nil
+}
+
+func NormalizeChannelLatencyAlertConsecutive(count int) int {
+	if count < MinChannelLatencyAlertConsecutive {
+		return DefaultChannelLatencyAlertConsecutive
+	}
+	if count > MaxChannelLatencyAlertConsecutive {
+		return MaxChannelLatencyAlertConsecutive
+	}
+	return count
+}
+
+func ValidateChannelLatencyAlertConsecutive(value string) error {
+	count, err := strconv.Atoi(value)
+	if err != nil || count < MinChannelLatencyAlertConsecutive || count > MaxChannelLatencyAlertConsecutive {
+		return fmt.Errorf("channel first-byte alert threshold must be between %d and %d requests", MinChannelLatencyAlertConsecutive, MaxChannelLatencyAlertConsecutive)
+	}
+	return nil
+}
+
+func NormalizeChannelLatencyAlertCooldownMinutes(minutes int) int {
+	if minutes < MinChannelLatencyAlertCooldownMinutes {
+		return DefaultChannelLatencyAlertCooldownMinutes
+	}
+	if minutes > MaxChannelLatencyAlertCooldownMinutes {
+		return MaxChannelLatencyAlertCooldownMinutes
+	}
+	return minutes
+}
+
+func ValidateChannelLatencyAlertCooldownMinutes(value string) error {
+	minutes, err := strconv.Atoi(value)
+	if err != nil || minutes < MinChannelLatencyAlertCooldownMinutes || minutes > MaxChannelLatencyAlertCooldownMinutes {
+		return fmt.Errorf("channel first-byte alert cooldown must be between %d and %d minutes", MinChannelLatencyAlertCooldownMinutes, MaxChannelLatencyAlertCooldownMinutes)
+	}
+	return nil
+}
+
+func ValidateChannelLatencyAlertEnabled(value string) error {
+	if _, err := strconv.ParseBool(value); err != nil {
+		return fmt.Errorf("invalid boolean: %s", ChannelLatencyAlertEnabledOptionKey)
 	}
 	return nil
 }

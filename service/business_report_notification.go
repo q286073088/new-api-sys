@@ -56,16 +56,22 @@ func formatWeeklyBusinessReport(r model.WeeklyBusinessReport) string {
 		businessReportGrowth(decimal.NewFromInt(r.LastWeek.Registered), decimal.NewFromInt(r.PreviousWeek.Registered)), businessReportGrowth(decimal.NewFromInt(r.LastWeek.PaidUsers), decimal.NewFromInt(r.PreviousWeek.PaidUsers)), businessReportGrowth(r.LastWeek.Revenue, r.PreviousWeek.Revenue))
 }
 
-// SendBusinessReportRobot uses each provider's native markdown/signature
-// contract. The allowlist plus disabled redirects prevent leaking tokens to a
-// redirect target; request/response errors deliberately exclude secret URLs.
+// SendBusinessReportRobot posts the weekly business report through the same
+// robot contract used by ops alerts.
 func SendBusinessReportRobot(ctx context.Context, client *http.Client, platform, webhook, secret, content string, now time.Time) error {
+	return SendRobotMarkdown(ctx, client, platform, webhook, secret, "经营周报", content, now)
+}
+
+// SendRobotMarkdown uses each provider's native markdown/signature contract.
+// The allowlist plus disabled redirects prevent leaking tokens to a redirect
+// target; request/response errors deliberately exclude secret URLs.
+func SendRobotMarkdown(ctx context.Context, client *http.Client, platform, webhook, secret, title, content string, now time.Time) error {
 	if err := model.ValidateBusinessReportRobotURL(platform, webhook); err != nil {
 		return err
 	}
 	payload := map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": content}}
 	if platform == "dingtalk" {
-		payload["markdown"] = map[string]string{"title": "经营周报", "text": content}
+		payload["markdown"] = map[string]string{"title": title, "text": content}
 		if secret != "" {
 			timestamp := strconv.FormatInt(now.UnixMilli(), 10)
 			mac := hmac.New(sha256.New, []byte(secret))

@@ -97,3 +97,25 @@ export type SystemTaskHistoryDeleteResponse = {
   message: string
   data?: { deleted_count: number }
 }
+
+export type ChannelLatencyChannel = {
+  channel_id: number
+  channel_name: string
+  requests: number
+  slow: number
+  no_first_byte: number
+  avg_ttft_ms: number
+  consecutive_slow: number
+  alerted: boolean
+  cooldown: boolean
+}
+
+export type ChannelLatencyRunResult = {
+  window_minutes: number
+  threshold_seconds: number
+  consecutive_threshold: number
+  channels: ChannelLatencyChannel[] | null
+  alerted_count: number
+  notification: 'none' | 'sent' | 'skipped' | 'failed'
+  notification_error?: string
+}

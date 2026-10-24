@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	channellatency "github.com/QuantumNous/new-api/pkg/channel_latency"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
@@ -152,6 +153,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				metricsCtx = context.WithoutCancel(metricsCtx)
 			}
 			perfmetrics.RecordRelayResult(metricsCtx, relayInfo, resultErr)
+			channellatency.RecordRelay(metricsCtx, relayInfo, resultErr)
 		}
 		if recovered != nil {
 			panic(recovered)

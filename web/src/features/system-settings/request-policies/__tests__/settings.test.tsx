@@ -214,6 +214,13 @@ describe('request policy settings', () => {
       'monitor_setting.channel_test_concurrency',
       4,
     ],
+    [
+      'health',
+      'First-byte threshold (seconds)',
+      '20',
+      'monitor_setting.channel_latency_threshold_seconds',
+      20,
+    ],
   ])(
     'saving a changed %s field writes only that original option key',
     async (section, label, input, key, value) => {

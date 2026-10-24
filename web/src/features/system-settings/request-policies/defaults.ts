@@ -41,6 +41,10 @@ export type HealthSettings = {
     | 'scheduled_all'
     | 'auto_ban_only'
     | 'passive_recovery'
+  'monitor_setting.channel_latency_alert_enabled': boolean
+  'monitor_setting.channel_latency_threshold_seconds': number
+  'monitor_setting.channel_latency_alert_consecutive': number
+  'monitor_setting.channel_latency_alert_cooldown_minutes': number
 }
 export type FilteringSettings = Pick<
   SecuritySettings,
@@ -72,6 +76,10 @@ export const defaultRequestPolicySettings: RequestPolicySettings = {
   'monitor_setting.channel_test_prompt': '',
   'monitor_setting.channel_test_max_tokens': 4096,
   'monitor_setting.channel_test_mode': 'scheduled_all',
+  'monitor_setting.channel_latency_alert_enabled': false,
+  'monitor_setting.channel_latency_threshold_seconds': 10,
+  'monitor_setting.channel_latency_alert_consecutive': 3,
+  'monitor_setting.channel_latency_alert_cooldown_minutes': 30,
   'channel_affinity_setting.enabled': false,
   'channel_affinity_setting.session_mode': '',
   'channel_affinity_setting.switch_on_success': true,

@@ -9,11 +9,14 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	channellatency "github.com/QuantumNous/new-api/pkg/channel_latency"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/shopspring/decimal"
 
 	"github.com/stretchr/testify/assert"
@@ -308,4 +311,99 @@ func TestEnqueueSystemTaskReportsCreatedAndExistingActive(t *testing.T) {
 	require.True(t, created)
 	require.NotNil(t, second)
 	assert.NotEqual(t, first.TaskID, second.TaskID)
+}
+
+func TestChannelLatencyAlertCheckOnlyReportsChannelsWithRequests(t *testing.T) {
+	truncate(t)
+	channellatency.Reset()
+	resetChannelLatencyCooldowns()
+	t.Cleanup(func() {
+		channellatency.Reset()
+		resetChannelLatencyCooldowns()
+	})
+
+	setting := operation_setting.GetMonitorSetting()
+	previous := *setting
+	t.Cleanup(func() { *setting = previous })
+	setting.ChannelLatencyAlertConsecutive = 2
+	setting.ChannelLatencyThresholdSeconds = 10
+	setting.ChannelLatencyAlertCooldownMinutes = 30
+
+	enabled := true
+	weComURL := "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecom-test-key"
+	_, err := model.SaveBusinessReportNotificationConfig(model.BusinessReportNotificationPatch{
+		WeComEnabled: &enabled, WeComWebhook: &weComURL,
+	})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Create(&model.Channel{Id: 11, Name: "slow-channel"}).Error)
+
+	task, err := model.CreateSystemTask(model.SystemTaskTypeChannelLatency, nil, nil)
+	require.NoError(t, err)
+	_, claimed, err := model.ClaimSystemTask(task.ID, task.Type, "runner-latency", common.GetTimestamp()+60)
+	require.NoError(t, err)
+	require.True(t, claimed)
+
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
+	var delivered atomic.Int32
+	client := &http.Client{Transport: reportRobotRoundTripper(func(request *http.Request) (*http.Response, error) {
+		delivered.Add(1)
+		assert.Equal(t, "https://qyapi.weixin.qq.com/cgi-bin/webhook/send", request.URL.Scheme+"://"+request.URL.Host+request.URL.Path)
+		body, err := io.ReadAll(request.Body)
+		require.NoError(t, err)
+		var payload map[string]any
+		require.NoError(t, common.Unmarshal(body, &payload))
+		markdown, ok := payload["markdown"].(map[string]any)
+		require.True(t, ok)
+		content, _ := markdown["content"].(string)
+		assert.Contains(t, content, "#11")
+		assert.Contains(t, content, "slow-channel")
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"errcode":0}`)), Header: make(http.Header)}, nil
+	})}
+
+	// No samples yet: nothing to report and no message sent.
+	result, err := runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now, client)
+	require.NoError(t, err)
+	assert.Empty(t, result.Channels)
+	assert.Equal(t, "none", result.Notification)
+	assert.Equal(t, int32(0), delivered.Load())
+
+	// A single slow sample is below the configured streak of two.
+	channellatency.Record(now, 11, 15_000, true, true, 10_000)
+	result, err = runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now, client)
+	require.NoError(t, err)
+	require.Len(t, result.Channels, 1)
+	assert.False(t, result.Channels[0].Alerted)
+	assert.Equal(t, "none", result.Notification)
+	assert.Equal(t, int32(0), delivered.Load())
+
+	// The second consecutive slow sample trips the alert.
+	channellatency.Record(now, 11, 12_000, true, true, 10_000)
+	result, err = runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now, client)
+	require.NoError(t, err)
+	require.Len(t, result.Channels, 1)
+	assert.True(t, result.Channels[0].Alerted)
+	assert.EqualValues(t, 2, result.Channels[0].ConsecutiveSlow)
+	assert.EqualValues(t, 2, result.Channels[0].Requests)
+	assert.Equal(t, "sent", result.Notification)
+	assert.Equal(t, 1, result.AlertedCount)
+	assert.Equal(t, int32(1), delivered.Load())
+
+	// A third slow sample stays inside the cooldown, so no second message is sent.
+	channellatency.Record(now.Add(time.Minute), 11, 20_000, true, true, 10_000)
+	result, err = runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now.Add(time.Minute), client)
+	require.NoError(t, err)
+	assert.True(t, result.Channels[0].Cooldown)
+	assert.Equal(t, "none", result.Notification)
+	assert.Equal(t, int32(1), delivered.Load())
+
+	// A healthy channel that had requests is listed but never alerted.
+	channellatency.Record(now, 12, 500, true, true, 10_000)
+	result, err = runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now, client)
+	require.NoError(t, err)
+	require.Len(t, result.Channels, 2)
+	assert.Equal(t, 12, result.Channels[1].ChannelID)
+	assert.False(t, result.Channels[1].Alerted)
+	assert.Equal(t, int32(1), delivered.Load())
+
+	require.NoError(t, model.FinishSystemTask(task.TaskID, "runner-latency", model.SystemTaskStatusSucceeded, result, ""))
 }

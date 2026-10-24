@@ -44,10 +44,10 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 			DB = db
 			t.Cleanup(func() {
 				DB = previousDB
-				require.NoError(t, db.Migrator().DropTable(&SystemTask{}, &Option{}))
+				require.NoError(t, db.Migrator().DropTable(&SystemTask{}, &Option{}, &Channel{}))
 				require.NoError(t, sqlDB.Close())
 			})
-			require.NoError(t, db.AutoMigrate(&SystemTask{}, &Option{}))
+			require.NoError(t, db.AutoMigrate(&SystemTask{}, &Option{}, &Channel{}))
 			var version string
 			versionQuery := "SELECT version()"
 			if dialect == "sqlite" {
@@ -139,6 +139,34 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 			deleted, err = DeleteSystemTaskHistory(SystemTaskFilter{})
 			require.NoError(t, err)
 			assert.Zero(t, deleted, "repeated cleanup preserves the scheduler's latest runs")
+
+			channel := Channel{Id: 41, Name: "alert-channel"}
+			require.NoError(t, db.Create(&channel).Error)
+			names, err := GetChannelNameMap([]int{41, 999})
+			require.NoError(t, err)
+			assert.Equal(t, "alert-channel", names[41], "missing ids are simply absent")
+			assert.NotContains(t, names, 999)
+			empty, err := GetChannelNameMap(nil)
+			require.NoError(t, err)
+			assert.Empty(t, empty)
+			require.NoError(t, db.Where("id = ?", 41).Delete(&Channel{}).Error)
+
+			oldRun := SystemTask{TaskID: "latency-old", Type: SystemTaskTypeChannelLatency, Status: SystemTaskStatusSucceeded, UpdatedAt: 1000}
+			recentRun := SystemTask{TaskID: "latency-recent", Type: SystemTaskTypeChannelLatency, Status: SystemTaskStatusSucceeded, UpdatedAt: 5000}
+			activeRun := SystemTask{TaskID: "latency-active", Type: SystemTaskTypeChannelLatency, Status: SystemTaskStatusRunning, UpdatedAt: 1000}
+			require.NoError(t, db.Create(&[]SystemTask{oldRun, recentRun, activeRun}).Error)
+			deleted, err = DeleteSystemTaskHistoryBefore(SystemTaskTypeChannelLatency, 2000)
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, deleted, "only expired finished runs of the requested type are pruned")
+			var prunedRuns []SystemTask
+			require.NoError(t, db.Where("type = ?", SystemTaskTypeChannelLatency).Order("id").Find(&prunedRuns).Error)
+			require.Len(t, prunedRuns, 2)
+			assert.Equal(t, "latency-recent", prunedRuns[0].TaskID)
+			assert.Equal(t, "latency-active", prunedRuns[1].TaskID)
+			deleted, err = DeleteSystemTaskHistoryBefore(SystemTaskTypeChannelLatency, 2000)
+			require.NoError(t, err)
+			assert.Zero(t, deleted, "pruning is idempotent")
+			require.NoError(t, db.Where("type = ?", SystemTaskTypeChannelLatency).Delete(&SystemTask{}).Error)
 		})
 	}
 }

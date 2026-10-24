@@ -137,6 +137,22 @@ const createChannelHealthSchema = (
             t('Channel test concurrency must be between 1 and 32')
           ),
         channel_test_mode: z.enum(channelTestModes),
+        channel_latency_alert_enabled: z.boolean(),
+        channel_latency_threshold_seconds: z.coerce
+          .number()
+          .int(t('Enter a positive integer'))
+          .min(1, t('First-byte threshold must be between 1 and 600 seconds'))
+          .max(600, t('First-byte threshold must be between 1 and 600 seconds')),
+        channel_latency_alert_consecutive: z.coerce
+          .number()
+          .int(t('Enter a positive integer'))
+          .min(1, t('Consecutive alerts must be between 1 and 100 requests'))
+          .max(100, t('Consecutive alerts must be between 1 and 100 requests')),
+        channel_latency_alert_cooldown_minutes: z.coerce
+          .number()
+          .int(t('Enter a positive integer'))
+          .min(1, t('Alert cooldown must be between 1 and 1,440 minutes'))
+          .max(1_440, t('Alert cooldown must be between 1 and 1,440 minutes')),
       }),
     })
     .superRefine((values, ctx) => {
@@ -180,6 +196,10 @@ type NormalizedChannelHealthValues = {
   'monitor_setting.auto_test_channel_minutes': number
   'monitor_setting.channel_test_concurrency': number
   'monitor_setting.channel_test_mode': ChannelTestMode
+  'monitor_setting.channel_latency_alert_enabled': boolean
+  'monitor_setting.channel_latency_threshold_seconds': number
+  'monitor_setting.channel_latency_alert_consecutive': number
+  'monitor_setting.channel_latency_alert_cooldown_minutes': number
 }
 
 function normalizeChannelTestMode(value?: string): ChannelTestMode {
@@ -220,6 +240,14 @@ const buildFormDefaults = (
     channel_test_mode: normalizeChannelTestMode(
       defaults['monitor_setting.channel_test_mode']
     ),
+    channel_latency_alert_enabled:
+      defaults['monitor_setting.channel_latency_alert_enabled'],
+    channel_latency_threshold_seconds:
+      defaults['monitor_setting.channel_latency_threshold_seconds'],
+    channel_latency_alert_consecutive:
+      defaults['monitor_setting.channel_latency_alert_consecutive'],
+    channel_latency_alert_cooldown_minutes:
+      defaults['monitor_setting.channel_latency_alert_cooldown_minutes'],
   },
 })
 
@@ -253,6 +281,14 @@ const normalizeDefaults = (
   'monitor_setting.channel_test_mode': normalizeChannelTestMode(
     defaults['monitor_setting.channel_test_mode']
   ),
+  'monitor_setting.channel_latency_alert_enabled':
+    defaults['monitor_setting.channel_latency_alert_enabled'],
+  'monitor_setting.channel_latency_threshold_seconds':
+    defaults['monitor_setting.channel_latency_threshold_seconds'],
+  'monitor_setting.channel_latency_alert_consecutive':
+    defaults['monitor_setting.channel_latency_alert_consecutive'],
+  'monitor_setting.channel_latency_alert_cooldown_minutes':
+    defaults['monitor_setting.channel_latency_alert_cooldown_minutes'],
 })
 
 const normalizeFormValues = (
@@ -283,6 +319,14 @@ const normalizeFormValues = (
   'monitor_setting.channel_test_concurrency':
     values.monitor_setting.channel_test_concurrency,
   'monitor_setting.channel_test_mode': values.monitor_setting.channel_test_mode,
+  'monitor_setting.channel_latency_alert_enabled':
+    values.monitor_setting.channel_latency_alert_enabled,
+  'monitor_setting.channel_latency_threshold_seconds':
+    values.monitor_setting.channel_latency_threshold_seconds,
+  'monitor_setting.channel_latency_alert_consecutive':
+    values.monitor_setting.channel_latency_alert_consecutive,
+  'monitor_setting.channel_latency_alert_cooldown_minutes':
+    values.monitor_setting.channel_latency_alert_cooldown_minutes,
 })
 
 export function ChannelHealthSection({
@@ -598,6 +642,113 @@ export function ChannelHealthSection({
                       />
                     </FormControl>
                   </SettingsSwitchItem>
+                )}
+              />
+            </SettingsFormGrid>
+          </div>
+
+          <Separator />
+
+          <div className='flex min-w-0 flex-col gap-4'>
+            <h4 className='text-sm font-medium'>{t('First-byte alerts')}</h4>
+            <p className='text-muted-foreground text-xs'>
+              {t(
+                'Checks the last 10 minutes of streamed requests every minute and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.'
+              )}
+            </p>
+            <SettingsFormGrid>
+              <FormField
+                control={form.control}
+                name='monitor_setting.channel_latency_alert_enabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Channel first-byte alerts')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Runs in the background on the master node and never affects client requests.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='monitor_setting.channel_latency_threshold_seconds'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('First-byte threshold (seconds)')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={1}
+                        max={600}
+                        step={1}
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'A streamed request is slow when its first byte takes longer than this value.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='monitor_setting.channel_latency_alert_consecutive'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Consecutive slow requests')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={1}
+                        max={100}
+                        step={1}
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Number of consecutive slow requests that triggers an alert. A normal request resets the count.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='monitor_setting.channel_latency_alert_cooldown_minutes'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Alert cooldown (minutes)')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={1}
+                        max={1440}
+                        step={1}
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Minimum time before the same channel can trigger another alert.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
                 )}
               />
             </SettingsFormGrid>

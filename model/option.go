@@ -294,6 +294,18 @@ func validateOptionValue(key string, value string) error {
 	if key == operation_setting.ChannelTestModelsOptionKey {
 		return operation_setting.ValidateChannelTestModels(value)
 	}
+	if key == operation_setting.ChannelLatencyThresholdSecondsOptionKey {
+		return operation_setting.ValidateChannelLatencyThresholdSeconds(value)
+	}
+	if key == operation_setting.ChannelLatencyAlertConsecutiveOptionKey {
+		return operation_setting.ValidateChannelLatencyAlertConsecutive(value)
+	}
+	if key == operation_setting.ChannelLatencyAlertCooldownMinutesOptionKey {
+		return operation_setting.ValidateChannelLatencyAlertCooldownMinutes(value)
+	}
+	if key == operation_setting.ChannelLatencyAlertEnabledOptionKey {
+		return operation_setting.ValidateChannelLatencyAlertEnabled(value)
+	}
 	if key == "MaxTokenAutoGroups" {
 		return setting.ValidateMaxTokenAutoGroups(value)
 	}
