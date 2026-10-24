@@ -153,7 +153,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				metricsCtx = context.WithoutCancel(metricsCtx)
 			}
 			perfmetrics.RecordRelayResult(metricsCtx, relayInfo, resultErr)
-			channellatency.RecordRelay(metricsCtx, relayInfo, resultErr)
 		}
 		if recovered != nil {
 			panic(recovered)
@@ -213,6 +212,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
 
+		// Latency is measured from the upstream attempt, not from channel
+		// selection, so queueing and retry bookkeeping never inflate it.
+		attemptStart := time.Now()
+		firstByteBeforeAttempt := relayInfo.HasSendResponse()
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
 			newAPIError = relay.WssHelper(c, relayInfo)
@@ -222,6 +225,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = geminiRelayHandler(c, relayInfo)
 		default:
 			newAPIError = relayHandler(c, relayInfo)
+		}
+
+		// A retry that starts after the first byte was already sent continues a
+		// response whose latency belongs to the earlier attempt.
+		if !firstByteBeforeAttempt {
+			channellatency.RecordAttempt(c.Request.Context(), channel.Id, attemptStart, relayInfo, newAPIError)
 		}
 
 		if newAPIError == nil {

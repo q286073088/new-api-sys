@@ -179,9 +179,12 @@ func FindEarliestPendingSystemTasks(taskTypes []string) (map[string]*SystemTask,
 }
 
 type SystemTaskFilter struct {
-	Scope  string           `form:"scope" binding:"omitempty,oneof=active history"`
-	Type   string           `form:"type" binding:"max=64"`
-	Status SystemTaskStatus `form:"status" binding:"omitempty,oneof=pending running succeeded failed"`
+	Scope string `form:"scope" binding:"omitempty,oneof=active history"`
+	Type  string `form:"type" binding:"max=64"`
+	// ExcludeType hides one type from listings and cleanup while keeping it
+	// addressable through Type, which wins when both are set.
+	ExcludeType string           `form:"exclude_type" binding:"omitempty,max=64"`
+	Status      SystemTaskStatus `form:"status" binding:"omitempty,oneof=pending running succeeded failed"`
 }
 
 func (filter SystemTaskFilter) query() *gorm.DB {
@@ -194,6 +197,8 @@ func (filter SystemTaskFilter) query() *gorm.DB {
 	}
 	if filter.Type != "" {
 		query = query.Where("type = ?", filter.Type)
+	} else if filter.ExcludeType != "" {
+		query = query.Where("type <> ?", filter.ExcludeType)
 	}
 	if filter.Status != "" {
 		query = query.Where("status = ?", filter.Status)

@@ -9,19 +9,19 @@ import (
 )
 
 func TestSnapshotAggregatesWindowAndDropsExpiredBuckets(t *testing.T) {
-	Reset()
-	t.Cleanup(Reset)
+	reset()
+	t.Cleanup(reset)
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
 	const thresholdMs = 10_000
 
-	Record(now.Add(-9*time.Minute), 7, 11_000, true, true, thresholdMs)
-	Record(now.Add(-5*time.Minute), 7, 12_500, true, true, thresholdMs)
-	Record(now.Add(-1*time.Minute), 7, 800, true, true, thresholdMs)
-	Record(now.Add(-30*time.Second), 8, 600, true, true, thresholdMs)
-	Record(now.Add(-2*time.Minute), 8, 0, false, true, thresholdMs)
+	record(now.Add(-9*time.Minute), 7, 11_000, true, thresholdMs)
+	record(now.Add(-5*time.Minute), 7, 12_500, true, thresholdMs)
+	record(now.Add(-1*time.Minute), 7, 800, true, thresholdMs)
+	record(now.Add(-30*time.Second), 8, 600, true, thresholdMs)
+	record(now.Add(-2*time.Minute), 8, 15_000, false, thresholdMs)
 	// Outside the ten-minute window: must not be counted and must be dropped.
-	Record(now.Add(-11*time.Minute), 9, 20_000, true, true, thresholdMs)
-	Record(now.Add(-20*time.Minute), 7, 20_000, true, true, thresholdMs)
+	record(now.Add(-11*time.Minute), 9, 20_000, true, thresholdMs)
+	record(now.Add(-20*time.Minute), 7, 20_000, true, thresholdMs)
 
 	stats := Snapshot(now)
 	require.Len(t, stats, 2)
@@ -30,50 +30,54 @@ func TestSnapshotAggregatesWindowAndDropsExpiredBuckets(t *testing.T) {
 
 	// The expired bucket was removed, so a narrower later window cannot see it.
 	assert.Len(t, Snapshot(now.Add(2*time.Minute)), 2)
-	Reset()
+	reset()
 	assert.Empty(t, Snapshot(now))
 }
 
 func TestConsecutiveSlowStreakResetsOnNormalSample(t *testing.T) {
-	Reset()
-	t.Cleanup(Reset)
+	reset()
+	t.Cleanup(reset)
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
 	const thresholdMs = 10_000
 
-	Record(now, 3, 15_000, true, true, thresholdMs)
-	Record(now, 3, 15_000, true, true, thresholdMs)
-	Record(now, 3, 15_000, true, true, thresholdMs)
+	record(now, 3, 15_000, true, thresholdMs)
+	record(now, 3, 15_000, true, thresholdMs)
+	record(now, 3, 15_000, true, thresholdMs)
 	stats := Snapshot(now)
 	require.Len(t, stats, 1)
 	assert.EqualValues(t, 3, stats[0].ConsecutiveSlow)
 	assert.EqualValues(t, 3, stats[0].Slow)
 
-	Record(now, 3, 400, true, true, thresholdMs)
+	record(now, 3, 400, true, thresholdMs)
 	stats = Snapshot(now)
 	require.Len(t, stats, 1)
 	assert.EqualValues(t, 0, stats[0].ConsecutiveSlow)
 	assert.EqualValues(t, 3, stats[0].Slow, "window counters still describe every slow sample")
 
-	// A request that ends before any first byte counts as slow only when it
-	// completed; an upstream error is not the channel's first-byte fault.
-	Record(now, 3, 0, false, false, thresholdMs)
+	// An attempt that never produced a first byte is measured by how long the
+	// client waited, so a stalled channel keeps its streak instead of vanishing.
+	record(now, 3, 30_000, false, thresholdMs)
 	stats = Snapshot(now)
 	require.Len(t, stats, 1)
 	assert.EqualValues(t, 1, stats[0].NoFirstByte)
-	assert.EqualValues(t, 3, stats[0].Slow)
-	assert.EqualValues(t, 0, stats[0].ConsecutiveSlow)
+	assert.EqualValues(t, 4, stats[0].Slow)
+	assert.EqualValues(t, 1, stats[0].ConsecutiveSlow)
 
-	Record(now, 3, 0, false, true, thresholdMs)
+	// A fast failure that never produced a first byte neither trips nor clears
+	// the streak: only a real first byte proves the channel recovered.
+	record(now, 3, 200, false, thresholdMs)
 	stats = Snapshot(now)
 	require.Len(t, stats, 1)
+	assert.EqualValues(t, 2, stats[0].NoFirstByte)
+	assert.EqualValues(t, 4, stats[0].Slow)
 	assert.EqualValues(t, 1, stats[0].ConsecutiveSlow)
 }
 
 func TestSnapshotIgnoresChannelsWithoutRequests(t *testing.T) {
-	Reset()
-	t.Cleanup(Reset)
+	reset()
+	t.Cleanup(reset)
 	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC)
 
-	Record(now, 0, 15_000, true, true, 10_000)
+	record(now, 0, 15_000, true, 10_000)
 	assert.Empty(t, Snapshot(now))
 }

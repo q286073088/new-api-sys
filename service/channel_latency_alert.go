@@ -36,17 +36,24 @@ type channelLatencyAlertResult struct {
 	ThresholdSeconds     int                          `json:"threshold_seconds"`
 	ConsecutiveThreshold int                          `json:"consecutive_threshold"`
 	Channels             []channelLatencyAlertChannel `json:"channels"`
-	AlertedCount         int                          `json:"alerted_count"`
-	Notification         string                       `json:"notification"`
-	NotificationError    string                       `json:"notification_error,omitempty"`
+	// AlertedCount counts channels that met the alert condition on this run,
+	// regardless of whether the message could be delivered.
+	AlertedCount      int    `json:"alerted_count"`
+	Notification      string `json:"notification"`
+	NotificationError string `json:"notification_error,omitempty"`
 }
 
 type channelLatencyAlertHandler struct{}
 
 func (channelLatencyAlertHandler) Type() string { return model.SystemTaskTypeChannelLatency }
 
+// Enabled also publishes the sampling configuration, because the scheduler is
+// the only place that keeps running when the feature is switched off. Without
+// that publish, turning alerts off would leave the relay path sampling forever.
 func (channelLatencyAlertHandler) Enabled() bool {
-	return operation_setting.GetMonitorSetting().ChannelLatencyAlertEnabled
+	setting := operation_setting.GetMonitorSetting()
+	channellatency.Configure(setting.ChannelLatencyAlertEnabled, setting.ChannelLatencyThresholdSeconds)
+	return setting.ChannelLatencyAlertEnabled
 }
 
 func (channelLatencyAlertHandler) Interval() time.Duration { return time.Minute }
@@ -55,7 +62,7 @@ func (channelLatencyAlertHandler) NewPayload() any { return nil }
 
 func (channelLatencyAlertHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
 	now := time.Now()
-	result, err := runChannelLatencyAlertCheck(ctx, task, runnerID, now, GetSSRFProtectedHTTPClient())
+	result, err := runChannelLatencyAlertCheck(ctx, task, runnerID, now, channellatency.Snapshot(now), GetSSRFProtectedHTTPClient())
 	status := model.SystemTaskStatusSucceeded
 	message := ""
 	if err != nil {
@@ -77,15 +84,15 @@ func resetChannelLatencyCooldowns() {
 	})
 }
 
-func runChannelLatencyAlertCheck(ctx context.Context, task *model.SystemTask, runnerID string, now time.Time, client *http.Client) (channelLatencyAlertResult, error) {
+func runChannelLatencyAlertCheck(ctx context.Context, task *model.SystemTask, runnerID string, now time.Time, stats []channellatency.ChannelStat, client *http.Client) (channelLatencyAlertResult, error) {
 	setting := operation_setting.GetMonitorSetting()
 	result := channelLatencyAlertResult{
 		WindowMinutes:        int(channellatency.Window / time.Minute),
 		ThresholdSeconds:     setting.ChannelLatencyThresholdSeconds,
 		ConsecutiveThreshold: setting.ChannelLatencyAlertConsecutive,
+		Channels:             []channelLatencyAlertChannel{},
 		Notification:         "none",
 	}
-	stats := channellatency.Snapshot(now)
 	if len(stats) == 0 {
 		return result, nil
 	}
@@ -203,12 +210,17 @@ func formatChannelLatencyAlert(now time.Time, result channelLatencyAlertResult, 
 
 func init() { RegisterSystemTaskHandler(channelLatencyAlertHandler{}) }
 
+// channelLatencyLastPrune throttles retention work to once per hour without
+// depending on the check landing on a specific minute.
+var channelLatencyLastPrune time.Time
+
 // pruneChannelLatencyHistory keeps the alert history bounded. It runs at most
 // once per hour from the check handler, not on every minute.
 func pruneChannelLatencyHistory(now time.Time) {
-	if now.Minute() != 0 {
+	if now.Sub(channelLatencyLastPrune) < time.Hour {
 		return
 	}
+	channelLatencyLastPrune = now
 	if _, err := model.DeleteSystemTaskHistoryBefore(model.SystemTaskTypeChannelLatency, now.Add(-channelLatencyHistoryRetention).Unix()); err != nil {
 		common.SysError("failed to prune channel latency alert history: " + err.Error())
 	}

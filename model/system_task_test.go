@@ -103,6 +103,21 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 			assert.EqualValues(t, 2, total)
 			assert.Empty(t, page)
 
+			page, total, err = ListSystemTasks(SystemTaskFilter{Scope: "history", ExcludeType: SystemTaskTypeModelUpdate}, 0, 20)
+			require.NoError(t, err)
+			assert.EqualValues(t, 2, total, "exclude_type hides only the requested type")
+			excludedIDs := make([]string, 0, len(page))
+			for _, task := range page {
+				excludedIDs = append(excludedIDs, task.TaskID)
+			}
+			assert.ElementsMatch(t, []string{"channel-failed", "log-only-history"}, excludedIDs)
+
+			page, total, err = ListSystemTasks(SystemTaskFilter{Scope: "history", Type: SystemTaskTypeChannelTest, ExcludeType: SystemTaskTypeChannelTest}, 0, 20)
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, total, "type wins over exclude_type so a type stays addressable")
+			require.Len(t, page, 1)
+			assert.Equal(t, "channel-failed", page[0].TaskID)
+
 			active, total, err := ListSystemTasks(SystemTaskFilter{Scope: "active"}, 0, 20)
 			require.NoError(t, err)
 			assert.EqualValues(t, 2, total)
@@ -166,6 +181,9 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 			deleted, err = DeleteSystemTaskHistoryBefore(SystemTaskTypeChannelLatency, 2000)
 			require.NoError(t, err)
 			assert.Zero(t, deleted, "pruning is idempotent")
+			deleted, err = DeleteSystemTaskHistory(SystemTaskFilter{ExcludeType: SystemTaskTypeChannelLatency})
+			require.NoError(t, err)
+			assert.Zero(t, deleted, "cleanup skips the excluded type the panel owns")
 			require.NoError(t, db.Where("type = ?", SystemTaskTypeChannelLatency).Delete(&SystemTask{}).Error)
 		})
 	}

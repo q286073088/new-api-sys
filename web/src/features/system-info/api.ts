@@ -47,7 +47,7 @@ export async function deleteStaleSystemInstance(nodeName: string) {
 }
 
 export async function deleteSystemTaskHistory(
-  filters: Pick<SystemTaskFilters, 'type' | 'status'>
+  filters: Pick<SystemTaskFilters, 'type' | 'status' | 'exclude_type'>
 ) {
   const res = await api.delete<SystemTaskHistoryDeleteResponse>(
     '/api/system-task/history',

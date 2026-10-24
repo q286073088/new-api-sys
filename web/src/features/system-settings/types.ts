@@ -135,6 +135,8 @@ export type SystemTaskListResponse = {
 
 export type SystemTaskFilters = {
   type?: string
+  /** Hides one type from a general listing; ignored when type is set. */
+  exclude_type?: string
   status?: SystemTaskStatus | ''
   scope?: 'active' | 'history'
   offset?: number

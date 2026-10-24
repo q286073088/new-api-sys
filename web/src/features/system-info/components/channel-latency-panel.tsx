@@ -82,11 +82,6 @@ function channelState(
   return { label: t('Normal'), variant: 'secondary' }
 }
 
-function formatSeconds(milliseconds: number, locale?: string) {
-  if (!milliseconds || milliseconds <= 0) return '-'
-  return `${formatNumber(milliseconds / 1000, locale)}s`
-}
-
 export function ChannelLatencyPanel() {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.language)
@@ -274,7 +269,10 @@ function ChannelRows(props: {
     {
       id: 'avg',
       header: t('Avg first byte'),
-      cell: (channel) => formatSeconds(channel.avg_ttft_ms, props.locale),
+      cell: (channel) =>
+        channel.avg_ttft_ms > 0
+          ? `${formatNumber(channel.avg_ttft_ms / 1000, props.locale)}s`
+          : '-',
     },
     {
       id: 'state',

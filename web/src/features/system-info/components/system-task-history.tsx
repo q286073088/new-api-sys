@@ -46,6 +46,7 @@ import { SystemTasksTable } from './system-tasks-table'
 
 const EMPTY_TASKS: SystemTask[] = []
 const HISTORY_QUERY_KEY = ['system-info', 'system-tasks', 'history']
+const LATENCY_TASK_TYPE = 'channel_latency_alert'
 
 export function SystemTaskHistory(props: { activeRefreshAt: number }) {
   const { t } = useTranslation()
@@ -61,6 +62,8 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
       const res = await listSystemTasks(pagination.pageSize, {
         ...filters,
         scope: 'history',
+        // The first-byte panel renders this type in its own section.
+        exclude_type: filters.type ? undefined : LATENCY_TASK_TYPE,
         offset: pagination.pageIndex * pagination.pageSize,
       })
       if (!res.success || !Array.isArray(res.data)) {
@@ -105,7 +108,10 @@ export function SystemTaskHistory(props: { activeRefreshAt: number }) {
   })
   const cleanupMutation = useMutation({
     mutationFn: async () => {
-      const res = await deleteSystemTaskHistory(filters)
+      const res = await deleteSystemTaskHistory({
+        ...filters,
+        exclude_type: filters.type ? undefined : LATENCY_TASK_TYPE,
+      })
       if (!res.success) throw createServerError(res, t('Cleanup failed'))
       return res.data?.deleted_count ?? 0
     },

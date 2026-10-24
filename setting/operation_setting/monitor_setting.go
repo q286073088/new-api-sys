@@ -77,6 +77,15 @@ func init() {
 	config.GlobalConfig.Register("monitor_setting", &monitorSetting)
 }
 
+// normalizeField only writes when normalization changes the value. Callers read
+// this package-level struct from several goroutines, so a read must not mutate it
+// on every call.
+func normalizeField[T comparable](field *T, normalized T) {
+	if *field != normalized {
+		*field = normalized
+	}
+}
+
 func GetMonitorSetting() *MonitorSetting {
 	if os.Getenv("CHANNEL_TEST_FREQUENCY") != "" {
 		frequency, err := strconv.Atoi(os.Getenv("CHANNEL_TEST_FREQUENCY"))
@@ -96,12 +105,12 @@ func GetMonitorSetting() *MonitorSetting {
 	case ChannelTestModeAutoBanOnly, ChannelTestModePassiveRecovery:
 	case ChannelTestModeAvailableModels:
 	default:
-		monitorSetting.ChannelTestMode = ChannelTestModeScheduledAll
+		normalizeField(&monitorSetting.ChannelTestMode, ChannelTestModeScheduledAll)
 	}
-	monitorSetting.ChannelTestConcurrency = NormalizeChannelTestConcurrency(monitorSetting.ChannelTestConcurrency)
-	monitorSetting.ChannelLatencyThresholdSeconds = NormalizeChannelLatencyThresholdSeconds(monitorSetting.ChannelLatencyThresholdSeconds)
-	monitorSetting.ChannelLatencyAlertConsecutive = NormalizeChannelLatencyAlertConsecutive(monitorSetting.ChannelLatencyAlertConsecutive)
-	monitorSetting.ChannelLatencyAlertCooldownMinutes = NormalizeChannelLatencyAlertCooldownMinutes(monitorSetting.ChannelLatencyAlertCooldownMinutes)
+	normalizeField(&monitorSetting.ChannelTestConcurrency, NormalizeChannelTestConcurrency(monitorSetting.ChannelTestConcurrency))
+	normalizeField(&monitorSetting.ChannelLatencyThresholdSeconds, NormalizeChannelLatencyThresholdSeconds(monitorSetting.ChannelLatencyThresholdSeconds))
+	normalizeField(&monitorSetting.ChannelLatencyAlertConsecutive, NormalizeChannelLatencyAlertConsecutive(monitorSetting.ChannelLatencyAlertConsecutive))
+	normalizeField(&monitorSetting.ChannelLatencyAlertCooldownMinutes, NormalizeChannelLatencyAlertCooldownMinutes(monitorSetting.ChannelLatencyAlertCooldownMinutes))
 	return &monitorSetting
 }
 

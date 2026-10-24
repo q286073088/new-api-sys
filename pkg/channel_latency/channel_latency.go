@@ -10,7 +10,6 @@ import (
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
 // Window is the look-back period an alert check inspects. Samples are kept in
@@ -19,6 +18,10 @@ import (
 const Window = 10 * time.Minute
 
 const bucketSeconds int64 = 60
+
+// maxStreak bounds the consecutive counter so a channel that is slow only now
+// and then cannot accumulate an unbounded value.
+const maxStreak int64 = 1000
 
 // ChannelStat is one channel's streamed-request summary for the window.
 type ChannelStat struct {
@@ -45,66 +48,111 @@ type minuteBucket struct {
 	channels sync.Map // channel id -> *channelCounters
 }
 
+// samplingConfig is published by the alert check and read on the relay path. It
+// is immutable and replaced atomically, so sampling never reads the mutable
+// settings struct held by the host. Nil means sampling is disabled.
+type samplingConfig struct {
+	thresholdMs int64
+}
+
 var (
 	buckets sync.Map // bucket start unix second -> *minuteBucket
 	streaks sync.Map // channel id -> *atomic.Int64
+	active  atomic.Pointer[samplingConfig]
 )
 
-// RecordRelay samples one finished relay exactly once, at its request boundary.
-// Only streamed requests bound to a real channel count, and business rejections
-// or client cancellations are skipped so they cannot raise false alerts.
-func RecordRelay(ctx context.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) {
-	if info == nil || !operation_setting.GetMonitorSetting().ChannelLatencyAlertEnabled {
-		return
-	}
-	if info.IsChannelTest || !info.IsStream || info.GetChannelID() <= 0 {
-		return
-	}
-	if perfmetrics.ClassifyRelayOutcome(ctx, info, apiErr) == perfmetrics.OutcomeIgnored {
-		return
-	}
-	thresholdMs := int64(operation_setting.GetMonitorSetting().ChannelLatencyThresholdSeconds) * 1000
-	hasFirstByte := info.HasSendResponse()
-	ttftMs := int64(0)
-	if hasFirstByte {
-		ttftMs = info.FirstResponseTime.Sub(info.StartTime).Milliseconds()
-	}
-	Record(time.Now(), info.GetChannelID(), ttftMs, hasFirstByte, apiErr == nil, thresholdMs)
-}
-
-// Record adds one streamed-request sample to the minute bucket containing now.
-// A sample is slow when its first byte took longer than thresholdMs, or when a
-// stream ended without a first byte and without an upstream error.
-func Record(now time.Time, channelID int, ttftMs int64, hasFirstByte, completed bool, thresholdMs int64) {
-	if channelID <= 0 {
-		return
-	}
-	bucketTs := now.Unix() - now.Unix()%bucketSeconds
-	value, _ := buckets.LoadOrStore(bucketTs, &minuteBucket{})
-	raw, _ := value.(*minuteBucket).channels.LoadOrStore(channelID, &channelCounters{})
-	counters := raw.(*channelCounters)
-	counters.requests.Add(1)
-
-	streak := channelStreak(channelID)
-	if !hasFirstByte {
-		counters.noFirstByte.Add(1)
-		if completed {
-			counters.slow.Add(1)
-			streak.Add(1)
+// Configure publishes the sampling configuration. Only the node that runs the
+// alert check calls it, so the relay path of every other node stays at one nil
+// atomic load. Disabling sampling also drops the collected window.
+func Configure(enabled bool, thresholdSeconds int) {
+	if !enabled {
+		if active.Swap(nil) != nil {
+			reset()
 		}
 		return
 	}
-	if ttftMs < 0 {
-		ttftMs = 0
-	}
-	counters.ttftSumMs.Add(ttftMs)
-	counters.ttftCount.Add(1)
-	if ttftMs > thresholdMs {
-		counters.slow.Add(1)
-		streak.Add(1)
+	thresholdMs := int64(thresholdSeconds) * 1000
+	if current := active.Load(); current != nil && current.thresholdMs == thresholdMs {
 		return
 	}
-	streak.Store(0)
+	active.Store(&samplingConfig{thresholdMs: thresholdMs})
+}
+
+// RecordAttempt samples one upstream attempt of a relay request. Callers invoke
+// it once per attempt, after the attempt finished and before the next retry, so
+// latency is attributed to the channel that actually served it. Attempts that
+// start after a first byte was already sent (mid-stream retries) must not be
+// passed here: their latency was measured on the earlier attempt.
+func RecordAttempt(ctx context.Context, channelID int, startedAt time.Time, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) {
+	cfg := active.Load()
+	if cfg == nil || info == nil || !info.IsStream || info.IsChannelTest || channelID <= 0 {
+		return
+	}
+	// Business rejections, client cancellations and content filters are not
+	// channel samples.
+	if perfmetrics.ClassifyRelayOutcome(ctx, info, apiErr) == perfmetrics.OutcomeIgnored {
+		return
+	}
+	now := time.Now()
+	hasFirstByte := info.FirstResponseTime.After(startedAt)
+	// Without a first byte the wait until the attempt ended is what the client
+	// experienced, so a channel that stalls and then fails upstream still shows
+	// up as a slow first byte instead of vanishing from the window.
+	latencyMs := now.Sub(startedAt).Milliseconds()
+	if hasFirstByte {
+		latencyMs = info.FirstResponseTime.Sub(startedAt).Milliseconds()
+	}
+	record(now, channelID, latencyMs, hasFirstByte, cfg.thresholdMs)
+}
+
+// record adds one streamed-request sample to the minute bucket containing now.
+// latencyMs is the first-byte wait, or the whole attempt when no first byte ever
+// arrived. A sample is slow when it exceeds thresholdMs; only a real first byte
+// within the threshold proves the channel is healthy again, so a fast rejection
+// that never produced a byte neither trips nor resets the streak.
+func record(now time.Time, channelID int, latencyMs int64, hasFirstByte bool, thresholdMs int64) {
+	if channelID <= 0 {
+		return
+	}
+	counters := bucketCounters(now.Unix()-now.Unix()%bucketSeconds, channelID)
+	counters.requests.Add(1)
+	if latencyMs < 0 {
+		latencyMs = 0
+	}
+	if hasFirstByte {
+		counters.ttftSumMs.Add(latencyMs)
+		counters.ttftCount.Add(1)
+	} else {
+		counters.noFirstByte.Add(1)
+	}
+	streak := channelStreak(channelID)
+	if latencyMs > thresholdMs {
+		counters.slow.Add(1)
+		addStreak(streak)
+		return
+	}
+	if hasFirstByte {
+		streak.Store(0)
+	}
+}
+
+func addStreak(streak *atomic.Int64) {
+	if streak.Add(1) > maxStreak {
+		streak.Store(maxStreak)
+	}
+}
+
+func bucketCounters(bucketTs int64, channelID int) *channelCounters {
+	value, ok := buckets.Load(bucketTs)
+	if !ok {
+		value, _ = buckets.LoadOrStore(bucketTs, &minuteBucket{})
+	}
+	bucket := value.(*minuteBucket)
+	raw, ok := bucket.channels.Load(channelID)
+	if !ok {
+		raw, _ = bucket.channels.LoadOrStore(channelID, &channelCounters{})
+	}
+	return raw.(*channelCounters)
 }
 
 func channelStreak(channelID int) *atomic.Int64 {
@@ -117,9 +165,14 @@ func channelStreak(channelID int) *atomic.Int64 {
 
 // Snapshot aggregates every bucket inside Window and drops the expired ones, so
 // memory stays proportional to the channels seen in the last ten minutes.
+// Buckets are whole minutes, so only buckets starting at or after the cutoff are
+// counted and the reported window never exceeds Window.
 func Snapshot(now time.Time) []ChannelStat {
 	cutoff := now.Add(-Window).Unix()
 	oldest := cutoff - cutoff%bucketSeconds
+	if oldest < cutoff {
+		oldest += bucketSeconds
+	}
 	merged := map[int]*ChannelStat{}
 	ttftSums := map[int]int64{}
 	ttftCounts := map[int]int64{}
@@ -171,8 +224,7 @@ func Snapshot(now time.Time) []ChannelStat {
 	return stats
 }
 
-// Reset drops all samples. Tests use it to isolate cases.
-func Reset() {
+func reset() {
 	buckets.Range(func(key, _ any) bool {
 		buckets.Delete(key)
 		return true

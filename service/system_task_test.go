@@ -315,12 +315,8 @@ func TestEnqueueSystemTaskReportsCreatedAndExistingActive(t *testing.T) {
 
 func TestChannelLatencyAlertCheckOnlyReportsChannelsWithRequests(t *testing.T) {
 	truncate(t)
-	channellatency.Reset()
 	resetChannelLatencyCooldowns()
-	t.Cleanup(func() {
-		channellatency.Reset()
-		resetChannelLatencyCooldowns()
-	})
+	t.Cleanup(resetChannelLatencyCooldowns)
 
 	setting := operation_setting.GetMonitorSetting()
 	previous := *setting
@@ -361,15 +357,17 @@ func TestChannelLatencyAlertCheckOnlyReportsChannelsWithRequests(t *testing.T) {
 	})}
 
 	// No samples yet: nothing to report and no message sent.
-	result, err := runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now, client)
+	result, err := runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now, nil, client)
 	require.NoError(t, err)
+	assert.NotNil(t, result.Channels, "the panel expects an empty array, not null")
 	assert.Empty(t, result.Channels)
 	assert.Equal(t, "none", result.Notification)
 	assert.Equal(t, int32(0), delivered.Load())
 
 	// A single slow sample is below the configured streak of two.
-	channellatency.Record(now, 11, 15_000, true, true, 10_000)
-	result, err = runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now, client)
+	result, err = runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now, []channellatency.ChannelStat{
+		{ChannelID: 11, Requests: 1, Slow: 1, AvgTtftMs: 15_000, ConsecutiveSlow: 1},
+	}, client)
 	require.NoError(t, err)
 	require.Len(t, result.Channels, 1)
 	assert.False(t, result.Channels[0].Alerted)
@@ -377,8 +375,9 @@ func TestChannelLatencyAlertCheckOnlyReportsChannelsWithRequests(t *testing.T) {
 	assert.Equal(t, int32(0), delivered.Load())
 
 	// The second consecutive slow sample trips the alert.
-	channellatency.Record(now, 11, 12_000, true, true, 10_000)
-	result, err = runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now, client)
+	result, err = runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now, []channellatency.ChannelStat{
+		{ChannelID: 11, Requests: 2, Slow: 2, AvgTtftMs: 13_500, ConsecutiveSlow: 2},
+	}, client)
 	require.NoError(t, err)
 	require.Len(t, result.Channels, 1)
 	assert.True(t, result.Channels[0].Alerted)
@@ -389,16 +388,19 @@ func TestChannelLatencyAlertCheckOnlyReportsChannelsWithRequests(t *testing.T) {
 	assert.Equal(t, int32(1), delivered.Load())
 
 	// A third slow sample stays inside the cooldown, so no second message is sent.
-	channellatency.Record(now.Add(time.Minute), 11, 20_000, true, true, 10_000)
-	result, err = runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now.Add(time.Minute), client)
+	result, err = runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now.Add(time.Minute), []channellatency.ChannelStat{
+		{ChannelID: 11, Requests: 3, Slow: 3, AvgTtftMs: 15_500, ConsecutiveSlow: 3},
+	}, client)
 	require.NoError(t, err)
 	assert.True(t, result.Channels[0].Cooldown)
 	assert.Equal(t, "none", result.Notification)
 	assert.Equal(t, int32(1), delivered.Load())
 
 	// A healthy channel that had requests is listed but never alerted.
-	channellatency.Record(now, 12, 500, true, true, 10_000)
-	result, err = runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now, client)
+	result, err = runChannelLatencyAlertCheck(context.Background(), task, "runner-latency", now, []channellatency.ChannelStat{
+		{ChannelID: 11, Requests: 3, Slow: 3, AvgTtftMs: 15_500, ConsecutiveSlow: 3},
+		{ChannelID: 12, Requests: 1, AvgTtftMs: 500},
+	}, client)
 	require.NoError(t, err)
 	require.Len(t, result.Channels, 2)
 	assert.Equal(t, 12, result.Channels[1].ChannelID)
