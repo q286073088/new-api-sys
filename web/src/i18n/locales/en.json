@@ -7376,7 +7376,7 @@
     "First-byte threshold must be between 1 and 600 seconds": "First-byte threshold must be between 1 and 600 seconds",
     "Consecutive alerts must be between 1 and 100 requests": "Consecutive alerts must be between 1 and 100 requests",
     "Alert cooldown must be between 1 and 1,440 minutes": "Alert cooldown must be between 1 and 1,440 minutes",
-    "Checks the last 10 minutes of streamed requests every minute and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.": "Checks the last 10 minutes of streamed requests every minute and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.",
+    "Checks the last 10 minutes of streamed requests every 10 minutes and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.": "Checks the last 10 minutes of streamed requests every 10 minutes and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.",
     "Runs in the background on the master node and never affects client requests.": "Runs in the background on the master node and never affects client requests.",
     "A streamed request is slow when its first byte takes longer than this value.": "A streamed request is slow when its first byte takes longer than this value.",
     "Number of consecutive slow requests that triggers an alert. A normal request resets the count.": "Number of consecutive slow requests that triggers an alert. A normal request resets the count.",

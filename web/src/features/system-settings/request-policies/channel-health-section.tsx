@@ -653,7 +653,7 @@ export function ChannelHealthSection({
             <h4 className='text-sm font-medium'>{t('First-byte alerts')}</h4>
             <p className='text-muted-foreground text-xs'>
               {t(
-                'Checks the last 10 minutes of streamed requests every minute and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.'
+                'Checks the last 10 minutes of streamed requests every 10 minutes and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.'
               )}
             </p>
             <SettingsFormGrid>

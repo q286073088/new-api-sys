@@ -313,6 +313,13 @@ func TestEnqueueSystemTaskReportsCreatedAndExistingActive(t *testing.T) {
 	assert.NotEqual(t, first.TaskID, second.TaskID)
 }
 
+func TestChannelLatencyCheckIntervalCoversTheWholeSamplingWindow(t *testing.T) {
+	// Runs aggregate a fixed window and sampling only retains that window, so a
+	// longer interval would leave unobserved minutes between two runs.
+	assert.Equal(t, channellatency.Window, channellatency.CheckInterval)
+	assert.Equal(t, channellatency.CheckInterval, channelLatencyAlertHandler{}.Interval())
+}
+
 func TestChannelLatencyAlertCheckOnlyReportsChannelsWithRequests(t *testing.T) {
 	truncate(t)
 	resetChannelLatencyCooldowns()

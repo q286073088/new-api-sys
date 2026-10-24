@@ -7376,7 +7376,7 @@
     "First-byte threshold must be between 1 and 600 seconds": "首字阈值必須在 1 到 600 秒之間",
     "Consecutive alerts must be between 1 and 100 requests": "連續異常請求數必須在 1 到 100 之間",
     "Alert cooldown must be between 1 and 1,440 minutes": "告警冷卻必須在 1 到 1440 分鐘之間",
-    "Checks the last 10 minutes of streamed requests every minute and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.": "每分鐘檢查最近 10 分鐘的串流請求，渠道持續達不到首字目標時透過經營報表機器人告警。沒有請求的渠道不參與檢查。",
+    "Checks the last 10 minutes of streamed requests every 10 minutes and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.": "每 10 分鐘檢查最近 10 分鐘的串流請求，渠道持續達不到首字目標時透過經營報表機器人告警。沒有請求的渠道不參與檢查。",
     "Runs in the background on the master node and never affects client requests.": "僅在主節點後台執行，不影響用戶請求。",
     "A streamed request is slow when its first byte takes longer than this value.": "串流請求首字耗時超過此值時記為異常。",
     "Number of consecutive slow requests that triggers an alert. A normal request resets the count.": "連續多少次異常後觸發告警；正常請求會清零計數。",

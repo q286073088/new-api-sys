@@ -7376,7 +7376,7 @@
     "First-byte threshold must be between 1 and 600 seconds": "Порог первого байта должен быть от 1 до 600 секунд",
     "Consecutive alerts must be between 1 and 100 requests": "Число последовательных запросов должно быть от 1 до 100",
     "Alert cooldown must be between 1 and 1,440 minutes": "Пауза должна быть от 1 до 1440 минут",
-    "Checks the last 10 minutes of streamed requests every minute and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.": "Ежеминутно проверяет потоковые запросы за последние 10 минут и отправляет оповещение через робота отчётов, если канал не удерживает целевой порог первого байта. Каналы без запросов не учитываются.",
+    "Checks the last 10 minutes of streamed requests every 10 minutes and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.": "Раз в 10 минут проверяет потоковые запросы за последние 10 минут и отправляет оповещение через робота отчётов, если канал не удерживает целевой порог первого байта. Каналы без запросов не учитываются.",
     "Runs in the background on the master node and never affects client requests.": "Работает в фоне на мастер-узле и не влияет на запросы клиентов.",
     "A streamed request is slow when its first byte takes longer than this value.": "Потоковый запрос считается медленным, если первый байт занимает больше этого значения.",
     "Number of consecutive slow requests that triggers an alert. A normal request resets the count.": "Сколько последовательных медленных запросов требуется для оповещения. Обычный запрос сбрасывает счётчик.",

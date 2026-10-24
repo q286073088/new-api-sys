@@ -7376,7 +7376,7 @@
     "First-byte threshold must be between 1 and 600 seconds": "初期バイトの閾値は 1 〜 600 秒の間で指定してください",
     "Consecutive alerts must be between 1 and 100 requests": "連続回数は 1 〜 100 の間で指定してください",
     "Alert cooldown must be between 1 and 1,440 minutes": "クールダウンは 1 〜 1440 分の間で指定してください",
-    "Checks the last 10 minutes of streamed requests every minute and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.": "1 分ごとに直近 10 分間のストリームリクエストを確認し、チャネルが初期バイトの目標を連続で下回ると経営レポートのボット経由で警告します。リクエストのないチャネルは対象外です。",
+    "Checks the last 10 minutes of streamed requests every 10 minutes and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.": "10 分ごとに直近 10 分間のストリームリクエストを確認し、チャネルが初期バイトの目標を連続で下回ると経営レポートのボット経由で警告します。リクエストのないチャネルは対象外です。",
     "Runs in the background on the master node and never affects client requests.": "マスターノードのバックグラウンドで実行され、クライアントのリクエストに影響しません。",
     "A streamed request is slow when its first byte takes longer than this value.": "初期バイトがこの値を超えたストリームリクエストを遅延とみなします。",
     "Number of consecutive slow requests that triggers an alert. A normal request resets the count.": "警告を発するまでの連続回数。通常のリクエストでカウントはリセットされます。",

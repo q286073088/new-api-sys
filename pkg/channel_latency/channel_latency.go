@@ -17,6 +17,11 @@ import (
 // background compaction loop.
 const Window = 10 * time.Minute
 
+// CheckInterval is how often the scheduled check aggregates the window. It
+// matches Window so consecutive runs cover the timeline without re-reporting
+// the same minutes, and sampling only has to hold ~ten buckets at a time.
+const CheckInterval = 10 * time.Minute
+
 const bucketSeconds int64 = 60
 
 // maxStreak bounds the consecutive counter so a channel that is slow only now
@@ -165,14 +170,13 @@ func channelStreak(channelID int) *atomic.Int64 {
 
 // Snapshot aggregates every bucket inside Window and drops the expired ones, so
 // memory stays proportional to the channels seen in the last ten minutes.
-// Buckets are whole minutes, so only buckets starting at or after the cutoff are
-// counted and the reported window never exceeds Window.
+// Buckets are whole minutes, so the cutoff snaps to the start of the minute that
+// contains it. Rounding up would drop that boundary minute, which matters now
+// that runs are ten minutes apart: the first minute of every cycle would be
+// lost. The counted range is therefore Window rounded out to whole minutes.
 func Snapshot(now time.Time) []ChannelStat {
 	cutoff := now.Add(-Window).Unix()
 	oldest := cutoff - cutoff%bucketSeconds
-	if oldest < cutoff {
-		oldest += bucketSeconds
-	}
 	merged := map[int]*ChannelStat{}
 	ttftSums := map[int]int64{}
 	ttftCounts := map[int]int64{}

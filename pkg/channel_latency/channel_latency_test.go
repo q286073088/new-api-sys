@@ -34,6 +34,21 @@ func TestSnapshotAggregatesWindowAndDropsExpiredBuckets(t *testing.T) {
 	assert.Empty(t, Snapshot(now))
 }
 
+func TestSnapshotKeepsTheBoundaryMinuteWhenRunsDrift(t *testing.T) {
+	reset()
+	t.Cleanup(reset)
+	// Checks run every ten minutes, so the cutoff rarely lands on a whole
+	// minute. Samples from the boundary minute must still be counted; dropping
+	// them would silently lose the first minute of every cycle.
+	now := time.Date(2026, 10, 24, 12, 10, 5, 0, time.UTC)
+	record(now.Add(-Window), 4, 800, true, 10_000)
+
+	stats := Snapshot(now)
+	require.Len(t, stats, 1)
+	assert.Equal(t, 4, stats[0].ChannelID)
+	assert.EqualValues(t, 1, stats[0].Requests)
+}
+
 func TestConsecutiveSlowStreakResetsOnNormalSample(t *testing.T) {
 	reset()
 	t.Cleanup(reset)

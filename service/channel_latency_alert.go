@@ -15,8 +15,8 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
-// channelLatencyHistoryRetention keeps about a week of one-minute check results
-// so the System Info page can show recent runs without unbounded growth.
+// channelLatencyHistoryRetention keeps about a week of check results so the
+// System Info page can show recent runs without unbounded growth.
 const channelLatencyHistoryRetention = 7 * 24 * time.Hour
 
 type channelLatencyAlertChannel struct {
@@ -56,7 +56,7 @@ func (channelLatencyAlertHandler) Enabled() bool {
 	return setting.ChannelLatencyAlertEnabled
 }
 
-func (channelLatencyAlertHandler) Interval() time.Duration { return time.Minute }
+func (channelLatencyAlertHandler) Interval() time.Duration { return channellatency.CheckInterval }
 
 func (channelLatencyAlertHandler) NewPayload() any { return nil }
 
@@ -73,7 +73,7 @@ func (channelLatencyAlertHandler) Run(ctx context.Context, task *model.SystemTas
 }
 
 // channelLatencyCooldowns remembers the last alert time per channel so a
-// permanently slow channel cannot page every minute. It lives in the master
+// permanently slow channel cannot page on every check. It lives in the master
 // process, which is the only node running scheduled system tasks.
 var channelLatencyCooldowns sync.Map // channel id -> time.Time
 
@@ -210,12 +210,12 @@ func formatChannelLatencyAlert(now time.Time, result channelLatencyAlertResult, 
 
 func init() { RegisterSystemTaskHandler(channelLatencyAlertHandler{}) }
 
-// channelLatencyLastPrune throttles retention work to once per hour without
-// depending on the check landing on a specific minute.
+// channelLatencyLastPrune throttles retention work to once per hour instead of
+// running it on every check.
 var channelLatencyLastPrune time.Time
 
 // pruneChannelLatencyHistory keeps the alert history bounded. It runs at most
-// once per hour from the check handler, not on every minute.
+// once per hour from the check handler, not on every check.
 func pruneChannelLatencyHistory(now time.Time) {
 	if now.Sub(channelLatencyLastPrune) < time.Hour {
 		return

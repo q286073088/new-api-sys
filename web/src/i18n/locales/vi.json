@@ -7376,7 +7376,7 @@
     "First-byte threshold must be between 1 and 600 seconds": "Ngưỡng byte đầu tiên phải từ 1 đến 600 giây",
     "Consecutive alerts must be between 1 and 100 requests": "Số yêu cầu liên tiếp phải từ 1 đến 100",
     "Alert cooldown must be between 1 and 1,440 minutes": "Thời gian chờ phải từ 1 đến 1440 phút",
-    "Checks the last 10 minutes of streamed requests every minute and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.": "Kiểm tra mỗi phút các yêu cầu luồng trong 10 phút gần nhất và gửi cảnh báo qua robot báo cáo kinh doanh khi một kênh liên tục không đạt ngưỡng byte đầu tiên. Kênh không có yêu cầu sẽ bị bỏ qua.",
+    "Checks the last 10 minutes of streamed requests every 10 minutes and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.": "Kiểm tra mỗi 10 phút các yêu cầu luồng trong 10 phút gần nhất và gửi cảnh báo qua robot báo cáo kinh doanh khi một kênh liên tục không đạt ngưỡng byte đầu tiên. Kênh không có yêu cầu sẽ bị bỏ qua.",
     "Runs in the background on the master node and never affects client requests.": "Chạy nền trên nút chính và không ảnh hưởng đến yêu cầu của người dùng.",
     "A streamed request is slow when its first byte takes longer than this value.": "Yêu cầu luồng bị coi là chậm khi byte đầu tiên vượt quá giá trị này.",
     "Number of consecutive slow requests that triggers an alert. A normal request resets the count.": "Số yêu cầu chậm liên tiếp để kích hoạt cảnh báo. Một yêu cầu bình thường sẽ đặt lại bộ đếm.",
