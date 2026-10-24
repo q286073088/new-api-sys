@@ -65,6 +65,24 @@ func appendRequestPath(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other
 	}
 }
 
+// appendNodeAdminInfo records which deployment served the request and the Host
+// header the client sent. Multi-instance deployments spread across regions use
+// it to attribute a log entry to one node and one entry hostname without
+// searching per-node access logs.
+func appendNodeAdminInfo(ctx *gin.Context, other *model.LogOther) {
+	if ctx == nil || other == nil {
+		return
+	}
+	if common.NodeName != "" {
+		other.SetAdmin("node_name", common.NodeName)
+	}
+	if ctx.Request != nil {
+		if host := strings.TrimSpace(ctx.Request.Host); host != "" {
+			other.SetAdmin("request_host", host)
+		}
+	}
+}
+
 // AppendRelayLogAdminInfo records relay routing and conversion diagnostics in
 // the admin-only scope shared by successful and failed request logs.
 func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, other *model.LogOther) {
@@ -77,6 +95,7 @@ func AppendRelayLogAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo,
 		}
 	}
 	other.SetAdmin("use_channel", ctx.GetStringSlice("use_channel"))
+	appendNodeAdminInfo(ctx, other)
 	if relayInfo != nil {
 		if billingModel := relayInfo.GetBillingModelName(); billingModel != "" && billingModel != relayInfo.OriginModelName {
 			other.SetAdmin("billing_model", billingModel)

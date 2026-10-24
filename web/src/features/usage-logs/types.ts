@@ -221,7 +221,10 @@ export interface LogOtherData {
     caller_ip?: string;
     server_ip?: string;
     version?: string;
+    // Serving deployment (NODE_NAME) and the Host header the client used;
+    // present on consume, error, and task logs alike.
     node_name?: string;
+    request_host?: string;
     // Operator identity for audit logs (type=3, admin only)
     admin_username?: string;
     admin_id?: number | string;

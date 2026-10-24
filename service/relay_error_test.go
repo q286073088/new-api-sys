@@ -164,6 +164,38 @@ func TestDecideRelayRetryReasons(t *testing.T) {
 	}
 }
 
+func TestAppendRelayLogAdminInfoRecordsServingNodeAndRequestHost(t *testing.T) {
+	previousNodeName := common.NodeName
+	common.NodeName = "sim-cn"
+	t.Cleanup(func() { common.NodeName = previousNodeName })
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	c.Request.Host = "api.example.com"
+
+	other := model.NewLogOther()
+	AppendRelayLogAdminInfo(c, nil, other)
+
+	adminInfo, ok := other.Snapshot()["admin_info"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "sim-cn", adminInfo["node_name"])
+	assert.Equal(t, "api.example.com", adminInfo["request_host"])
+
+	t.Run("empty node name and host are omitted", func(t *testing.T) {
+		common.NodeName = ""
+		defer func() { common.NodeName = "sim-cn" }()
+		blank, _ := gin.CreateTestContext(httptest.NewRecorder())
+
+		empty := model.NewLogOther()
+		AppendRelayLogAdminInfo(blank, nil, empty)
+
+		emptyAdminInfo, ok := empty.Snapshot()["admin_info"].(map[string]any)
+		require.True(t, ok)
+		assert.NotContains(t, emptyAdminInfo, "node_name")
+		assert.NotContains(t, emptyAdminInfo, "request_host")
+	})
+}
+
 func TestRequestPolicyEventsReachLogAdminInfo(t *testing.T) {
 	previousAutoDisable := common.AutomaticDisableChannelEnabled
 	common.AutomaticDisableChannelEnabled = true

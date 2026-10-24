@@ -689,6 +689,22 @@ export function DetailsDialog(props: DetailsDialogProps) {
             <DetailRow label={t('Retry Chain')} value={channelChain} mono />
           )}
 
+          {props.isAdmin && adminInfo?.node_name && (
+            <DetailRow
+              label={t('Node Name')}
+              value={adminInfo.node_name}
+              mono
+            />
+          )}
+
+          {props.isAdmin && adminInfo?.request_host && (
+            <DetailRow
+              label={t('Request host')}
+              value={adminInfo.request_host}
+              mono
+            />
+          )}
+
           {props.log.token_name && (
             <DetailRow label={t('Token')} value={props.log.token_name} mono />
           )}
