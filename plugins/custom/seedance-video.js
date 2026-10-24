@@ -1,11 +1,11 @@
 /**
- * Aixoras Seedance Video Relay Task Plugin
+ * Seedance Video Relay Task Plugin
  *
- * 面向 Aixoras 的 /v1/videos 接口：请求体按文档白名单重建（generate_audio/prompt_extend 为真布尔、
+ * 面向上游 /v1/videos 接口：请求体按白名单重建（generate_audio/prompt_extend 为真布尔、
  * seconds/size 翻译为 duration/resolution、图片合并为 reference_images），对外仍只暴露
  * doubao-seedance-2-* 模型名，计费统一使用 tokens（秒数 × 分辨率像素 × 24 / 1024）。
  *
- * 与通用插件 openai-seedance 的区别：本插件绑定上游字段语义，不能替代原样透传的通用插件。
+ * 与通用插件 openai-seedance 的区别：本插件绑定上游字段语义（布尔、时长/分辨率命名），不能替代原样透传的通用插件。
  */
 
 // 客户模型名 → 上游模型名，以及该模型实际支持的分辨率档位。
@@ -250,13 +250,13 @@ function usageProfiles() {
 
 export const meta = {
   apiVersion: 1,
-  key: "aixoras-seedance",
-  name: "Aixoras Seedance Video",
+  key: "seedance-video",
+  name: "Seedance Video",
   description: {
-    en: "Relay Seedance 2.x video tasks to Aixoras with token billing",
-    zh: "向 Aixoras 转发 Seedance 2.x 视频任务，按 Token 计费",
+    en: "Relay Seedance 2.x video tasks with normalized typed bodies and token billing",
+    zh: "转发 Seedance 2.x 视频任务，统一类型化请求体并按 Token 计费",
   },
-  version: "1.0.1",
+  version: "1.0.0",
   author: { name: "QuantumNous" },
   models: Object.keys(MODELS),
   fetchMode: "per_task",
