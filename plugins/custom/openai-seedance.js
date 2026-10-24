@@ -1,75 +1,29 @@
 /**
  * OpenAI Seedance Video Relay Task Plugin
  *
- * 通过标准 OpenAI 视频协议（POST /v1/videos、GET /v1/videos/:task_id）调用第三方
- * Seedance 视频服务。对外只暴露 doubao-seedance-2-* 模型名，提交时翻译为上游模型名；
- * 计费统一使用 tokens（秒数 × 分辨率像素 × 24 / 1024），与其它 Seedance 渠道一致。
+ * 采用官方 Seedance 计费维度（支持按分辨率 480p/720p/1080p/4k、计费 Token 及参考视频输入定价），
+ * 并通过标准 OpenAI 视频协议（POST /v1/videos、GET /v1/videos/:task_id）与第三方上游中转商交互。
  */
 
-// 客户模型名 → 上游模型名，以及该模型实际支持的分辨率档位。
-const MODELS = {
-  "doubao-seedance-2-0": { upstream: "seedance-2.0", resolutions: ["480p", "720p", "1080p", "4k"], videoInput: true },
-  "doubao-seedance-2-0-fast": { upstream: "seedance-2.0-fast", resolutions: ["480p", "720p"], videoInput: true },
-  "doubao-seedance-2-0-mini": { upstream: "seedance-2.0-mini", resolutions: ["480p", "720p"], videoInput: true },
-  "doubao-seedance-2-5": { upstream: "seedance-2.5", resolutions: ["480p", "720p", "1080p"], videoInput: true },
+const VIDEO_MODELS = {
+  "doubao-seedance-2-0": { resolutions: ["480p", "720p", "1080p", "4k"], videoInput: true },
+  "doubao-seedance-2-0-fast": { resolutions: ["480p", "720p"], videoInput: true },
+  "doubao-seedance-2-0-mini": { resolutions: ["480p", "720p"], videoInput: true },
+  "doubao-seedance-2-5": { resolutions: ["480p", "720p", "1080p"], videoInput: true },
 };
 
-// 渠道映射到未声明的上游模型名时，按该模型声明的全部档位处理。
-const DEFAULT_VIDEO_PROFILE = { resolutions: ["480p", "720p", "1080p", "4k"], videoInput: true };
-const ASPECT_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
-const MIN_DURATION = 4;
-const MAX_DURATION = 15;
-const MAX_PROMPT_LENGTH = 3000;
-const MAX_IMAGES = 9;
-const MAX_VIDEOS = 3;
-const MAX_AUDIOS = 3;
-const MAX_MEDIA = 12;
-const MAX_REFERENCE_IMAGE_BYTES = 30 * 1024 * 1024;
+const SEEDANCE_RESOLUTIONS = ["480p", "720p", "1080p", "4k"];
+const DEFAULT_VIDEO_PROFILE = { resolutions: SEEDANCE_RESOLUTIONS, videoInput: true };
 
 function trimmed(value) {
-  return String(value === undefined || value === null ? "" : value).trim();
-}
-
-function objectValue(value) {
-  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-
-// 客户端模型名 → 声明表项。渠道映射改写的上游名不参与这一步。
-function clientProfile(ctx) {
-  const name = trimmed(ctx && ctx.model);
-  return Object.prototype.hasOwnProperty.call(MODELS, name) ? MODELS[name] : null;
-}
-
-function profileForUpstreamName(name) {
-  for (const key of Object.keys(MODELS)) {
-    if (MODELS[key].upstream === name) return MODELS[key];
-  }
-  return null;
-}
-
-// 上游模型名：已翻译过的名字保持不变；运营配置的映射优先于内置表。
-function upstreamModelName(ctx, declaredModel) {
-  const declared = trimmed(declaredModel);
-  if (profileForUpstreamName(declared)) return declared;
-  const client = clientProfile(ctx);
-  const mapped = trimmed(ctx && ctx.upstreamModel);
-  if (mapped && (!client || mapped !== trimmed(ctx && ctx.model))) return mapped;
-  return client ? client.upstream : declared;
-}
-
-function capabilityFor(ctx, declaredModel) {
-  for (const name of [trimmed(declaredModel), trimmed(ctx && ctx.upstreamModel)]) {
-    const profile = profileForUpstreamName(name);
-    if (profile) return profile;
-  }
-  return clientProfile(ctx) || DEFAULT_VIDEO_PROFILE;
+  return String(value || "").trim();
 }
 
 function normalizeResolution(value) {
   const raw = trimmed(value).toLowerCase();
   if (["480p", "720p", "1080p", "4k"].includes(raw)) return raw;
   const parts = raw.replace("*", "x").split("x");
-  if (parts.length !== 2 || !Number(parts[0]) || !Number(parts[1])) return "";
+  if (parts.length !== 2) return "720p";
   const max = Math.max(Number(parts[0]), Number(parts[1]));
   if (max >= 3840) return "4k";
   if (max >= 1920) return "1080p";
@@ -77,7 +31,6 @@ function normalizeResolution(value) {
   return "480p";
 }
 
-// 官方 Ark 公式 tokens = 秒数 × 宽 × 高 × 24 / 1024，比例按 16:9 最大像素取上限。
 function resolutionMaxPixels(resolution) {
   if (resolution === "480p") return [854, 480];
   if (resolution === "1080p") return [1920, 1080];
@@ -87,124 +40,50 @@ function resolutionMaxPixels(resolution) {
 
 function estimateTokens(seconds, resolution) {
   const dims = resolutionMaxPixels(resolution);
-  return Math.round((seconds * dims[0] * dims[1] * 24) / 1024);
+  return (seconds * dims[0] * dims[1] * 24) / 1024;
 }
 
-function booleanValue(value, name, fallback) {
-  if (value === undefined || value === null || value === "") return fallback;
-  if (typeof value === "boolean") return value;
-  if (typeof value === "number") {
-    if (value === 1) return true;
-    if (value === 0) return false;
-    throw new Error(name + " must be a boolean");
+function hasVideo(content) {
+  if (!content) return false;
+  if (typeof content === "string") return false;
+  if (Array.isArray(content)) {
+    return content.some((item) => item && (item.type === "video_url" || Object.prototype.hasOwnProperty.call(item, "video_url")));
   }
-  const text = trimmed(value).toLowerCase();
-  if (text === "true" || text === "1") return true;
-  if (text === "false" || text === "0") return false;
-  throw new Error(name + " must be a boolean");
+  return false;
 }
 
-function isFileRef(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value) && trimmed(value.__fileRef) !== "";
-}
-
-function mediaValue(value, name) {
-  if (isFileRef(value)) return value;
-  const url = typeof value === "string" ? value : objectValue(value).url;
-  const text = trimmed(url);
-  if (!text) throw new Error(name + " must be a URL, a data URI, or base64 data");
-  return text;
-}
-
-// 单值或数组输入统一成去重后的媒体列表，兼容 reference_images 与外层的
-// input_reference / image / images 等 OpenAI 视频字段写法。
-function mediaList(input, name) {
-  const list = [];
-  for (const value of input) {
-    if (value === undefined || value === null || value === "") continue;
-    for (const item of Array.isArray(value) ? value : [value]) list.push(item);
+function videoProfile(ctx) {
+  for (const model of [ctx && ctx.upstreamModel, ctx && ctx.model].map(trimmed)) {
+    if (Object.prototype.hasOwnProperty.call(VIDEO_MODELS, model)) return VIDEO_MODELS[model];
   }
-  const values = [];
-  for (const item of list) {
-    if (item === undefined || item === null || item === "") continue;
-    const media = mediaValue(item, name);
-    const key = isFileRef(media) ? trimmed(media.__fileRef) : media;
-    if (!values.some((existing) => (isFileRef(existing) ? trimmed(existing.__fileRef) : existing) === key)) values.push(media);
-  }
-  return values;
+  return DEFAULT_VIDEO_PROFILE;
 }
 
-function durationValue(req) {
-  const raw = req.duration === undefined || req.duration === "" ? req.seconds : req.duration;
-  if (raw === undefined || raw === null || raw === "") return 5;
-  const seconds = Number(raw);
-  if (!Number.isInteger(seconds) || seconds < MIN_DURATION || seconds > MAX_DURATION) {
-    throw new Error("duration must be an integer between " + MIN_DURATION + " and " + MAX_DURATION + " seconds");
-  }
-  return seconds;
-}
-
-function resolutionValue(capability, req) {
-  const metadata = objectValue(req.metadata);
-  const raw = trimmed(req.resolution || req.size || metadata.resolution);
-  if (!raw) return capability.resolutions.includes("720p") ? "720p" : capability.resolutions[0];
+function videoResolution(ctx) {
+  const req = (ctx && ctx.requestBody) || {};
+  const metadata = req.metadata || {};
+  const profile = videoProfile(ctx);
+  const raw = trimmed(metadata.resolution || req.resolution || req.size).toLowerCase();
+  const recognized = SEEDANCE_RESOLUTIONS.includes(raw) || raw.replace("*", "x").split("x").length === 2;
+  if (!recognized) return profile.resolutions.includes("1080p") ? "1080p" : profile.resolutions[profile.resolutions.length - 1];
   const resolution = normalizeResolution(raw);
-  if (!capability.resolutions.includes(resolution)) {
-    throw new Error("resolution must be one of " + capability.resolutions.join(", "));
+  if (!profile.resolutions.includes(resolution)) {
+    throw new Error(trimmed(ctx.upstreamModel || ctx.model) + " resolution must be one of " + profile.resolutions.join(", "));
   }
   return resolution;
 }
 
-// 把 OpenAI 视频请求翻译成上游视频生成请求体。白名单重建，避免透传 size、n、
-// metadata 等上游不识别或会覆盖计费字段的键；重复调用结果不变。
-function generationRequest(ctx, req) {
-  if (!req || typeof req !== "object" || Array.isArray(req)) throw new Error("request body must be an object");
-  const prompt = typeof req.prompt === "string" ? req.prompt : trimmed(req.prompt);
-  if (!trimmed(prompt)) throw new Error("prompt is required");
-  if (prompt.length > MAX_PROMPT_LENGTH) throw new Error("prompt must be at most " + MAX_PROMPT_LENGTH + " characters");
-  if (req.first_frame_image !== undefined || req.first_frame !== undefined) {
-    throw new Error("this model does not support first frame input; send the image as a reference image");
-  }
-  if (req.n !== undefined && Number(req.n) !== 1) throw new Error("n must be 1");
-
-  const metadata = objectValue(req.metadata);
-  const capability = capabilityFor(ctx, req.model);
-  const resolution = resolutionValue(capability, req);
-  const images = mediaList([req.reference_images, req.input_reference, req.image, req.images, req.last_frame, metadata.reference_images], "reference_images");
-  const videos = mediaList([req.reference_videos, metadata.reference_videos], "reference_videos");
-  const audios = mediaList([req.reference_audios, metadata.reference_audios], "reference_audios");
-  if (images.length > MAX_IMAGES) throw new Error("reference_images must contain at most " + MAX_IMAGES + " items");
-  if (videos.length > MAX_VIDEOS) throw new Error("reference_videos must contain at most " + MAX_VIDEOS + " items");
-  if (audios.length > MAX_AUDIOS) throw new Error("reference_audios must contain at most " + MAX_AUDIOS + " items");
-  if (images.length + videos.length + audios.length > MAX_MEDIA) throw new Error("reference media must contain at most " + MAX_MEDIA + " items");
-  if (audios.length && !images.length && !videos.length) throw new Error("reference_audios requires at least one reference image or video");
-
-  const body = {
-    model: upstreamModelName(ctx, req.model),
-    prompt: prompt,
-    duration: durationValue(req),
-    resolution: resolution,
-    generate_audio: booleanValue(req.generate_audio === undefined ? metadata.generate_audio : req.generate_audio, "generate_audio", true),
-    prompt_extend: booleanValue(req.prompt_extend === undefined ? metadata.prompt_extend : req.prompt_extend, "prompt_extend", false),
-  };
-  const aspectRatio = trimmed(req.aspect_ratio === undefined ? metadata.aspect_ratio : req.aspect_ratio);
-  if (aspectRatio) {
-    if (!ASPECT_RATIOS.includes(aspectRatio)) throw new Error("aspect_ratio must be one of " + ASPECT_RATIOS.join(", "));
-    body.aspect_ratio = aspectRatio;
-  }
-  if (images.length) body.reference_images = images;
-  if (videos.length) body.reference_videos = videos;
-  if (audios.length) body.reference_audios = audios;
-  return body;
-}
-
-function usageSchema(profile) {
+function seedanceUsageSchema(profile) {
   const resolutionLabels = {};
   for (const resolution of profile.resolutions) {
     resolutionLabels[resolution] = { en: resolution, zh: resolution };
   }
   const schema = {
-    tokens: { type: "number", unit: "token", description: { en: "Billing token unit price", zh: "计费 Token 单价" } },
+    tokens: {
+      type: "number",
+      unit: "token",
+      description: { en: "Billing token unit price", zh: "计费 Token 单价" },
+    },
     resolution: {
       enum: profile.resolutions,
       enumLabels: resolutionLabels,
@@ -214,36 +93,58 @@ function usageSchema(profile) {
   if (profile.videoInput) {
     schema.video_input = {
       enum: ["none", "video"],
-      enumLabels: { none: { en: "No reference video", zh: "无参考视频" }, video: { en: "With reference video", zh: "有参考视频" } },
+      enumLabels: {
+        none: { en: "No reference video", zh: "无参考视频" },
+        video: { en: "With reference video", zh: "有参考视频" },
+      },
       description: { en: "Reference video input", zh: "参考视频输入" },
     };
   }
   return schema;
 }
 
-function usageExamples(profile) {
-  const specs = profile.resolutions.map((resolution) => ({ label: resolution + " · 5s", resolution: resolution, seconds: 5 }));
-  if (profile.videoInput) specs.push({ label: "720p · 5s (+4s 输入视频)", resolution: "720p", seconds: 9, video_input: "video" });
+function seedanceUsageExamples(profile) {
+  const specs = profile.resolutions.map((resolution) => ({
+    label: resolution + " · 5s",
+    resolution: resolution,
+    seconds: 5,
+  }));
+  if (profile.videoInput) {
+    specs.push({
+      label: "720p · 5s (+4s 输入视频)",
+      resolution: "720p",
+      seconds: 9,
+      video_input: "video",
+    });
+  }
   return specs.map((spec) => {
-    const facts = { tokens: estimateTokens(spec.seconds, spec.resolution), resolution: spec.resolution };
+    const facts = {
+      tokens: Math.round(estimateTokens(spec.seconds, spec.resolution)),
+      resolution: spec.resolution,
+    };
     if (profile.videoInput) facts.video_input = spec.video_input || "none";
     return { label: spec.label, facts: facts };
   });
 }
 
-function usageProfiles() {
+function capabilityUsageProfiles(models, usageSchema, usageExamples) {
   const profiles = [];
-  for (const model of Object.keys(MODELS)) {
-    const profile = MODELS[model];
-    const shape = JSON.stringify([usageSchema(profile), usageExamples(profile)]);
-    let entry = profiles.find((candidate) => candidate.shape === shape);
-    if (!entry) {
-      entry = { shape: shape, models: [], schema: usageSchema(profile), examples: usageExamples(profile) };
-      profiles.push(entry);
+  for (const model of Object.keys(models)) {
+    const schema = usageSchema(models[model]);
+    const examples = usageExamples(models[model]);
+    const shape = JSON.stringify([schema, examples]);
+    let profile = profiles.find((entry) => entry.shape === shape);
+    if (!profile) {
+      profile = { shape: shape, models: [], schema: schema, examples: examples };
+      profiles.push(profile);
     }
-    entry.models.push(model);
+    profile.models.push(model);
   }
-  return profiles.map((entry) => ({ models: entry.models, schema: entry.schema, examples: entry.examples }));
+  return profiles.map((profile) => ({
+    models: profile.models,
+    schema: profile.schema,
+    examples: profile.examples,
+  }));
 }
 
 export const meta = {
@@ -251,180 +152,236 @@ export const meta = {
   key: "openai-seedance",
   name: "OpenAI Seedance Video",
   description: {
-    en: "Relay Seedance video tasks through the OpenAI video protocol with token billing",
-    zh: "通过 OpenAI 视频协议转发 Seedance 视频任务，按 Token 计费",
+    en: "Relay Seedance video tasks via standard /v1/videos protocol with official resolution pricing",
+    zh: "通过标准 /v1/videos 协议转发 Seedance 视频生成任务，支持官方分辨率阶梯定价",
   },
-  version: "2.0.1",
+  version: "1.0.0",
   author: { name: "QuantumNous" },
-  models: Object.keys(MODELS),
+  models: Object.keys(VIDEO_MODELS),
   fetchMode: "per_task",
   upstreams: ["vendor", "new_api"],
-  usageSchema: usageSchema(DEFAULT_VIDEO_PROFILE),
-  usageExamples: usageExamples(DEFAULT_VIDEO_PROFILE),
-  usageProfiles: usageProfiles(),
+  usageSchema: seedanceUsageSchema(DEFAULT_VIDEO_PROFILE),
+  usageExamples: seedanceUsageExamples(DEFAULT_VIDEO_PROFILE),
+  usageProfiles: capabilityUsageProfiles(VIDEO_MODELS, seedanceUsageSchema, seedanceUsageExamples),
   protocols: ["openai_video"],
 };
 
-// 渠道 Base URL 可能带 /v1，统一去掉后按上游路径拼接。
-function apiRoot(ctx) {
-  return trimmed(ctx.baseUrl).replace(/\/+$/, "").replace(/\/v1$/, "");
-}
-
-// 上游可能直接返回任务对象，也可能返回 New API 的 {code, data} 包装。
-function payload(body) {
-  const value = objectValue(body);
-  const data = value.data;
-  return data && typeof data === "object" && !Array.isArray(data) ? data : value;
-}
-
+// 1. 构建向上游提交任务的请求 (POST /v1/videos)
 export function buildSubmitRequest(ctx) {
+  const req = ctx.requestBody || {};
+  if (!trimmed(req.prompt)) {
+    throw new Error("field prompt is required");
+  }
+
+  // 校验并确认输出分辨率
+  videoResolution(ctx);
+
+  const headers = {
+    Authorization: "Bearer " + ctx.apiKey,
+    "Content-Type": "application/json",
+  };
+
+  const body = Object.assign({}, req);
+  // 关键：优先取渠道映射后的上游模型名称
+  body.model = ctx.upstreamModel || body.model;
+
   return {
-    url: apiRoot(ctx) + "/v1/videos",
+    url: ctx.baseUrl + "/v1/videos",
     method: "POST",
-    headers: { Authorization: "Bearer " + ctx.apiKey, "Content-Type": "application/json" },
-    body: generationRequest(ctx, ctx.requestBody || {}),
+    headers: headers,
+    body: body,
   };
 }
 
+// 2. 解析上游提交响应，提取任务 ID
 export function parseSubmitResponse(ctx, resp) {
-  const body = payload(resp && resp.body);
-  const taskId = trimmed(body.id || body.task_id);
-  if (!taskId) throw new Error("upstream did not return a task id");
+  const body = resp.body || {};
+  const taskId = body.id || body.task_id;
+  if (!taskId) {
+    throw new Error("task_id is empty from upstream response");
+  }
   return { taskId: taskId, taskData: body };
 }
 
+// 3. 构建向上游轮询任务进度的请求 (GET /v1/videos/:task_id)
 export function buildQueryRequest(ctx) {
   return {
-    url: apiRoot(ctx) + "/v1/videos/" + encodeURIComponent(ctx.taskId),
+    url: ctx.baseUrl + "/v1/videos/" + ctx.taskId,
     method: "GET",
-    headers: { Authorization: "Bearer " + ctx.apiKey, Accept: "application/json" },
+    headers: {
+      Authorization: "Bearer " + ctx.apiKey,
+      Accept: "application/json",
+    },
   };
 }
 
-const TASK_STATUSES = {
-  queued: "QUEUED",
-  pending: "QUEUED",
-  processing: "IN_PROGRESS",
-  in_progress: "IN_PROGRESS",
-  completed: "SUCCESS",
-  succeeded: "SUCCESS",
-  failed: "FAILURE",
-  cancelled: "FAILURE",
-  // New API 网关风格的状态值
-  success: "SUCCESS",
-  failure: "FAILURE",
-  not_start: "QUEUED",
-  submitted: "QUEUED",
-};
-
-function videoUrl(body) {
-  const metadata = objectValue(body.metadata);
-  const first = Array.isArray(body.data) ? objectValue(body.data[0]) : {};
-  return trimmed(body.url || body.result_url || metadata.url || objectValue(body.content).video_url || body.video_url || first.url || first.result_url);
-}
-
+// 4. 解析上游轮询返回的状态并归一化
 export function parseTaskResult(ctx, body) {
-  const value = payload(body);
-  const mapped = TASK_STATUSES[trimmed(value.status).toLowerCase()];
-  if (!mapped) return { status: "UNKNOWN", reason: "unrecognized status: " + trimmed(value.status) };
-  const result = { status: mapped };
-  const progress = Number(String(value.progress === undefined ? "" : value.progress).replace("%", ""));
-  if (Number.isFinite(progress) && progress >= 0 && progress <= 100) result.progress = progress + "%";
-  else if (mapped === "SUCCESS") result.progress = "100%";
-  if (mapped === "SUCCESS") {
-    const url = videoUrl(value);
-    if (url) result.url = url;
-  }
+  const statuses = {
+    queued: "QUEUED",
+    pending: "QUEUED",
+    processing: "IN_PROGRESS",
+    in_progress: "IN_PROGRESS",
+    completed: "SUCCESS",
+    succeeded: "SUCCESS",
+    failed: "FAILURE",
+    cancelled: "FAILURE",
+  };
+
+  const rawStatus = String((body && body.status) || "").toLowerCase();
+  const mapped = statuses[rawStatus] || "UNKNOWN";
+
+  const result = {
+    status: mapped,
+    progress:
+      body && body.progress
+        ? String(body.progress).replace("%", "") + "%"
+        : mapped === "SUCCESS"
+        ? "100%"
+        : "50%",
+    url:
+      (body && body.content && body.content.video_url) ||
+      (body && body.video_url) ||
+      (body && body.data && body.data[0] && body.data[0].url) ||
+      "",
+  };
+
+  const usage = (body && body.usage) || {};
+  const completionTokens = Number(usage.completion_tokens || 0);
+  const totalTokens = Number(usage.total_tokens || 0);
+  if (Number.isFinite(completionTokens) && completionTokens > 0) result.completionTokens = completionTokens;
+  if (Number.isFinite(totalTokens) && totalTokens > 0) result.totalTokens = totalTokens;
+
   if (mapped === "FAILURE") {
-    result.progress = "100%";
-    result.reason = trimmed(objectValue(value.error).message) || trimmed(value.fail_reason) || "task failed";
+    result.reason =
+      (body && body.error && body.error.message) ||
+      (body && body.fail_reason) ||
+      "task failed";
   }
   return result;
 }
 
-// 预估用量：秒数与分辨率已在上游请求体中确定，按 Token 估算。
+// 5. 任务预估用量（依据分辨率和秒数估算计费 Token，供阶梯表达式预扣）
 export function extractUsage(ctx) {
-  if (ctx.usagePurpose === "billing_ratios") return null;
-  const body = generationRequest(ctx, ctx.requestBody || {});
-  return {
-    tokens: estimateTokens(body.duration, body.resolution),
-    resolution: body.resolution,
-    video_input: Array.isArray(body.reference_videos) && body.reference_videos.length ? "video" : "none",
+  const req = ctx.requestBody || {};
+  const metadata = req.metadata || {};
+
+  let seconds = Number(req.seconds || req.duration || metadata.duration || 0);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    const frames = Number(metadata.frames);
+    seconds = Number.isFinite(frames) && frames > 0 ? Math.floor(frames / 24) : 15;
+  }
+  if (seconds <= 0) seconds = 5;
+  seconds = Math.min(seconds, 3600);
+
+  const resolution = videoResolution(ctx);
+  const facts = {
+    tokens: Math.round(estimateTokens(seconds, resolution)),
+    resolution: resolution,
+    video_input: hasVideo(metadata.content) || hasVideo(req.content) || hasVideo(req.input_reference) ? "video" : "none",
   };
+  return facts;
 }
 
-// 完成结算：上游回传计费 Token 时以它为准，否则保留预扣。
+// 6. 任务完成后的实际用量结算
 export function extractUsageOnComplete(task, taskResult, body) {
-  const value = payload(body);
-  const status = trimmed(value.status).toLowerCase();
-  if (!["succeeded", "completed", "success"].includes(status)) return {};
-  const usage = objectValue(value.usage);
+  if (!body || (body.status !== "succeeded" && body.status !== "completed" && body.status !== "SUCCESS")) return {};
+  const facts = {};
+  const usage = body.usage || {};
   let tokens = Number(usage.completion_tokens);
   if (!Number.isFinite(tokens) || tokens <= 0) tokens = Number(usage.total_tokens);
-  return Number.isFinite(tokens) && tokens > 0 ? { tokens: tokens } : {};
+  if (Number.isFinite(tokens) && tokens > 0) facts.tokens = tokens;
+
+  const content = body.content || {};
+  const resolution = trimmed(content.resolution || body.resolution || (task.requestBody && (task.requestBody.resolution || task.requestBody.size))).toLowerCase();
+  const normalized = normalizeResolution(resolution);
+  if (videoProfile(task).resolutions.includes(normalized)) {
+    facts.resolution = normalized;
+  }
+  return facts;
 }
 
+// 7. 媒体产物与视频代理流 (支持 /v1/videos/:task_id/content)
 export function listArtifacts(task) {
-  return task.status === "SUCCESS" ? [{ key: "video", type: "video", mimeType: "video/mp4" }] : [];
+  return task.status === "SUCCESS" ? [{ key: "video", type: "video" }] : [];
 }
 
-// 出片地址：上游在完成响应里直接给出签名的视频 URL（metadata.url / url），
-// 它不带网关头也能取，所以按 credentialless GET 代理；只有取不到直链时才回落到
-// 上游的 /content 端点（该端点未被文档承诺）。
 export function buildContentRequest(ctx) {
   if (ctx.artifactKey !== "video") throw new Error("artifact_not_found");
-  const direct = videoUrl(objectValue(ctx.data));
-  if (direct) return { url: direct, method: ctx.clientRequest.method, credentialless: true };
   return {
-    url: apiRoot(ctx) + "/v1/videos/" + encodeURIComponent(ctx.upstreamTaskId) + "/content",
+    url: ctx.baseUrl + "/v1/videos/" + encodeURIComponent(ctx.upstreamTaskId) + "/content",
     method: ctx.clientRequest.method,
     headers: { Authorization: "Bearer " + ctx.apiKey },
   };
 }
 
+// 8. 声明 openai_video 协议的请求解码与响应渲染器
 export const protocols = {
   openai_video: {
     decodeRequest: function (ctx) {
       if (!ctx.body || (ctx.body.kind !== "json" && ctx.body.kind !== "multipart")) {
         throw new Error("JSON or multipart body required");
       }
-      let req = {};
       if (ctx.body.kind === "json") {
         if (!ctx.body.value || Array.isArray(ctx.body.value)) throw new Error("JSON object required");
-        req = Object.assign({}, ctx.body.value);
-      } else {
-        const fields = ctx.body.fields || {};
-        for (const name of Object.keys(fields)) {
-          const values = fields[name] || [];
-          if (!values.length) continue;
-          if (["images", "reference_images", "reference_videos", "reference_audios"].includes(name)) req[name] = values.slice();
-          else {
-            if (values.length > 1) throw new Error(name + " must be provided once");
-            req[name] = values[0];
-          }
+        const req = ctx.body.value;
+        const seconds = req.seconds === undefined ? req.duration : req.seconds;
+        if (
+          seconds !== undefined &&
+          (!Number.isFinite(Number(seconds)) || Number(seconds) <= 0 || Number(seconds) > 3600)
+        ) {
+          throw new Error("seconds must be between 1 and 3600");
         }
-        for (const file of ctx.body.files || []) {
-          if (file.field !== "input_reference") throw new Error("unexpected file field: " + file.field);
-          if (req.input_reference !== undefined) throw new Error("input_reference must be provided once");
-          req.input_reference = { __fileRef: file.ref, encoding: "dataUrl", maxBytes: MAX_REFERENCE_IMAGE_BYTES };
-        }
-        if (req.metadata !== undefined) {
-          let parsed;
-          try {
-            parsed = JSON.parse(req.metadata);
-          } catch (error) {
-            throw new Error("metadata must be a JSON object string");
-          }
-          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("metadata must be a JSON object string");
-          req.metadata = parsed;
-        }
+        return {
+          kind: "submit",
+          model: ctx.model,
+          action: req.input_reference || req.image ? "image_to_video" : "text_to_video",
+          requestBody: Object.assign({}, req, { model: ctx.model }),
+        };
       }
-      const body = generationRequest(ctx, req);
+      const first = function (name) {
+        const values = (ctx.body.fields || {})[name] || [];
+        if (values.length > 1) throw new Error(name + " must be provided once");
+        return values[0];
+      };
+      const req = {};
+      const fields = ctx.body.fields || {};
+      for (const name of Object.keys(fields)) {
+        req[name] = first(name);
+      }
+      let hasInputReferenceFile = false;
+      for (const file of ctx.body.files || []) {
+        if (file.field !== "input_reference") throw new Error("unexpected file field: " + file.field);
+        if (hasInputReferenceFile) throw new Error("input_reference must be provided once");
+        hasInputReferenceFile = true;
+      }
+      if (req.metadata !== undefined) {
+        let parsed;
+        try {
+          parsed = JSON.parse(req.metadata);
+        } catch (e) {
+          throw new Error("metadata must be a JSON object string");
+        }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("metadata must be a JSON object string");
+        }
+        req.metadata = parsed;
+      }
+      if (req.seconds !== undefined) req.seconds = Number(req.seconds);
+      else if (req.duration !== undefined) req.seconds = Number(req.duration);
+      const seconds = req.seconds === undefined ? req.duration : req.seconds;
+      if (
+        seconds !== undefined &&
+        (!Number.isFinite(Number(seconds)) || Number(seconds) <= 0 || Number(seconds) > 3600)
+      ) {
+        throw new Error("seconds must be between 1 and 3600");
+      }
       return {
         kind: "submit",
         model: ctx.model,
-        action: Array.isArray(body.reference_images) || Array.isArray(body.reference_videos) ? "image_to_video" : "text_to_video",
-        requestBody: body,
+        action:
+          hasInputReferenceFile || req.input_reference || req.image ? "image_to_video" : "text_to_video",
+        requestBody: Object.assign({}, req, { model: ctx.model }),
       };
     },
     render: function (ctx, task) {
@@ -444,11 +401,8 @@ export const protocols = {
         progress: Number(String(task.progress || "0").replace("%", "")),
         created_at: Number(task.created_at || 0),
         completed_at: Number(task.finished_at || 0) || undefined,
+        url: task.properties ? task.properties.video_url : undefined,
       };
     },
   },
 };
-
-
-
-
