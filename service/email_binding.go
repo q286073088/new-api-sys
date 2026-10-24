@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"html"
 	"math/big"
 	"slices"
 	"strings"
@@ -179,12 +178,12 @@ func generateEmailBindingCodes(requireOld bool) (emailBindingCodes, error) {
 
 func sendEmailBindingCodes(state model.EmailBindingState, codes emailBindingCodes) error {
 	subject := common.SystemName + " — Confirm your email address"
-	content := fmt.Sprintf("<p>Confirm linking this email address to your account.</p><p>Verification code: <strong>%s</strong></p><p>This code expires in 10 minutes. If you did not request this change, do not share this code.</p>", html.EscapeString(codes.New))
+	content := fmt.Sprintf("<p>Confirm linking this email address to your account.</p>%s<p>This code expires in 10 minutes. If you did not request this change, do not share this code.</p>", common.RenderEmailCodeBlock(codes.New))
 	if err := common.SendEmail(subject, state.Email, content); err != nil {
 		return err
 	}
 	if codes.Old != "" {
-		content = fmt.Sprintf("<p>A change to your account email address was requested. Confirm replacing your current address.</p><p>Verification code: <strong>%s</strong></p><p>This code expires in 10 minutes. If you did not request this change, do not share this code and contact your administrator.</p>", html.EscapeString(codes.Old))
+		content = fmt.Sprintf("<p>A change to your account email address was requested. Confirm replacing your current address.</p>%s<p>This code expires in 10 minutes. If you did not request this change, do not share this code and contact your administrator.</p>", common.RenderEmailCodeBlock(codes.Old))
 		return common.SendEmail(subject, state.CurrentEmail, content)
 	}
 	return nil

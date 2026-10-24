@@ -577,3 +577,46 @@ func TestSendEmailExplicitStartTLSRejectsUntrustedCertificateByDefault(t *testin
 	require.Error(t, err)
 	require.Contains(t, fmt.Sprint(err), "certificate")
 }
+
+func TestRenderEmailHTMLUsesSharedBrandingLayout(t *testing.T) {
+	withSMTPSettings(t)
+	SystemName = "Nexa API"
+	OptionMapRWMutex.Lock()
+	originalOptionMap := OptionMap
+	OptionMap = map[string]string{
+		"CustomerServiceQQ": " 286073088@qq.com ",
+		"ServerAddress":     "https://example.test",
+	}
+	OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		OptionMapRWMutex.Lock()
+		OptionMap = originalOptionMap
+		OptionMapRWMutex.Unlock()
+	})
+
+	page := RenderEmailHTML("Nexa API 邮箱验证", "<p>code</p>")
+	require.Contains(t, page, "<p>code</p>")
+	require.Contains(t, page, "Nexa API 邮箱验证")
+	require.Contains(t, page, "286073088@qq.com")
+	require.Contains(t, page, `href="https://example.test"`)
+	require.Contains(t, page, "此邮件由系统自动发送")
+
+	// Already-complete documents and plain text fragments are handled consistently.
+	document := "<!DOCTYPE html><html><body><p>raw</p></body></html>"
+	require.Equal(t, document, RenderEmailHTML("subject", document))
+	require.Contains(t, RenderEmailHTML("subject", "plain & text"), "<p>plain &amp; text</p>")
+
+	server := newFakeSMTPServerWithSTARTTLSAdvertisement(t, false)
+	t.Cleanup(server.close)
+	SMTPServer, SMTPPort, SMTPFrom = server.host, server.port, "sender@example.test"
+	SMTPAccount, SMTPToken = "", ""
+	SMTPSSLEnabled, SMTPStartTLSEnabled = false, false
+	require.NoError(t, SendEmail("Nexa API 邮箱验证", "receiver@example.test", "<p>123456</p>"))
+	select {
+	case message := <-server.messages:
+		require.Contains(t, message, "<p>123456</p>")
+		require.Contains(t, message, "286073088@qq.com")
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SMTP DATA")
+	}
+}
