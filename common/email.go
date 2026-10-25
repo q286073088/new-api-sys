@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"mime/quotedprintable"
 	"net"
 	"net/smtp"
 	"slices"
@@ -108,19 +109,26 @@ func SendEmailWithAttachments(subject string, receiver string, content string, a
 		return fmt.Errorf("SMTP 服务器未配置")
 	}
 	content = RenderEmailHTML(subject, content)
+	var encodedContent bytes.Buffer
+	contentWriter := quotedprintable.NewWriter(&encodedContent)
+	if _, err := contentWriter.Write([]byte(content)); err != nil {
+		return err
+	}
+	if err := contentWriter.Close(); err != nil {
+		return err
+	}
 	encodedSubject := fmt.Sprintf("=?UTF-8?B?%s?=", base64.StdEncoding.EncodeToString([]byte(subject)))
 	var body bytes.Buffer
 	body.WriteString(fmt.Sprintf("To: %s\r\nFrom: %s <%s>\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: %s\r\n",
 		receiver, SystemName, SMTPFrom, encodedSubject, time.Now().Format(time.RFC1123Z), id))
 	if len(attachments) == 0 {
-		body.WriteString("Content-Type: text/html; charset=UTF-8\r\n\r\n")
-		body.WriteString(content)
-		body.WriteString("\r\n")
+		body.WriteString("Content-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
+		body.Write(encodedContent.Bytes())
 	} else {
 		boundary := "newapi-" + GetRandomString(24)
 		body.WriteString(fmt.Sprintf("MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"%s\"\r\n\r\n", boundary))
-		body.WriteString("--" + boundary + "\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\n")
-		body.WriteString(content)
+		body.WriteString("--" + boundary + "\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n")
+		body.Write(encodedContent.Bytes())
 		body.WriteString("\r\n")
 		for _, attachment := range attachments {
 			if len(attachment.Data) == 0 || attachment.Filename == "" {

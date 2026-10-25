@@ -9,7 +9,9 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
+	"mime/quotedprintable"
 	"net"
 	"net/smtp"
 	"strconv"
@@ -280,7 +282,7 @@ func TestSendEmailTreatsAcceptedDataAsDeliveredWhenQuitFails(t *testing.T) {
 	SMTPAccount, SMTPToken = "", ""
 	SMTPSSLEnabled, SMTPStartTLSEnabled = false, false
 	require.NoError(t, SendEmail("Recharge succeeded", "buyer@example.test", "<p>Credited</p>"))
-	require.Contains(t, <-server.messages, "<p>Credited</p>")
+	require.Contains(t, decodeSMTPMessage(t, <-server.messages), "<p>Credited</p>")
 }
 
 func TestSendEmailUsesExplicitStartTLSWithInsecureCertificate(t *testing.T) {
@@ -305,7 +307,7 @@ func TestSendEmailUsesExplicitStartTLSWithInsecureCertificate(t *testing.T) {
 	select {
 	case message := <-server.messages:
 		require.Contains(t, message, "Subject: =?UTF-8?B?")
-		require.Contains(t, message, "<p>123456</p>")
+		require.Contains(t, decodeSMTPMessage(t, message), "<p>123456</p>")
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for SMTP DATA")
 	}
@@ -359,7 +361,7 @@ func TestSendEmailDoesNotAutoUpgradeWhenStartTLSDisabled(t *testing.T) {
 
 	select {
 	case message := <-server.messages:
-		require.Contains(t, message, "<p>123456</p>")
+		require.Contains(t, decodeSMTPMessage(t, message), "<p>123456</p>")
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for SMTP DATA")
 	}
@@ -462,7 +464,7 @@ func TestSendEmailSkipsAuthWhenCredentialsAreEmpty(t *testing.T) {
 
 	select {
 	case message := <-server.messages:
-		require.Contains(t, message, "<p>123456</p>")
+		require.Contains(t, decodeSMTPMessage(t, message), "<p>123456</p>")
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for SMTP DATA")
 	}
@@ -495,7 +497,7 @@ func TestSendEmailSkipsAuthWhenCredentialsAreIncomplete(t *testing.T) {
 
 	select {
 	case message := <-server.messages:
-		require.Contains(t, message, "<p>123456</p>")
+		require.Contains(t, decodeSMTPMessage(t, message), "<p>123456</p>")
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for SMTP DATA")
 	}
@@ -614,9 +616,26 @@ func TestRenderEmailHTMLUsesSharedBrandingLayout(t *testing.T) {
 	require.NoError(t, SendEmail("Nexa API 邮箱验证", "receiver@example.test", "<p>123456</p>"))
 	select {
 	case message := <-server.messages:
-		require.Contains(t, message, "<p>123456</p>")
-		require.Contains(t, message, "286073088@qq.com")
+		require.Contains(t, message, "Content-Transfer-Encoding: quoted-printable")
+		reader := quotedprintable.NewReader(strings.NewReader(strings.SplitN(message, "\r\n\r\n", 2)[1]))
+		decoded, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		require.Contains(t, string(decoded), "<p>123456</p>")
+		require.Contains(t, string(decoded), "286073088@qq.com")
+		for _, line := range strings.Split(message, "\r\n") {
+			require.LessOrEqual(t, len(line), 998, "SMTP DATA lines must stay within the RFC 5321 limit")
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for SMTP DATA")
 	}
+}
+
+func decodeSMTPMessage(t *testing.T, message string) string {
+	t.Helper()
+	parts := strings.SplitN(message, "\r\n\r\n", 2)
+	require.Len(t, parts, 2)
+	reader := quotedprintable.NewReader(strings.NewReader(parts[1]))
+	decoded, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	return string(decoded)
 }
