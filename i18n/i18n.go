@@ -94,11 +94,6 @@ func T(c *gin.Context, key string, args ...map[string]any) string {
 
 // Translate translates a message key for the specified language
 func Translate(lang, key string, args ...map[string]any) string {
-	if bundle == nil {
-		// Translations are not loaded yet (early startup or a test that never
-		// called Init); return the key instead of dereferencing a nil bundle.
-		return key
-	}
 	loc := GetLocalizer(lang)
 
 	config := &i18n.LocalizeConfig{

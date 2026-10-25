@@ -331,8 +331,8 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	return channel, nil
 }
 
-func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo, opts ...service.ChannelErrorOptions) {
-	service.ProcessChannelError(c, channelError, err, relayInfo, opts...)
+func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo) {
+	service.ProcessChannelError(c, channelError, err, relayInfo)
 }
 
 func RelayMidjourney(c *gin.Context) {
@@ -602,8 +602,7 @@ func executeTaskSubmissionWith(
 				*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey,
 					common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()),
 				taskAPIError,
-				relayInfo,
-				service.ChannelErrorOptions{RedactUpstreamText: taskErr.Upstream})
+				relayInfo)
 		}
 
 		willRetry := decision.Action == "retry"
@@ -802,11 +801,10 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 	service.RecordRequestPolicyTermination(c, taskSubmissionAPIError(taskErr))
 	newTaskPluginSubmitDiagnostics(c).presentError(taskErr)
-	clientErr := service.PublicTaskErrorForViewer(c, taskErr)
-	if middleware.RespondTaskPluginError(c, clientErr) {
+	if middleware.RespondTaskPluginError(c, taskErr) {
 		return
 	}
-	respondTaskError(c, clientErr)
+	respondTaskError(c, taskErr)
 }
 
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）

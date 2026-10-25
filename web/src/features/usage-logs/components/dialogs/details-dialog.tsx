@@ -898,27 +898,8 @@ export function DetailsDialog(props: DetailsDialogProps) {
             {other.reason && (
               <DetailRow label={t('Reason')} value={other.reason} />
             )}
-            {/* The public reason is deliberately generic; operators keep the
-                exact one recorded at refund time. */}
-            {props.isAdmin && adminInfo?.reason_detail ? (
-              <DetailRow
-                label={t('Reason Detail')}
-                value={adminInfo.reason_detail}
-              />
-            ) : null}
           </DetailSection>
         )}
-
-        {/* Provider's own failure text, kept out of the log owner's view */}
-        {props.isAdmin && adminInfo?.upstream_error ? (
-          <DetailSection
-            icon={<AlertTriangle className='size-3.5' aria-hidden='true' />}
-            label={t('Upstream Error')}
-            variant='danger'
-          >
-            <p className='text-xs wrap-break-word'>{adminInfo.upstream_error}</p>
-          </DetailSection>
-        ) : null}
 
         {props.isAdmin && adminInfo?.task_plugin ? (
           <DetailSection label={t('Task Plugin')}>

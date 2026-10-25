@@ -1725,9 +1725,7 @@ func TestServeTaskPluginImageProtocolWaitsForAsynchronousTask(t *testing.T) {
 		wantMessage string
 	}{
 		{"success", model.TaskStatusSuccess, http.StatusOK, "", ""},
-		// The persisted reason is the provider's own text; the caller only sees
-		// the generic failure message.
-		{"failure", model.TaskStatusFailure, http.StatusBadRequest, "image_generation_failed", "Generation failed"},
+		{"failure", model.TaskStatusFailure, http.StatusBadRequest, "image_generation_failed", "DataInspectionFailed"},
 		{"timeout", "", http.StatusGatewayTimeout, "task_timeout", "still running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1765,7 +1763,6 @@ func TestServeTaskPluginImageProtocolWaitsForAsynchronousTask(t *testing.T) {
 			errorBody := response["error"].(map[string]any)
 			assert.Equal(t, tc.wantCode, errorBody["code"])
 			assert.Contains(t, errorBody["message"], tc.wantMessage)
-			assert.NotContains(t, errorBody["message"], "DataInspectionFailed")
 		})
 	}
 }

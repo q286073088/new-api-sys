@@ -3,34 +3,22 @@ package service
 import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
-	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 )
 
 // BuildTaskPluginView converts a persisted task into the deliberately narrow
-// public shape permitted at JavaScript plugin boundaries. Plugin renderers
-// echo the result to the API caller, so the persisted provider failure text is
-// replaced by the generic message; callers pass the viewer language when one
-// is known.
-func BuildTaskPluginView(task *model.Task, langs ...string) (dto.TaskView, error) {
+// public shape permitted at JavaScript plugin boundaries.
+func BuildTaskPluginView(task *model.Task) (dto.TaskView, error) {
 	createdAt := task.CreatedAt
 	if createdAt == 0 {
 		createdAt = task.SubmitTime
-	}
-	lang := i18n.DefaultLang
-	if len(langs) > 0 && langs[0] != "" {
-		lang = langs[0]
-	}
-	failReason := ""
-	if task.FailReason != "" {
-		failReason = TaskFailureMessage(lang)
 	}
 	view := dto.TaskView{
 		TaskID:     task.TaskID,
 		Platform:   string(task.Platform),
 		Status:     string(task.Status),
 		Progress:   task.Progress,
-		FailReason: failReason,
+		FailReason: task.FailReason,
 		CreatedAt:  createdAt,
 		UpdatedAt:  task.UpdatedAt,
 		FinishedAt: task.FinishTime,

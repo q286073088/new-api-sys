@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -439,20 +438,6 @@ func TestLogTaskConsumptionMarksInlineResultsAndDiscardedArtifacts(t *testing.T)
 			}
 		})
 	}
-}
-
-func TestTaskBillingOtherKeepsMappedModelOperatorOnly(t *testing.T) {
-	task := makeTask(1, 1, 100, 0, BillingSourceWallet, 0)
-	task.Properties.OriginModelName = "doubao-seedance-2-0"
-	task.Properties.UpstreamModelName = "doubao-seedance-2-0-260128"
-
-	other := taskBillingOther(task).Snapshot()
-
-	assert.Equal(t, true, other["is_model_mapped"])
-	assert.NotContains(t, other, "upstream_model_name", "users see the model they requested")
-	adminInfo, ok := other["admin_info"].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, "doubao-seedance-2-0-260128", adminInfo["upstream_model_name"])
 }
 
 func TestTaskBillingOtherSeparatesPluginAndRootDiagnostics(t *testing.T) {
@@ -915,20 +900,12 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 	assert.Equal(t, 1, requestCount)
 	assert.Zero(t, getChannelUsedQuota(t, channelID))
 
-	// A refund log should be created. The reason shown to the log owner is
-	// generic; the exact one stays operator-only because it can quote upstream.
+	// A refund log should be created
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeRefund, log.Type)
 	assert.Equal(t, preConsumed, log.Quota)
 	assert.Equal(t, "test-model", log.ModelName)
-	var other map[string]any
-	require.NoError(t, common.UnmarshalJsonStr(log.Other, &other))
-	assert.Equal(t, TaskFailureMessage(i18n.DefaultLang), other["reason"])
-	assert.NotContains(t, other, "reason_detail")
-	adminInfo, ok := other["admin_info"].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, "task failed: upstream error", adminInfo["reason_detail"])
 	assert.Zero(t, task.Quota)
 	assert.Zero(t, getTaskQuota(t, task.ID))
 }

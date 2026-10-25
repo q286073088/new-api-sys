@@ -143,14 +143,12 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
           />
           {properties?.origin_model_name ? (
             <DetailRow
-              label={t('Model')}
+              label={t('Original Model')}
               value={properties.origin_model_name}
               mono
             />
           ) : null}
-          {/* The channel's mapped model name is operator information; the
-              backend already drops it for ordinary users. */}
-          {props.isAdmin && properties?.upstream_model_name ? (
+          {properties?.upstream_model_name ? (
             <DetailRow
               label={t('Actual Model')}
               value={properties.upstream_model_name}
