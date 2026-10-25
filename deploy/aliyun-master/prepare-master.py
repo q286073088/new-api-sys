@@ -137,7 +137,7 @@ def recover_master_configuration(container, workdir, source_compose=None, source
                 application["pull_policy"] = "never"
                 application.setdefault("environment", {}).update({
                     key: runtime_env[key].replace("$", "$$")
-                    for key in ("NODE_TYPE", "VERSION") if key in runtime_env
+                    for key in ("NODE_TYPE", "NODE_NAME", "VERSION") if key in runtime_env
                 })
                 recovered.write_text(json.dumps(configuration, indent=2), encoding="utf-8")
                 fingerprints = docker(*base, "--env-file", str(empty_env), "-f", str(recovered), "config", "--hash", service)
@@ -177,7 +177,8 @@ def recover_master_configuration(container, workdir, source_compose=None, source
     raise RuntimeError("Recorded Compose inputs are missing. No saved or original configuration matches the running master's fingerprint, mounts and networks. Restore the original inputs, or specify --compose-file /path/to/compose.yml --env-file /path/to/.env. No application was stopped.")
 
 
-def prepare_master(bundle, container_name, source_compose=None, source_env=None):
+def prepare_master(bundle, container_name, source_compose=None, source_env=None,
+                   node_name="aliyun-master-180"):
     release = json.loads((bundle / "release.json").read_text(encoding="utf-8-sig"))
     snapshot = bundle / "server-backup" / (datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8])
 
@@ -262,7 +263,8 @@ def prepare_master(bundle, container_name, source_compose=None, source_env=None)
 
     upgrade = {"services": {service: {
         "image": image["Id"], "pull_policy": "never",
-        "environment": {"NODE_TYPE": "master", "VERSION": release["Version"]}
+        "environment": {"NODE_TYPE": "master", "NODE_NAME": node_name,
+                        "VERSION": release["Version"]}
     }}}
     rollback = {"services": {service: {"image": container["Image"], "pull_policy": "never"}}}
     upgrade_configuration = None
@@ -467,6 +469,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("container", nargs="?", default="new-api-new-api-1")
     parser.add_argument("--mysql-container", default="new-api-mysql-1")
+    parser.add_argument("--node-name", default="aliyun-master-180",
+                        help="Stable NODE_NAME written by every upgrade (default: aliyun-master-180).")
     parser.add_argument("--compose-file", action="append", dest="source_compose", help="Original Compose input for recovery; repeat for overlays. Must match the running master.")
     parser.add_argument("--backup", action="store_true",
                         help="Dump MySQL and copy /data before replacing the image. Off by default; the previous image is always saved.")
@@ -494,7 +498,7 @@ def main():
     else:
         if args.action not in ("prepare", "upgrade"):
             raise RuntimeError("No deployment has been prepared. Run bash manage.sh upgrade or prepare first.")
-        state = prepare_master(bundle, args.container, args.source_compose, args.source_env)
+        state = prepare_master(bundle, args.container, args.source_compose, args.source_env, args.node_name)
     if args.action == "prepare":
         print("Preparation complete. No application was restarted.")
     elif args.action == "upgrade":

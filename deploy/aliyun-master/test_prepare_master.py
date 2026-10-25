@@ -152,7 +152,7 @@ class ImageIdentityTests(unittest.TestCase):
                 expected = json.loads(json.dumps(before))
                 application = expected["services"]["new-api"]
                 application.update({"image": image["Id"], "pull_policy": "never"})
-                application["environment"].update({"NODE_TYPE": "master", "VERSION": release["Version"]})
+                application["environment"].update({"NODE_TYPE": "master", "NODE_NAME": "aliyun-master-180", "VERSION": release["Version"]})
                 self.assertEqual(after, expected)
                 self.assertEqual(before["services"]["new-api"]["environment"].get("AUTHZ_ROLE_MANAGEMENT_ENABLED"), previous)
                 rollback = json.loads(Path(state["rollback"]).read_text(encoding="utf-8"))
