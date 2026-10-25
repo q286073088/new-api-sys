@@ -68,4 +68,10 @@ export const taskStatusMapper = createStatusMapper(TASK_STATUS_MAPPINGS)
 /**
  * Task platform mapper
  */
-export const taskPlatformMapper = createStatusMapper(TASK_PLATFORM_MAPPINGS)
+const taskPlatformStatusMapper = createStatusMapper(TASK_PLATFORM_MAPPINGS)
+
+export const taskPlatformMapper = {
+  ...taskPlatformStatusMapper,
+  getLabel: (platform: string) =>
+    taskPlatformStatusMapper.getLabel(platform, 'Task Plugin'),
+}
