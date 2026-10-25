@@ -17,8 +17,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { describe, test } from 'vitest'
 
+import {
+  flexRender,
+  getCoreRowModel,
+  useReactTable,
+} from '@tanstack/react-table'
+import { render, renderHook, screen } from '@testing-library/react'
+import { createElement, Fragment } from 'react'
+import { describe, expect, test } from 'vitest'
+
+import { useTaskLogsColumns } from '../components/columns/task-logs-columns'
+import { TaskDetailsDialog } from '../components/dialogs/task-details-dialog'
 import { resolveTaskDetailAccess } from '../lib/task-details'
 import type { TaskLog } from '../types'
 
@@ -75,4 +85,161 @@ describe('task detail access', () => {
       nodeName: 'node-a',
     })
   })
+})
+
+function renderTaskIdentity(
+  log: TaskLog,
+  isAdmin: boolean,
+  surface: 'list' | 'details'
+) {
+  if (surface === 'details') {
+    return render(
+      createElement(TaskDetailsDialog, {
+        log,
+        isAdmin,
+        isRoot: false,
+        open: true,
+        onOpenChange: () => undefined,
+      })
+    )
+  }
+
+  const { result } = renderHook(() => {
+    const columns = useTaskLogsColumns(isAdmin, false)
+    const table = useReactTable({
+      columns,
+      data: [log],
+      getCoreRowModel: getCoreRowModel(),
+    })
+    return table
+      .getRowModel()
+      .rows[0].getAllCells()
+      .filter(
+        (cell) => cell.column.id === 'plugin' || cell.column.id === 'task_id'
+      )
+  })
+  return render(
+    createElement(
+      'div',
+      null,
+      result.current.map((cell) =>
+        createElement(
+          Fragment,
+          { key: cell.id },
+          flexRender(cell.column.columnDef.cell, cell.getContext())
+        )
+      )
+    )
+  )
+}
+
+describe('task platform identity fallback', () => {
+  test.each([
+    ['list', true],
+    ['list', false],
+    ['details', true],
+    ['details', false],
+  ] as const)(
+    'given missing plugin identity, only admins see the raw platform in %s (isAdmin=%s)',
+    (surface, isAdmin) => {
+      renderTaskIdentity(
+        { ...task, platform: 'legacy-plugin-code', admin_info: undefined },
+        isAdmin,
+        surface
+      )
+
+      expect(screen.getAllByText(/Task Plugin/)[0]).toBeVisible()
+      expect(screen.queryByText('legacy-plugin-code') !== null).toBe(isAdmin)
+    }
+  )
+
+  test.each(['list', 'details'] as const)(
+    'given recorded plugin identity, keeps its metadata without a raw platform fallback in %s',
+    (surface) => {
+      renderTaskIdentity(
+        { ...task, platform: 'historical-platform-code' },
+        true,
+        surface
+      )
+
+      expect(screen.getAllByText(/Task Plugin/)[0]).toBeVisible()
+      expect(screen.getByText('Document Parser')).toBeVisible()
+      expect(screen.getByText(/document-parser/)).toBeVisible()
+      expect(screen.getByText(/1.2.3/)).toBeVisible()
+      expect(
+        screen.getByRole('link', { name: /Community Maintainer/ })
+      ).toHaveAttribute(
+        'href',
+        'https://plugins.example.com/maintainers/community'
+      )
+      expect(screen.queryByText('historical-platform-code')).toBeNull()
+    }
+  )
+
+  test.each(['list', 'details'] as const)(
+    'given empty identity fields, shows the raw platform and preserves other plugin metadata in %s',
+    (surface) => {
+      renderTaskIdentity(
+        {
+          ...task,
+          platform: 'legacy-plugin-code',
+          admin_info: {
+            task_plugin: {
+              ...task.admin_info?.task_plugin,
+              key: ' ',
+              name: '',
+            },
+          },
+        },
+        true,
+        surface
+      )
+
+      expect(screen.getByText('legacy-plugin-code')).toBeVisible()
+      expect(screen.getByText(/1.2.3/)).toBeVisible()
+      expect(
+        screen.getByRole('link', { name: /Community Maintainer/ })
+      ).toBeVisible()
+    }
+  )
+
+  test.each(['list', 'details'] as const)(
+    'given admin metadata in self-view data, hides all plugin identity in %s',
+    (surface) => {
+      renderTaskIdentity(
+        { ...task, platform: 'historical-platform-code' },
+        false,
+        surface
+      )
+
+      expect(screen.getAllByText(/Task Plugin/)[0]).toBeVisible()
+      expect(screen.queryByText('Document Parser')).toBeNull()
+      expect(screen.queryByText('document-parser')).toBeNull()
+      expect(screen.queryByText('historical-platform-code')).toBeNull()
+      expect(
+        screen.queryByRole('link', { name: /Community Maintainer/ })
+      ).toBeNull()
+    }
+  )
+
+  test.each([
+    'suno',
+    'sunoapi',
+    'kling',
+    'runway',
+    'luma',
+    'viggle',
+    '',
+    '   ',
+  ])(
+    'given an already named or empty platform (%s), does not add a redundant raw platform',
+    (platform) => {
+      const access = resolveTaskDetailAccess(
+        { ...task, platform, admin_info: undefined },
+        true,
+        false
+      )
+      expect(access.rawPlatform).toBeUndefined()
+    }
+  )
 })

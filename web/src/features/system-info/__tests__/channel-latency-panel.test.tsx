@@ -18,7 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -65,10 +73,39 @@ const alertRun = {
   },
 }
 
+const earlierRun = {
+  ...alertRun,
+  id: 2,
+  task_id: 'earlier-latency-run',
+  updated_at: 150,
+  result: {
+    ...alertRun.result,
+    window_minutes: 15,
+    threshold_seconds: 8,
+    consecutive_threshold: 2,
+    notification: 'failed',
+    notification_error: 'Robot delivery failed',
+    channels: [
+      {
+        ...alertRun.result.channels[0],
+        channel_id: 6,
+        channel_name: 'earlier-channel',
+        requests: 25,
+        slow: 6,
+        consecutive_slow: 5,
+        avg_ttft_ms: 15000,
+      },
+    ],
+  },
+}
+
+const queryClients: QueryClient[] = []
+
 function renderPanel() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  queryClients.push(client)
   render(
     <QueryClientProvider client={client}>
       <ChannelLatencyPanel />
@@ -79,6 +116,8 @@ function renderPanel() {
 
 afterEach(() => {
   cleanup()
+  queryClients.forEach((client) => client.clear())
+  queryClients.length = 0
   vi.restoreAllMocks()
 })
 
@@ -86,7 +125,7 @@ it('lists every checked channel with its alert state', async () => {
   const get = vi.spyOn(api, 'get').mockResolvedValue({
     data: { success: true, data: [alertRun], total: 1 },
   })
-  const client = renderPanel()
+  renderPanel()
 
   expect(await screen.findByText('#7 slow-channel')).toBeVisible()
   expect(screen.getByText('Alert sent')).toBeVisible()
@@ -100,21 +139,192 @@ it('lists every checked channel with its alert state', async () => {
     })
   )
 
-  const slowRow = screen.getByText('#7 slow-channel').closest('tr')
-  const healthyRow = screen.getByText('#8 healthy-channel').closest('tr')
-  expect(slowRow).not.toBeNull()
-  expect(healthyRow).not.toBeNull()
-  expect(within(slowRow as HTMLElement).getByText('Alerted')).toBeVisible()
-  expect(within(healthyRow as HTMLElement).getByText('Normal')).toBeVisible()
-  expect(within(slowRow as HTMLElement).getByText('12s')).toBeVisible()
-  client.clear()
+  const slowRow = screen.getByRole('row', { name: /#7 slow-channel/ })
+  const healthyRow = screen.getByRole('row', { name: /#8 healthy-channel/ })
+  expect(within(slowRow).getByText('Alerted')).toBeVisible()
+  expect(within(healthyRow).getByText('Normal')).toBeVisible()
+  expect(within(slowRow).getByText('12s')).toBeVisible()
 })
 
 it('shows the empty state before the first run', async () => {
   vi.spyOn(api, 'get').mockResolvedValue({
     data: { success: true, data: [], total: 0 },
   })
-  const client = renderPanel()
+  renderPanel()
   expect(await screen.findByText('No first-byte checks yet')).toBeVisible()
-  client.clear()
+  expect(
+    within(screen.getByRole('navigation', { name: 'Page' })).getByText('0')
+  ).toBeVisible()
+  expect(screen.getByText('1 / 1')).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Go to previous page' })
+  ).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Go to next page' })).toBeDisabled()
+})
+
+it('requests each history page from the server and shows earlier channel and notification results', async () => {
+  const user = userEvent.setup()
+  const get = vi.spyOn(api, 'get').mockImplementation(async (_url, config) => ({
+    data: {
+      success: true,
+      data: config?.params?.offset === 20 ? [earlierRun] : [alertRun],
+      total: 21,
+    },
+  }))
+  renderPanel()
+
+  expect(await screen.findByText('#7 slow-channel')).toBeVisible()
+  expect(
+    within(screen.getByRole('navigation', { name: 'Page' })).getByText('21')
+  ).toBeVisible()
+  expect(screen.getByText('1 / 2')).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Go to previous page' })
+  ).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Go to next page' })).toBeEnabled()
+  expect(get).toHaveBeenLastCalledWith(
+    '/api/system-task/list',
+    expect.objectContaining({
+      params: {
+        limit: 20,
+        offset: 0,
+        scope: 'history',
+        type: 'channel_latency_alert',
+      },
+    })
+  )
+
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+
+  const earlierRow = await screen.findByRole('row', {
+    name: /#6 earlier-channel/,
+  })
+  expect(
+    within(earlierRow)
+      .getAllByRole('cell')
+      .map((cell) => cell.textContent)
+  ).toEqual(['#6 earlier-channel', '25', '6', '5', '15s', 'Alerted'])
+  const earlierWindow = screen.getByText(/Window: 15 min/)
+  expect(earlierWindow).toHaveTextContent('Threshold: 8s')
+  expect(earlierWindow).toHaveTextContent('Consecutive: 2')
+  expect(screen.getByText('Alert failed')).toBeVisible()
+  expect(screen.getByText('Robot delivery failed')).toBeVisible()
+  expect(screen.queryByText('#7 slow-channel')).not.toBeInTheDocument()
+  expect(screen.queryByText('Alert sent')).not.toBeInTheDocument()
+  expect(screen.getByText('2 / 2')).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Go to previous page' })
+  ).toBeEnabled()
+  expect(screen.getByRole('button', { name: 'Go to next page' })).toBeDisabled()
+  expect(get).toHaveBeenLastCalledWith(
+    '/api/system-task/list',
+    expect.objectContaining({
+      params: {
+        limit: 20,
+        offset: 20,
+        scope: 'history',
+        type: 'channel_latency_alert',
+      },
+    })
+  )
+
+  await user.click(screen.getByRole('button', { name: 'Go to previous page' }))
+
+  expect(await screen.findByText('#7 slow-channel')).toBeVisible()
+  expect(screen.queryByText('#6 earlier-channel')).not.toBeInTheDocument()
+  expect(screen.getByText('1 / 2')).toBeVisible()
+  await waitFor(() =>
+    expect(get).toHaveBeenLastCalledWith(
+      '/api/system-task/list',
+      expect.objectContaining({
+        params: expect.objectContaining({ offset: 0 }),
+      })
+    )
+  )
+})
+
+it('hides previous page results while the new page loads or fails and retries that page', async () => {
+  const user = userEvent.setup()
+  let rejectPage!: (reason: Error) => void
+  const pendingPage = new Promise<never>((_resolve, reject) => {
+    rejectPage = reject
+  })
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce({
+      data: { success: true, data: [alertRun], total: 21 },
+    })
+    .mockImplementationOnce(() => pendingPage)
+    .mockResolvedValue({
+      data: { success: true, data: [earlierRun], total: 21 },
+    })
+  renderPanel()
+  expect(await screen.findByText('#7 slow-channel')).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled()
+  )
+  expect(screen.queryByText('#7 slow-channel')).not.toBeInTheDocument()
+  expect(screen.queryByText('Alert sent')).not.toBeInTheDocument()
+
+  await act(async () => {
+    rejectPage(new Error('Earlier checks unavailable'))
+  })
+
+  expect(await screen.findByText('Earlier checks unavailable')).toBeVisible()
+  expect(
+    screen.getByText('We could not load channel first-byte checks.')
+  ).toBeVisible()
+  expect(screen.queryByText('#7 slow-channel')).not.toBeInTheDocument()
+  expect(screen.queryByText('Alert sent')).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+
+  expect(await screen.findByText('#6 earlier-channel')).toBeVisible()
+  expect(
+    screen.queryByText('Earlier checks unavailable')
+  ).not.toBeInTheDocument()
+  expect(screen.getByText('2 / 2')).toBeVisible()
+  expect(get).toHaveBeenLastCalledWith(
+    '/api/system-task/list',
+    expect.objectContaining({
+      params: {
+        limit: 20,
+        offset: 20,
+        scope: 'history',
+        type: 'channel_latency_alert',
+      },
+    })
+  )
+})
+
+it('returns to an available page when the history total shrinks', async () => {
+  const user = userEvent.setup()
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValueOnce({
+      data: { success: true, data: [alertRun], total: 21 },
+    })
+    .mockResolvedValueOnce({ data: { success: true, data: [], total: 1 } })
+    .mockResolvedValue({ data: { success: true, data: [alertRun], total: 1 } })
+  renderPanel()
+  expect(await screen.findByText('#7 slow-channel')).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+
+  await waitFor(() => expect(screen.getByText('1 / 1')).toBeVisible())
+  expect(await screen.findByText('#7 slow-channel')).toBeVisible()
+  expect(
+    within(screen.getByRole('navigation', { name: 'Page' })).getByText('1')
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Go to previous page' })
+  ).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Go to next page' })).toBeDisabled()
+  expect(get).toHaveBeenLastCalledWith(
+    '/api/system-task/list',
+    expect.objectContaining({ params: expect.objectContaining({ offset: 0 }) })
+  )
 })

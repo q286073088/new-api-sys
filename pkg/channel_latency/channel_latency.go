@@ -12,14 +12,14 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 )
 
-// Window is the look-back period an alert check inspects. Samples are kept in
-// per-minute buckets, so a sliding window costs one map pass and never needs a
-// background compaction loop.
+// Window is the minimum look-back period an alert check inspects. A delayed
+// check extends it back to the previous snapshot so intervening samples survive.
+// Per-minute buckets need no background compaction loop.
 const Window = 10 * time.Minute
 
 // CheckInterval is how often the scheduled check aggregates the window. It
-// matches Window so consecutive runs cover the timeline without re-reporting
-// the same minutes, and sampling only has to hold ~ten buckets at a time.
+// matches Window in normal operation; snapshots also cover notification and
+// scheduling delays between runs.
 const CheckInterval = 10 * time.Minute
 
 const bucketSeconds int64 = 60
@@ -41,6 +41,15 @@ type ChannelStat struct {
 	ConsecutiveSlow int64 `json:"consecutive_slow"`
 }
 
+// WindowSnapshot keeps the sampling threshold and covered interval with their
+// channel statistics, including any extra time since a delayed previous check.
+type WindowSnapshot struct {
+	Channels         []ChannelStat
+	StartedAt        time.Time
+	EndedAt          time.Time
+	ThresholdSeconds int
+}
+
 type channelCounters struct {
 	requests    atomic.Int64
 	slow        atomic.Int64
@@ -53,34 +62,33 @@ type minuteBucket struct {
 	channels sync.Map // channel id -> *channelCounters
 }
 
-// samplingConfig is published by the alert check and read on the relay path. It
-// is immutable and replaced atomically, so sampling never reads the mutable
-// settings struct held by the host. Nil means sampling is disabled.
-type samplingConfig struct {
+// samplingState owns one immutable threshold and its samples. Publishing a new
+// state isolates in-flight records from an earlier threshold or enabled period.
+// Nil means sampling is disabled.
+type samplingState struct {
 	thresholdMs int64
+	buckets     sync.Map // bucket start unix second -> *minuteBucket
+	streaks     sync.Map // channel id -> *atomic.Int64
+
+	snapshotMu   sync.Mutex
+	lastSnapshot time.Time
 }
 
-var (
-	buckets sync.Map // bucket start unix second -> *minuteBucket
-	streaks sync.Map // channel id -> *atomic.Int64
-	active  atomic.Pointer[samplingConfig]
-)
+var active atomic.Pointer[samplingState]
 
 // Configure publishes the sampling configuration. Only the node that runs the
 // alert check calls it, so the relay path of every other node stays at one nil
 // atomic load. Disabling sampling also drops the collected window.
 func Configure(enabled bool, thresholdSeconds int) {
 	if !enabled {
-		if active.Swap(nil) != nil {
-			reset()
-		}
+		active.Store(nil)
 		return
 	}
 	thresholdMs := int64(thresholdSeconds) * 1000
 	if current := active.Load(); current != nil && current.thresholdMs == thresholdMs {
 		return
 	}
-	active.Store(&samplingConfig{thresholdMs: thresholdMs})
+	active.Store(&samplingState{thresholdMs: thresholdMs, lastSnapshot: time.Now()})
 }
 
 // RecordAttempt samples one upstream attempt of a relay request. Callers invoke
@@ -89,8 +97,8 @@ func Configure(enabled bool, thresholdSeconds int) {
 // start after a first byte was already sent (mid-stream retries) must not be
 // passed here: their latency was measured on the earlier attempt.
 func RecordAttempt(ctx context.Context, channelID int, startedAt time.Time, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) {
-	cfg := active.Load()
-	if cfg == nil || info == nil || !info.IsStream || info.IsChannelTest || channelID <= 0 {
+	state := active.Load()
+	if state == nil || info == nil || !info.IsStream || info.IsChannelTest || channelID <= 0 {
 		return
 	}
 	// Business rejections, client cancellations and content filters are not
@@ -107,7 +115,7 @@ func RecordAttempt(ctx context.Context, channelID int, startedAt time.Time, info
 	if hasFirstByte {
 		latencyMs = info.FirstResponseTime.Sub(startedAt).Milliseconds()
 	}
-	record(now, channelID, latencyMs, hasFirstByte, cfg.thresholdMs)
+	state.record(now, channelID, latencyMs, hasFirstByte)
 }
 
 // record adds one streamed-request sample to the minute bucket containing now.
@@ -115,11 +123,11 @@ func RecordAttempt(ctx context.Context, channelID int, startedAt time.Time, info
 // arrived. A sample is slow when it exceeds thresholdMs; only a real first byte
 // within the threshold proves the channel is healthy again, so a fast rejection
 // that never produced a byte neither trips nor resets the streak.
-func record(now time.Time, channelID int, latencyMs int64, hasFirstByte bool, thresholdMs int64) {
+func (state *samplingState) record(now time.Time, channelID int, latencyMs int64, hasFirstByte bool) {
 	if channelID <= 0 {
 		return
 	}
-	counters := bucketCounters(now.Unix()-now.Unix()%bucketSeconds, channelID)
+	counters := state.bucketCounters(now.Unix()-now.Unix()%bucketSeconds, channelID)
 	counters.requests.Add(1)
 	if latencyMs < 0 {
 		latencyMs = 0
@@ -130,8 +138,8 @@ func record(now time.Time, channelID int, latencyMs int64, hasFirstByte bool, th
 	} else {
 		counters.noFirstByte.Add(1)
 	}
-	streak := channelStreak(channelID)
-	if latencyMs > thresholdMs {
+	streak := state.channelStreak(channelID)
+	if latencyMs > state.thresholdMs {
 		counters.slow.Add(1)
 		addStreak(streak)
 		return
@@ -147,10 +155,10 @@ func addStreak(streak *atomic.Int64) {
 	}
 }
 
-func bucketCounters(bucketTs int64, channelID int) *channelCounters {
-	value, ok := buckets.Load(bucketTs)
+func (state *samplingState) bucketCounters(bucketTs int64, channelID int) *channelCounters {
+	value, ok := state.buckets.Load(bucketTs)
 	if !ok {
-		value, _ = buckets.LoadOrStore(bucketTs, &minuteBucket{})
+		value, _ = state.buckets.LoadOrStore(bucketTs, &minuteBucket{})
 	}
 	bucket := value.(*minuteBucket)
 	raw, ok := bucket.channels.Load(channelID)
@@ -160,30 +168,44 @@ func bucketCounters(bucketTs int64, channelID int) *channelCounters {
 	return raw.(*channelCounters)
 }
 
-func channelStreak(channelID int) *atomic.Int64 {
-	if value, ok := streaks.Load(channelID); ok {
+func (state *samplingState) channelStreak(channelID int) *atomic.Int64 {
+	if value, ok := state.streaks.Load(channelID); ok {
 		return value.(*atomic.Int64)
 	}
-	value, _ := streaks.LoadOrStore(channelID, &atomic.Int64{})
+	value, _ := state.streaks.LoadOrStore(channelID, &atomic.Int64{})
 	return value.(*atomic.Int64)
 }
 
-// Snapshot aggregates every bucket inside Window and drops the expired ones, so
-// memory stays proportional to the channels seen in the last ten minutes.
-// Buckets are whole minutes, so the cutoff snaps to the start of the minute that
-// contains it. Rounding up would drop that boundary minute, which matters now
-// that runs are ten minutes apart: the first minute of every cycle would be
-// lost. The counted range is therefore Window rounded out to whole minutes.
-func Snapshot(now time.Time) []ChannelStat {
-	cutoff := now.Add(-Window).Unix()
+// Snapshot covers at least Window and every minute since the previous check.
+// Only snapshots discard buckets, so a late run can still inspect samples from
+// the notification and scheduling gap. Whole-minute buckets may overlap at the
+// boundary, preserving the existing sliding-window precision.
+func Snapshot(now time.Time) WindowSnapshot {
+	if state := active.Load(); state != nil {
+		return state.snapshot(now)
+	}
+	return WindowSnapshot{Channels: []ChannelStat{}, StartedAt: now.Add(-Window), EndedAt: now}
+}
+
+func (state *samplingState) snapshot(now time.Time) WindowSnapshot {
+	state.snapshotMu.Lock()
+	defer state.snapshotMu.Unlock()
+	startedAt := now.Add(-Window)
+	if !state.lastSnapshot.IsZero() && state.lastSnapshot.Before(startedAt) {
+		startedAt = state.lastSnapshot
+	}
+	if now.After(state.lastSnapshot) {
+		state.lastSnapshot = now
+	}
+	cutoff := startedAt.Unix()
 	oldest := cutoff - cutoff%bucketSeconds
 	merged := map[int]*ChannelStat{}
 	ttftSums := map[int]int64{}
 	ttftCounts := map[int]int64{}
-	buckets.Range(func(key, value any) bool {
+	state.buckets.Range(func(key, value any) bool {
 		bucketTs := key.(int64)
 		if bucketTs < oldest {
-			buckets.Delete(key)
+			state.buckets.Delete(key)
 			return true
 		}
 		value.(*minuteBucket).channels.Range(func(channelKey, channelValue any) bool {
@@ -207,34 +229,26 @@ func Snapshot(now time.Time) []ChannelStat {
 	stats := make([]ChannelStat, 0, len(merged))
 	for channelID, stat := range merged {
 		if stat.Requests <= 0 {
-			streaks.Delete(channelID)
+			state.streaks.Delete(channelID)
 			continue
 		}
 		if count := ttftCounts[channelID]; count > 0 {
 			stat.AvgTtftMs = ttftSums[channelID] / count
 		}
-		if streak, ok := streaks.Load(channelID); ok {
+		if streak, ok := state.streaks.Load(channelID); ok {
 			stat.ConsecutiveSlow = streak.(*atomic.Int64).Load()
 		}
 		stats = append(stats, *stat)
 	}
-	streaks.Range(func(key, _ any) bool {
+	state.streaks.Range(func(key, _ any) bool {
 		if _, ok := merged[key.(int)]; !ok {
-			streaks.Delete(key)
+			state.streaks.Delete(key)
 		}
 		return true
 	})
 	sort.Slice(stats, func(i, j int) bool { return stats[i].ChannelID < stats[j].ChannelID })
-	return stats
-}
-
-func reset() {
-	buckets.Range(func(key, _ any) bool {
-		buckets.Delete(key)
-		return true
-	})
-	streaks.Range(func(key, _ any) bool {
-		streaks.Delete(key)
-		return true
-	})
+	return WindowSnapshot{
+		Channels: stats, StartedAt: startedAt, EndedAt: now,
+		ThresholdSeconds: int(state.thresholdMs / 1000),
+	}
 }

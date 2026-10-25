@@ -142,7 +142,10 @@ const createChannelHealthSchema = (
           .number()
           .int(t('Enter a positive integer'))
           .min(1, t('First-byte threshold must be between 1 and 600 seconds'))
-          .max(600, t('First-byte threshold must be between 1 and 600 seconds')),
+          .max(
+            600,
+            t('First-byte threshold must be between 1 and 600 seconds')
+          ),
         channel_latency_alert_consecutive: z.coerce
           .number()
           .int(t('Enter a positive integer'))
@@ -653,7 +656,7 @@ export function ChannelHealthSection({
             <h4 className='text-sm font-medium'>{t('First-byte alerts')}</h4>
             <p className='text-muted-foreground text-xs'>
               {t(
-                'Checks the last 10 minutes of streamed requests every 10 minutes and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.'
+                'Checks streamed requests every 10 minutes, including any delay since the previous check, and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.'
               )}
             </p>
             <SettingsFormGrid>

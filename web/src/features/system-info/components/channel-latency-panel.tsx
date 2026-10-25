@@ -19,10 +19,13 @@ For commercial licensing, please contact support@quantumnous.com
 
 import { useQuery } from '@tanstack/react-query'
 import { Activity, RefreshCw } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
+  DataTablePagination,
   StaticDataTable,
+  useDataTable,
   type StaticDataTableColumn,
 } from '@/components/data-table'
 import { EmptyState } from '@/components/empty-state'
@@ -43,13 +46,13 @@ import { cn } from '@/lib/utils'
 
 import type { ChannelLatencyChannel, ChannelLatencyRunResult } from '../types'
 
-const RUN_LIMIT = 20
-
 type RunRow = SystemTask<
   Record<string, unknown>,
   Record<string, unknown>,
   ChannelLatencyRunResult
 >
+
+const EMPTY_RUNS: RunRow[] = []
 
 type BadgeVariant = 'default' | 'destructive' | 'outline' | 'secondary'
 
@@ -85,12 +88,14 @@ function channelState(
 export function ChannelLatencyPanel() {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.language)
+  const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 20 })
   const runsQuery = useQuery({
-    queryKey: ['system-info', 'channel-latency-runs'],
+    queryKey: ['system-info', 'channel-latency-runs', pagination],
     queryFn: async () => {
-      const res = await listSystemTasks(RUN_LIMIT, {
+      const res = await listSystemTasks(pagination.pageSize, {
         scope: 'history',
         type: 'channel_latency_alert',
+        offset: pagination.pageIndex * pagination.pageSize,
       })
       if (!res.success || !Array.isArray(res.data)) {
         throw createServerError(
@@ -98,13 +103,36 @@ export function ChannelLatencyPanel() {
           t('We could not load channel first-byte checks.')
         )
       }
-      return res.data as RunRow[]
+      return { runs: res.data as RunRow[], total: res.total }
     },
     retry: false,
     refetchInterval: 60 * 1000,
   })
 
-  const runs = runsQuery.data ?? []
+  const runs = runsQuery.data?.runs ?? EMPTY_RUNS
+  const { table } = useDataTable({
+    data: runs,
+    columns: [],
+    totalCount: runsQuery.data?.total ?? 0,
+    manualPagination: true,
+    columnFilters: [],
+    pagination,
+    onPaginationChange: setPagination,
+    columnVisibilityStorageKey: false,
+    columnSizingStorageKey: false,
+    ensurePageInRange: (pageCount) => {
+      if (
+        runsQuery.isSuccess &&
+        !runsQuery.isFetching &&
+        pagination.pageIndex >= Math.max(1, pageCount)
+      ) {
+        setPagination((previous) => ({
+          ...previous,
+          pageIndex: Math.max(0, pageCount - 1),
+        }))
+      }
+    },
+  })
   const loading = runsQuery.isLoading
   const refreshing = runsQuery.isFetching && !loading
 
@@ -121,7 +149,7 @@ export function ChannelLatencyPanel() {
             </h3>
             <p className='text-muted-foreground mt-0.5 text-xs'>
               {t(
-                'Each run inspects the last 10 minutes of streamed requests. Only channels with requests are listed.'
+                'Each run inspects at least the last 10 minutes of streamed requests. Only channels with requests are listed.'
               )}
             </p>
           </div>
@@ -185,7 +213,11 @@ export function ChannelLatencyPanel() {
                       {formatTimestampToDate(run.updated_at)}
                     </span>
                     <span className='text-muted-foreground'>
-                      {formatTimestampRelative(run.updated_at, 'seconds', locale)}
+                      {formatTimestampRelative(
+                        run.updated_at,
+                        'seconds',
+                        locale
+                      )}
                     </span>
                     {result && (
                       <span className='text-muted-foreground'>
@@ -202,10 +234,7 @@ export function ChannelLatencyPanel() {
                         })}
                       </span>
                     )}
-                    <Badge
-                      variant={notification.variant}
-                      className='ml-auto'
-                    >
+                    <Badge variant={notification.variant} className='ml-auto'>
                       {notification.label}
                     </Badge>
                   </div>
@@ -221,6 +250,11 @@ export function ChannelLatencyPanel() {
                 </div>
               )
             })}
+          </div>
+        )}
+        {!loading && !runsQuery.isError && (
+          <div className='border-t px-4 py-3 sm:px-5'>
+            <DataTablePagination table={table} compact />
           </div>
         )}
       </div>

@@ -122,7 +122,17 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
           <DetailRow label={t('Task ID')} value={props.log.task_id} mono />
           <DetailRow
             label={t('Platform')}
-            value={t(taskPlatformMapper.getLabel(props.log.platform))}
+            value={
+              <>
+                {t(taskPlatformMapper.getLabel(props.log.platform))}
+                {access.rawPlatform ? (
+                  <>
+                    {' '}
+                    · <span className='font-mono'>{access.rawPlatform}</span>
+                  </>
+                ) : null}
+              </>
+            }
           />
           <DetailRow
             label={t('Action')}
@@ -211,9 +221,13 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
               <>
                 <DetailRow
                   label={t('Task Plugin')}
-                  value={plugin.name || plugin.key}
+                  value={plugin.name?.trim() || plugin.key?.trim() || '-'}
                 />
-                <DetailRow label={t('Plugin key')} value={plugin.key} mono />
+                <DetailRow
+                  label={t('Plugin key')}
+                  value={plugin.key?.trim() || '-'}
+                  mono
+                />
                 <DetailRow
                   label={t('Version')}
                   value={plugin.version || '-'}

@@ -34,6 +34,7 @@ import {
   taskPlatformMapper,
   taskStatusMapper,
 } from '../../lib/mappers'
+import { resolveTaskDetailAccess } from '../../lib/task-details'
 import type { TaskLog } from '../../types'
 import { TaskDetailsDialog } from '../dialogs/task-details-dialog'
 import { PluginAuthorLink } from '../plugin-author-link'
@@ -172,19 +173,44 @@ export function useTaskLogsColumns(
         {
           id: 'plugin',
           header: t('Plugin'),
-          accessorFn: (row) => row.admin_info?.task_plugin?.key ?? '',
+          accessorFn: (row) => {
+            const { plugin, rawPlatform } = resolveTaskDetailAccess(
+              row,
+              isAdmin,
+              false
+            )
+            return (
+              plugin?.key?.trim() || plugin?.name?.trim() || rawPlatform || ''
+            )
+          },
           cell: ({ row }) => {
-            const plugin = row.original.admin_info?.task_plugin
+            const { plugin, rawPlatform } = resolveTaskDetailAccess(
+              row.original,
+              isAdmin,
+              false
+            )
             if (!plugin) {
-              return <span className='text-muted-foreground/60 text-xs'>-</span>
+              return (
+                <span
+                  className={cn(
+                    'text-xs',
+                    rawPlatform ? 'font-mono' : 'text-muted-foreground/60'
+                  )}
+                >
+                  {rawPlatform || '-'}
+                </span>
+              )
             }
             return (
               <div className='flex max-w-[170px] flex-col gap-0.5'>
                 <span className='truncate text-xs font-medium'>
-                  {plugin.name || plugin.key}
+                  {plugin.name?.trim() ||
+                    plugin.key?.trim() ||
+                    rawPlatform ||
+                    '-'}
                 </span>
                 <span className='text-muted-foreground truncate font-mono text-[11px]'>
-                  {plugin.key}
+                  {plugin.key?.trim()}
                   {plugin.version ? ` @ ${plugin.version}` : ''}
                 </span>
                 {plugin.author ? (

@@ -20,7 +20,7 @@ func streamAttempt(now time.Time, channelID int, ttft time.Duration) (*relaycomm
 }
 
 func TestRecordAttemptSkipsSamplesThatAreNotChannelLatency(t *testing.T) {
-	reset()
+	Configure(false, 0)
 	t.Cleanup(func() { Configure(false, 0) })
 	Configure(true, 10)
 	now := time.Now()
@@ -29,12 +29,12 @@ func TestRecordAttemptSkipsSamplesThatAreNotChannelLatency(t *testing.T) {
 	Configure(false, 0)
 	info, startedAt := streamAttempt(now, 5, 15*time.Second)
 	RecordAttempt(context.Background(), 5, startedAt, info, nil)
-	assert.Empty(t, Snapshot(now))
+	assert.Empty(t, Snapshot(now).Channels)
 
 	Configure(true, 10)
 	info, startedAt = streamAttempt(now, 5, 15*time.Second)
 	RecordAttempt(context.Background(), 5, startedAt, info, nil)
-	require.Len(t, Snapshot(now), 1, "a streamed attempt with a real channel is sampled")
+	require.Len(t, Snapshot(now).Channels, 1, "a streamed attempt with a real channel is sampled")
 
 	nonStream, nonStreamStart := streamAttempt(now, 6, 15*time.Second)
 	nonStream.IsStream = false
@@ -53,12 +53,12 @@ func TestRecordAttemptSkipsSamplesThatAreNotChannelLatency(t *testing.T) {
 	RecordAttempt(cancelCtx, 8, cancelledStart, cancelled, nil)
 
 	for _, channelID := range []int{6, 7, 8} {
-		assert.NotContains(t, statChannelIDs(Snapshot(now)), channelID, "channel %d must not be sampled", channelID)
+		assert.NotContains(t, statChannelIDs(Snapshot(now).Channels), channelID, "channel %d must not be sampled", channelID)
 	}
 }
 
 func TestRecordAttemptAttributesEachAttemptToItsOwnChannel(t *testing.T) {
-	reset()
+	Configure(false, 0)
 	t.Cleanup(func() { Configure(false, 0) })
 	Configure(true, 10)
 	now := time.Now()
@@ -69,22 +69,25 @@ func TestRecordAttemptAttributesEachAttemptToItsOwnChannel(t *testing.T) {
 	fast, fastStart := streamAttempt(now, 2, 300*time.Millisecond)
 	RecordAttempt(context.Background(), 2, fastStart, fast, nil)
 
-	stats := Snapshot(now)
+	stats := Snapshot(now).Channels
 	require.Len(t, stats, 2)
 	assert.Equal(t, ChannelStat{ChannelID: 1, Requests: 1, Slow: 1, AvgTtftMs: 20000, ConsecutiveSlow: 1}, stats[0])
 	assert.Equal(t, ChannelStat{ChannelID: 2, Requests: 1, AvgTtftMs: 300}, stats[1])
 }
 
 func TestConfigureDisablingSamplingDropsCollectedWindow(t *testing.T) {
-	reset()
+	Configure(false, 0)
+	t.Cleanup(func() { Configure(false, 0) })
 	Configure(true, 10)
 	now := time.Now()
 	info, startedAt := streamAttempt(now, 9, 15*time.Second)
 	RecordAttempt(context.Background(), 9, startedAt, info, nil)
-	require.Len(t, Snapshot(now), 1)
+	require.Len(t, Snapshot(now).Channels, 1)
 
 	Configure(false, 0)
-	assert.Empty(t, Snapshot(now), "a disabled feature keeps no samples")
+	assert.Empty(t, Snapshot(now).Channels, "a disabled feature keeps no samples")
+	Configure(true, 10)
+	assert.Empty(t, Snapshot(now).Channels, "re-enabling starts with a fresh window")
 }
 
 func statChannelIDs(stats []ChannelStat) []int {
@@ -93,4 +96,32 @@ func statChannelIDs(stats []ChannelStat) []int {
 		ids = append(ids, stat.ChannelID)
 	}
 	return ids
+}
+
+func TestConfigureThresholdChangeStartsFreshSampling(t *testing.T) {
+	Configure(false, 0)
+	t.Cleanup(func() { Configure(false, 0) })
+	Configure(true, 10)
+	now := time.Now()
+	oldState := active.Load()
+	for range 3 {
+		oldState.record(now, 9, 15_000, true)
+	}
+	Configure(true, 10)
+	stats := Snapshot(now).Channels
+	require.Len(t, stats, 1)
+	assert.EqualValues(t, 3, stats[0].ConsecutiveSlow, "unchanged settings preserve the window")
+
+	Configure(true, 60)
+	assert.Empty(t, Snapshot(now).Channels, "a new threshold drops counters classified by the old threshold")
+	// A relay attempt already recording in the previous state may finish late.
+	oldState.record(now, 9, 65_000, true)
+	assert.Empty(t, Snapshot(now).Channels, "late records from the old state cannot contaminate the new window")
+
+	info, startedAt := streamAttempt(now, 9, 15*time.Second)
+	RecordAttempt(context.Background(), 9, startedAt, info, nil)
+	snapshot := Snapshot(now)
+	assert.Equal(t, 60, snapshot.ThresholdSeconds)
+	require.Len(t, snapshot.Channels, 1)
+	assert.Equal(t, ChannelStat{ChannelID: 9, Requests: 1, AvgTtftMs: 15_000}, snapshot.Channels[0])
 }

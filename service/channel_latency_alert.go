@@ -84,11 +84,17 @@ func resetChannelLatencyCooldowns() {
 	})
 }
 
-func runChannelLatencyAlertCheck(ctx context.Context, task *model.SystemTask, runnerID string, now time.Time, stats []channellatency.ChannelStat, client *http.Client) (channelLatencyAlertResult, error) {
+func runChannelLatencyAlertCheck(ctx context.Context, task *model.SystemTask, runnerID string, now time.Time, snapshot channellatency.WindowSnapshot, client *http.Client) (channelLatencyAlertResult, error) {
 	setting := operation_setting.GetMonitorSetting()
+	window := max(channellatency.Window, snapshot.EndedAt.Sub(snapshot.StartedAt))
+	thresholdSeconds := snapshot.ThresholdSeconds
+	if thresholdSeconds == 0 {
+		thresholdSeconds = setting.ChannelLatencyThresholdSeconds
+	}
+	stats := snapshot.Channels
 	result := channelLatencyAlertResult{
-		WindowMinutes:        int(channellatency.Window / time.Minute),
-		ThresholdSeconds:     setting.ChannelLatencyThresholdSeconds,
+		WindowMinutes:        int((window + time.Minute - 1) / time.Minute),
+		ThresholdSeconds:     thresholdSeconds,
 		ConsecutiveThreshold: setting.ChannelLatencyAlertConsecutive,
 		Channels:             []channelLatencyAlertChannel{},
 		Notification:         "none",

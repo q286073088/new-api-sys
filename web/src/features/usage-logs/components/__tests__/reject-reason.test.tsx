@@ -57,7 +57,8 @@ function renderDetails(
   isAdmin: boolean,
   other: LogOtherData = {
     admin_info: { reject_reason: 'blocked by channel policy' },
-  }
+  },
+  overrides: Partial<UsageLog> = {}
 ): void {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -69,7 +70,7 @@ function renderDetails(
   render(
     <QueryClientProvider client={queryClient}>
       <DetailsDialog
-        log={makeLog(other)}
+        log={{ ...makeLog(other), ...overrides }}
         isAdmin={isAdmin}
         isRoot={false}
         open
@@ -244,5 +245,122 @@ describe('channel test answers in administrator logs', () => {
     expect(
       screen.queryByRole('region', { name: 'Channel test result' })
     ).toBeNull()
+  })
+})
+
+describe('historical administrator log details', () => {
+  test.each([true, false])(
+    'given a historical error, only admins see the private error (isAdmin=%s)',
+    (isAdmin) => {
+      renderDetails(isAdmin, {
+        admin_info: { upstream_error: 'provider rejected upstream-private' },
+      })
+
+      expect(screen.getByText('request rejected')).toBeVisible()
+      expect(
+        screen.queryByText('provider rejected upstream-private') !== null
+      ).toBe(isAdmin)
+      expect(screen.queryByText('Upstream Error') !== null).toBe(isAdmin)
+    }
+  )
+
+  test.each([true, false])(
+    'given a historical refund, keeps the public reason and restricts its detail (isAdmin=%s)',
+    (isAdmin) => {
+      renderDetails(
+        isAdmin,
+        {
+          reason: 'Task failed',
+          admin_info: { reason_detail: 'provider rejected refund-private' },
+        },
+        { type: 6 }
+      )
+
+      expect(screen.getByText('Task failed')).toBeVisible()
+      expect(
+        screen.queryByText('provider rejected refund-private') !== null
+      ).toBe(isAdmin)
+      expect(screen.queryByText('Reason Detail') !== null).toBe(isAdmin)
+    }
+  )
+
+  test.each([true, false])(
+    'given only a private refund detail, opens refund details for admins (isAdmin=%s)',
+    (isAdmin) => {
+      renderDetails(
+        isAdmin,
+        {
+          admin_info: {
+            reason_detail: 'private refund without public metadata',
+          },
+        },
+        { type: 6 }
+      )
+
+      expect(screen.queryByText('Refund Details') !== null).toBe(isAdmin)
+      expect(
+        screen.queryByText('private refund without public metadata') !== null
+      ).toBe(isAdmin)
+    }
+  )
+
+  test.each([true, false])(
+    'given a historical mapping, restricts the upstream model to admins (isAdmin=%s)',
+    (isAdmin) => {
+      renderDetails(isAdmin, {
+        is_model_mapped: true,
+        admin_info: { upstream_model_name: 'private-upstream-model' },
+      })
+
+      expect(screen.queryByText('private-upstream-model') !== null).toBe(
+        isAdmin
+      )
+      expect(screen.queryByText('Model Mapping') !== null).toBe(isAdmin)
+    }
+  )
+
+  test.each([true, false])(
+    'given both model formats, keeps the public mapping first (isAdmin=%s)',
+    (isAdmin) => {
+      renderDetails(isAdmin, {
+        is_model_mapped: true,
+        upstream_model_name: 'public-upstream-model',
+        admin_info: { upstream_model_name: 'older-private-model' },
+      })
+
+      expect(screen.getByText('public-upstream-model')).toBeVisible()
+      expect(screen.queryByText('older-private-model')).toBeNull()
+    }
+  )
+
+  test('given an empty public model, falls back to the historical model for admins', () => {
+    renderDetails(true, {
+      is_model_mapped: true,
+      upstream_model_name: '',
+      admin_info: { upstream_model_name: 'historical-model' },
+    })
+
+    expect(screen.getByText('historical-model')).toBeVisible()
+  })
+
+  test('given duplicate or empty private details, keeps the public information without duplicate sections', () => {
+    renderDetails(
+      true,
+      {
+        reason: 'public refund reason',
+        admin_info: {
+          upstream_error: 'request rejected',
+          reason_detail: 'public refund reason',
+          upstream_model_name: '',
+        },
+      },
+      { type: 6 }
+    )
+
+    expect(screen.getAllByText('request rejected')).toHaveLength(1)
+    expect(screen.getAllByText('public refund reason')).toHaveLength(1)
+    expect(screen.queryByText('Upstream Error')).toBeNull()
+    expect(screen.queryByText('Reason Detail')).toBeNull()
+    expect(screen.queryByText('Model Mapping')).toBeNull()
   })
 })

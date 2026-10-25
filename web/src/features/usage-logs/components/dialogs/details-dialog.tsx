@@ -505,6 +505,15 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const showAdminIp =
     !!props.log.ip && (showTiming || (props.isAdmin && isTopup))
   const adminInfo = other?.admin_info
+  const upstreamError = props.isAdmin
+    ? adminInfo?.upstream_error?.trim()
+    : undefined
+  const reasonDetail = props.isAdmin
+    ? adminInfo?.reason_detail?.trim()
+    : undefined
+  const upstreamModelName =
+    other?.upstream_model_name?.trim() ||
+    (props.isAdmin ? adminInfo?.upstream_model_name?.trim() : undefined)
   const topupAuditFields =
     isTopup && props.isAdmin && adminInfo
       ? ([
@@ -890,16 +899,31 @@ export function DetailsDialog(props: DetailsDialogProps) {
         )}
 
         {/* Refund details (type=6) */}
-        {isRefund && other && (other.task_id || other.reason) && (
-          <DetailSection label={t('Refund Details')}>
-            {other.task_id && (
-              <DetailRow label={t('Task ID')} value={other.task_id} mono />
-            )}
-            {other.reason && (
-              <DetailRow label={t('Reason')} value={other.reason} />
-            )}
+        {isRefund &&
+          other &&
+          (other.task_id || other.reason || reasonDetail) && (
+            <DetailSection label={t('Refund Details')}>
+              {other.task_id && (
+                <DetailRow label={t('Task ID')} value={other.task_id} mono />
+              )}
+              {other.reason && (
+                <DetailRow label={t('Reason')} value={other.reason} />
+              )}
+              {reasonDetail && reasonDetail !== other.reason?.trim() ? (
+                <DetailRow label={t('Reason Detail')} value={reasonDetail} />
+              ) : null}
+            </DetailSection>
+          )}
+
+        {upstreamError && upstreamError !== props.log.content?.trim() ? (
+          <DetailSection
+            icon={<AlertTriangle className='size-3.5' aria-hidden='true' />}
+            label={t('Upstream Error')}
+            variant='danger'
+          >
+            <p className='text-xs wrap-break-word'>{upstreamError}</p>
           </DetailSection>
-        )}
+        ) : null}
 
         {props.isAdmin && adminInfo?.task_plugin ? (
           <DetailSection label={t('Task Plugin')}>
@@ -1154,7 +1178,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
         {/* Model mapping for logs without response observations */}
         {!other?.response_model &&
           other?.is_model_mapped &&
-          other?.upstream_model_name && (
+          upstreamModelName && (
             <DetailSection label={t('Model Mapping')}>
               <DetailRow
                 label={t('Request Model')}
@@ -1163,7 +1187,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
               />
               <DetailRow
                 label={t('Actual Model')}
-                value={other.upstream_model_name}
+                value={upstreamModelName}
                 mono
               />
             </DetailSection>

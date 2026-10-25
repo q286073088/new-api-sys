@@ -16,10 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { TASK_PLATFORM_MAPPINGS } from '../constants'
 import type { TaskLog, TaskPluginInfo, TaskPluginRuntimeInfo } from '../types'
 
 export interface TaskDetailAccess {
   plugin?: TaskPluginInfo
+  rawPlatform?: string
   runtime?: TaskPluginRuntimeInfo
   upstreamTaskId?: string
   nodeName?: string
@@ -34,6 +36,16 @@ export function resolveTaskDetailAccess(
 
   const access: TaskDetailAccess = {
     plugin: log.admin_info?.task_plugin,
+  }
+  const hasPluginIdentity =
+    access.plugin?.key?.trim() || access.plugin?.name?.trim()
+  const rawPlatform = log.platform?.trim()
+  if (
+    !hasPluginIdentity &&
+    rawPlatform &&
+    !Object.hasOwn(TASK_PLATFORM_MAPPINGS, log.platform)
+  ) {
+    access.rawPlatform = rawPlatform
   }
   if (!isRoot) return access
 
