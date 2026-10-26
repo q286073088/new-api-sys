@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -824,4 +825,148 @@ func TestSubscriptionGroupsValidationAndCustomReset(t *testing.T) {
 	}
 	assert.Equal(t, end, calcNextResetTime(time.Unix(sub.LastResetTime, 0), plan, end))
 	assert.Zero(t, calcNextResetTime(time.Unix(end, 0), plan, end), "no period beyond expiry")
+}
+
+// A retry waiting for another transaction's request id must not already hold
+// the shared quota row. Otherwise request-level idempotency blocks unrelated
+// requests from the same user's subscription.
+func TestSubscriptionPreConsumeClaimsRequestBeforeQuotaLock(t *testing.T) {
+	setupReferralDatabase(t, "mysql", false)
+	pool, err := DB.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(4)
+	now := GetDBTimestamp()
+	plan := SubscriptionPlan{Title: "Request-first lock order", AllowedGroups: SubscriptionAllowedGroups{"vip"}}
+	require.NoError(t, DB.Create(&plan).Error)
+	sub := UserSubscription{UserId: 9701, PlanId: plan.Id, AmountTotal: 100, EndTime: now + 3600, Status: "active"}
+	require.NoError(t, DB.Create(&sub).Error)
+	prepared, err := PrepareUserSubscriptionPreConsume("request-first-lock", sub.UserId, "vip", 10)
+	require.NoError(t, err)
+
+	blocker := DB.Begin()
+	require.NoError(t, blocker.Error)
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { assert.NoError(t, blocker.Rollback().Error) }) }
+	t.Cleanup(release)
+	require.NoError(t, blocker.Create(&SubscriptionPreConsumeRecord{RequestId: prepared.requestId, UserId: sub.UserId,
+		UserSubscriptionId: sub.Id, PreConsumed: 10, Status: "consumed"}).Error)
+
+	claiming := make(chan struct{}, 1)
+	const callback = "test:request-before-quota-lock"
+	require.NoError(t, DB.Callback().Create().Before("gorm:create").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Table == "subscription_pre_consume_records" {
+			select {
+			case claiming <- struct{}{}:
+			default:
+			}
+		}
+	}))
+	t.Cleanup(func() { assert.NoError(t, DB.Callback().Create().Remove(callback)) })
+	finished := make(chan error, 1)
+	go func() { _, err := prepared.PreConsume(); finished <- err }()
+	select {
+	case <-claiming:
+	case <-time.After(5 * time.Second):
+		release()
+		t.Fatal("reservation did not reach request-id claim")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	err = DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current UserSubscription
+		return lockForUpdate(tx).First(&current, sub.Id).Error
+	})
+	assert.NoError(t, err, "waiting for a request id must not hold the shared subscription row")
+	release()
+	select {
+	case err := <-finished:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("reservation did not finish after its request id was released")
+	}
+	var current UserSubscription
+	require.NoError(t, DB.First(&current, sub.Id).Error)
+	assert.EqualValues(t, 10, current.AmountUsed)
+	var records int64
+	require.NoError(t, DB.Model(&SubscriptionPreConsumeRecord{}).Where("request_id = ?", prepared.requestId).Count(&records).Error)
+	assert.EqualValues(t, 1, records)
+}
+
+func TestSubscriptionPreConsumeSharedDeadlineAndCancellation(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupReferralDatabase(t, dialect, false)
+			now := GetDBTimestamp()
+			plan := SubscriptionPlan{Title: "Shared budget", AllowedGroups: SubscriptionAllowedGroups{"vip"}}
+			require.NoError(t, DB.Create(&plan).Error)
+			sub := UserSubscription{UserId: 9702, PlanId: plan.Id, AmountTotal: 100, EndTime: now + 3600, Status: "active"}
+			require.NoError(t, DB.Create(&sub).Error)
+			var deadlines []time.Time
+			const callback = "test:subscription-shared-budget"
+			recordDeadline := func(tx *gorm.DB) {
+				if d, ok := tx.Statement.Context.Deadline(); ok {
+					deadlines = append(deadlines, d)
+				}
+			}
+			require.NoError(t, DB.Callback().Row().Before("gorm:row").Register(callback, recordDeadline))
+			require.NoError(t, DB.Callback().Raw().Before("gorm:raw").Register(callback, recordDeadline))
+			t.Cleanup(func() {
+				assert.NoError(t, DB.Callback().Row().Remove(callback))
+				assert.NoError(t, DB.Callback().Raw().Remove(callback))
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			prepared, err := PrepareUserSubscriptionPreConsumeContext(ctx, "shared-deadline", sub.UserId, "vip", 10)
+			require.NoError(t, err)
+			_, err = prepared.PreConsume()
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, len(deadlines), 1)
+			for _, deadline := range deadlines {
+				assert.Equal(t, deadlines[0], deadline, "preparation and debit must not reset the budget")
+			}
+
+			canceled, cancelRequest := context.WithCancel(context.Background())
+			prepared, err = PrepareUserSubscriptionPreConsumeContext(canceled, "cancel-before-debit", sub.UserId, "vip", 10)
+			require.NoError(t, err)
+			cancelRequest()
+			_, err = prepared.PreConsume()
+			require.ErrorIs(t, err, context.Canceled)
+			var current UserSubscription
+			require.NoError(t, DB.First(&current, sub.Id).Error)
+			assert.EqualValues(t, 10, current.AmountUsed, "canceled preparation must not debit quota")
+			var count int64
+			require.NoError(t, DB.Model(&SubscriptionPreConsumeRecord{}).Where("request_id = ?", "cancel-before-debit").Count(&count).Error)
+			assert.Zero(t, count)
+		})
+	}
+}
+
+func TestSubscriptionClaimRollsBackAfterQuotaUpdate(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupReferralDatabase(t, dialect, false)
+			now := GetDBTimestamp()
+			plan := SubscriptionPlan{Title: "Claim rollback", AllowedGroups: SubscriptionAllowedGroups{"vip"}}
+			require.NoError(t, DB.Create(&plan).Error)
+			sub := UserSubscription{UserId: 9703, PlanId: plan.Id, AmountTotal: 100, EndTime: now + 3600, Status: "active"}
+			require.NoError(t, DB.Create(&sub).Error)
+			injected := errors.New("failure after quota update")
+			const callback = "test:claim-rollback-after-debit"
+			require.NoError(t, DB.Callback().Update().After("gorm:update").Register(callback, func(tx *gorm.DB) {
+				if tx.Statement.Table == "user_subscriptions" && tx.RowsAffected == 1 {
+					tx.AddError(injected)
+				}
+			}))
+			t.Cleanup(func() { assert.NoError(t, DB.Callback().Update().Remove(callback)) })
+			_, err := PreConsumeUserSubscription("rollback-claimed-request", sub.UserId, "vip", 10)
+			require.ErrorIs(t, err, injected)
+			var current UserSubscription
+			require.NoError(t, DB.First(&current, sub.Id).Error)
+			assert.Zero(t, current.AmountUsed)
+			var count int64
+			require.NoError(t, DB.Model(&SubscriptionPreConsumeRecord{}).Where("request_id = ?", "rollback-claimed-request").Count(&count).Error)
+			assert.Zero(t, count, "failed quota update must roll back its earlier request-id claim")
+		})
+	}
 }

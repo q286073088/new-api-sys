@@ -1183,7 +1183,7 @@ func TestSubscriptionBillingRoundTrips(t *testing.T) {
 				{name: "outside subscription group", group: "default", subs: 2, wantWrites: 1, wantReads: 1},
 				{name: "subscription only exhausted", preference: "subscription_only", subs: 2, overflow: true, wantReads: 1},
 				{name: "wallet only", preference: "wallet_only", subs: 2, wantWrites: 1},
-				{name: "available subscription", available: true, subs: 2, wantWrites: 1, wantReads: 4, source: BillingSourceSubscription},
+				{name: "available subscription", available: true, subs: 2, wantWrites: 1, wantReads: 3, source: BillingSourceSubscription},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					const userID = 8930

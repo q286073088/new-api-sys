@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -200,14 +201,28 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 
 	// ---- 1) 预扣令牌额度 ----
 	if effectiveQuota > 0 {
-		if err := PreConsumeTokenQuota(s.relayInfo, effectiveQuota); err != nil {
-			return types.NewErrorWithStatusCode(err, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+		if c != nil && c.Request != nil {
+			common.MarkRequestPhase(c.Request.Context(), "billing_token_preconsume_started")
+		}
+		tokenErr := PreConsumeTokenQuota(s.relayInfo, effectiveQuota)
+		if c != nil && c.Request != nil {
+			common.MarkRequestPhase(c.Request.Context(), "billing_token_preconsume_finished")
+		}
+		if tokenErr != nil {
+			return types.NewErrorWithStatusCode(tokenErr, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 		}
 		s.tokenConsumed = effectiveQuota
 	}
 
 	// ---- 2) 预扣资金来源 ----
-	if err := s.funding.PreConsume(effectiveQuota); err != nil {
+	if c != nil && c.Request != nil {
+		common.MarkRequestPhase(c.Request.Context(), "billing_funding_preconsume_started")
+	}
+	fundingErr := s.funding.PreConsume(effectiveQuota)
+	if c != nil && c.Request != nil {
+		common.MarkRequestPhase(c.Request.Context(), "billing_funding_preconsume_finished")
+	}
+	if err := fundingErr; err != nil {
 		// 预扣费失败，回滚令牌额度
 		if s.tokenConsumed > 0 && !s.relayInfo.IsPlayground {
 			if rollbackErr := model.IncreaseTokenQuota(s.relayInfo.TokenId, s.relayInfo.TokenKey, s.tokenConsumed); rollbackErr != nil {
@@ -413,7 +428,11 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 		if subConsume <= 0 {
 			subConsume = 1
 		}
-		prepared, err := model.PrepareUserSubscriptionPreConsume(relayInfo.RequestId, relayInfo.UserId, relayInfo.UsingGroup, subConsume)
+		ctx := context.Background()
+		if c != nil && c.Request != nil {
+			ctx = c.Request.Context()
+		}
+		prepared, err := model.PrepareUserSubscriptionPreConsumeContext(ctx, relayInfo.RequestId, relayInfo.UserId, relayInfo.UsingGroup, subConsume)
 		if err != nil {
 			var quotaErr *model.SubscriptionQuotaError
 			if errors.As(err, &quotaErr) {
