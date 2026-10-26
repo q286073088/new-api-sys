@@ -223,7 +223,7 @@ describe('image/video workbench onboarding', () => {
     expect(iframe).toHaveAttribute('referrerpolicy', 'no-referrer')
     expect(iframe).toHaveAttribute(
       'sandbox',
-      'allow-forms allow-scripts allow-same-origin allow-downloads'
+      'allow-forms allow-scripts allow-same-origin allow-downloads allow-popups'
     )
     expect(screen.getByRole('status')).toBeVisible()
     fireEvent.load(iframe)

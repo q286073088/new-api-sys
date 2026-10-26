@@ -269,7 +269,7 @@ function ImageVideoWorkbench(props: {
           )}
           referrerPolicy='no-referrer'
           /* oxlint-disable-next-line react/iframe-missing-sandbox -- Cross-origin workbenches require storage; same-origin targets are rejected. */
-          sandbox='allow-forms allow-scripts allow-same-origin allow-downloads'
+          sandbox='allow-forms allow-scripts allow-same-origin allow-downloads allow-popups'
           allow='clipboard-read; clipboard-write; fullscreen'
           allowFullScreen
           onLoad={() => {
