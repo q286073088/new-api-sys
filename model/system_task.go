@@ -6,6 +6,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type SystemTaskStatus string
@@ -165,11 +166,16 @@ func FindEarliestPendingSystemTasks(taskTypes []string) (map[string]*SystemTask,
 	}
 
 	subQuery := DB.Model(&SystemTask{}).
-		Select("MIN(id)").
+		Select("MIN(id) AS id").
 		Where("type IN ? AND status = ?", taskTypes, SystemTaskStatusPending).
 		Group("type")
 	var tasks []*SystemTask
-	if err := DB.Where("id IN (?)", subQuery).Find(&tasks).Error; err != nil {
+	// Materialize the small per-type result before primary-key lookups. MySQL
+	// can otherwise scan every historical task for an IN (aggregate) subquery.
+	if err := DB.Model(&SystemTask{}).
+		Select("?.*", clause.Table{Name: clause.CurrentTable}).
+		Joins("JOIN (?) AS selected_tasks ON selected_tasks.id = ?.id", subQuery, clause.Table{Name: clause.CurrentTable}).
+		Find(&tasks).Error; err != nil {
 		return nil, err
 	}
 	for _, task := range tasks {
@@ -262,11 +268,16 @@ func GetLatestSystemTasks(taskTypes []string) (map[string]*SystemTask, error) {
 	}
 
 	subQuery := DB.Model(&SystemTask{}).
-		Select("MAX(id)").
+		Select("MAX(id) AS id").
 		Where("type IN ?", taskTypes).
 		Group("type")
 	var tasks []*SystemTask
-	if err := DB.Where("id IN (?)", subQuery).Find(&tasks).Error; err != nil {
+	// Materialize the small per-type result before primary-key lookups. MySQL
+	// can otherwise scan every historical task for an IN (aggregate) subquery.
+	if err := DB.Model(&SystemTask{}).
+		Select("?.*", clause.Table{Name: clause.CurrentTable}).
+		Joins("JOIN (?) AS selected_tasks ON selected_tasks.id = ?.id", subQuery, clause.Table{Name: clause.CurrentTable}).
+		Find(&tasks).Error; err != nil {
 		return nil, err
 	}
 	for _, task := range tasks {
