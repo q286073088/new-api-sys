@@ -88,7 +88,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	accumulator := service.NewResponsesUsageAccumulator(info)
 
 	// 必须在扫描开始前声明，提前断流才能被判为不完整。
-	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal()
+	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal(types.RelayFormatOpenAIResponses)
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 
 		// 检查当前数据是否包含 completed 状态和 usage 信息
@@ -107,7 +107,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
 	// 断流检查必须早于 usage 结算，客户端不能先收到 response.completed。
-	if truncated := service.TruncatedStreamError(info); truncated != nil {
+	if truncated := service.StreamResponseError(info); truncated != nil {
 		return nil, truncated
 	}
 	usage := accumulator.Finish()

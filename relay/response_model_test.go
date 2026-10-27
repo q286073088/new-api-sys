@@ -260,6 +260,7 @@ func TestResponseModelDoesNotRecordSynthesizedModel(t *testing.T) {
 	_, apiErr := openai.OaiResponsesToChatBufferedStreamHandler(c, info, &http.Response{
 		StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("data: [DONE]\n\n")),
 	})
-	require.Nil(t, apiErr)
+	require.NotNil(t, apiErr, "a bare Chat sentinel cannot complete a Responses stream")
+	assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
 	assert.Nil(t, info.ResponseModel)
 }

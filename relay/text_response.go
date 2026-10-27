@@ -44,7 +44,7 @@ func guardTextResponse(c *gin.Context) func(*types.NewAPIError) *types.NewAPIErr
 			original.Flush()
 			return nil
 		}
-		if apiErr.GetErrorCode() == service.ErrorCodeEmptyResponse {
+		if apiErr.GetErrorCode() == service.ErrorCodeEmptyResponse || apiErr.GetErrorCode() == service.ErrorCodeStreamIncomplete {
 			apiErr.StatusCode = http.StatusBadGateway
 		}
 		if original.Written() {

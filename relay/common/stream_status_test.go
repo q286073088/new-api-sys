@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/QuantumNous/new-api/relaykit/types"
+
 	"github.com/stretchr/testify/assert"
 )
 
@@ -29,6 +31,20 @@ func TestStreamStatus_SetEndReason_WithError(t *testing.T) {
 
 	assert.Equal(t, StreamEndReasonScannerErr, s.EndReason)
 	assert.Equal(t, expectedErr, s.EndError)
+}
+
+func TestStreamStatus_TerminalDoesNotHideWorkerFailure(t *testing.T) {
+	t.Parallel()
+	s := NewStreamStatusRequiringTerminal(types.RelayFormatOpenAI)
+	s.ObserveDone()
+	s.SetEndReason(StreamEndReasonDone, nil)
+	err := fmt.Errorf("handler failed while draining queued events")
+	s.SetEndReason(StreamEndReasonPanic, err)
+	assert.Equal(t, StreamEndReasonDone, s.EndReason)
+	assert.False(t, s.IsNormalEnd())
+	reason, cause := s.TransportFailure()
+	assert.Equal(t, StreamEndReasonPanic, reason)
+	assert.ErrorIs(t, cause, err)
 }
 
 func TestStreamStatus_SetEndReason_NilSafe(t *testing.T) {
@@ -184,22 +200,20 @@ func TestStreamStatus_ProtocolIncompleteRequiresTerminalEvent(t *testing.T) {
 			name: "contract with terminal event seen is complete",
 			prepare: func(s *StreamStatus) {
 				s.RequireTerminal()
-				s.SetTerminalEventSeen()
 				s.MarkCompleted()
 				s.SetEndReason(StreamEndReasonEOF, nil)
 			},
 			normal: true,
 		},
 		{
-			// Compatibility gateways may omit [DONE] while still sending the last
-			// chunk with a finish reason; only the terminal event proves the end.
-			name: "contract with terminal event but no completion mark is not truncated",
+			name: "foreign DONE sentinel is not a protocol terminal",
 			prepare: func(s *StreamStatus) {
 				s.RequireTerminal()
-				s.SetTerminalEventSeen()
+				s.ObserveDone()
 				s.SetEndReason(StreamEndReasonEOF, nil)
 			},
-			normal: true,
+			incomplete:   true,
+			wantFinalize: true,
 		},
 		{
 			name: "explicit upstream failure is not a truncation",
@@ -234,12 +248,13 @@ func TestStreamStatus_ProtocolIncompleteRequiresTerminalEvent(t *testing.T) {
 			},
 		},
 		{
-			name: "done never needs a terminal event",
+			name: "transport done still needs a protocol terminal",
 			prepare: func(s *StreamStatus) {
 				s.RequireTerminal()
 				s.SetEndReason(StreamEndReasonDone, nil)
 			},
-			normal: true,
+			incomplete:   true,
+			wantFinalize: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -265,8 +280,12 @@ func TestStreamStatus_ProtocolIncompleteRequiresTerminalEvent(t *testing.T) {
 
 func TestStreamStatus_RequiresTerminalSurvivesScannerReset(t *testing.T) {
 	t.Parallel()
-	s := NewStreamStatusRequiringTerminal()
+	s := NewStreamStatusRequiringTerminal(types.RelayFormatOpenAI)
 	assert.True(t, s.RequiresTerminal())
+	s.MarkFailed("server_error", "", 500)
+	freshAttempt := s.NewAttempt()
+	freshAttempt.ObserveDone()
+	assert.Equal(t, "completed", freshAttempt.ResponseOutcome())
 
 	fresh := NewStreamStatus()
 	assert.False(t, fresh.RequiresTerminal())

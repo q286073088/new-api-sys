@@ -83,7 +83,7 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 	}
 
 	// 必须在扫描开始前声明，提前断流才能被判为不完整。
-	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal()
+	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal(types.RelayFormatClaude)
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		var claudeResponse dto.ClaudeResponse
 		if err := common.UnmarshalJsonStr(data, &claudeResponse); err != nil {
@@ -167,7 +167,7 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 		return claudeInfo.Usage, nil
 	}
 	// 断流检查必须早于终止事件，客户端不能先收到正常结束再收到错误。
-	if truncated := service.TruncatedStreamError(info); truncated != nil {
+	if truncated := service.StreamResponseError(info); truncated != nil {
 		return nil, truncated
 	}
 

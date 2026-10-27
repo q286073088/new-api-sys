@@ -141,6 +141,11 @@ func ResetStatusCode(newApiErr *types.NewAPIError, statusCodeMappingStr string) 
 	if newApiErr == nil {
 		return
 	}
+	// This is a local stream integrity failure, not an upstream HTTP status.
+	// Mapping it to 2xx would hide the error and suppress pre-output retries.
+	if newApiErr.GetErrorCode() == ErrorCodeStreamIncomplete {
+		return
+	}
 	if statusCodeMappingStr == "" || statusCodeMappingStr == "{}" {
 		return
 	}

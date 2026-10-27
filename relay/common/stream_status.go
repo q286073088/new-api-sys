@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/QuantumNous/new-api/relaykit/types"
 )
 
 type StreamEndReason string
@@ -99,7 +101,11 @@ type StreamStatus struct {
 	errorStatus      int
 	incompleteReason string
 	expectsTerminal  bool
-	terminalSeen     bool
+	protocol         types.RelayFormat
+	choiceFinished   map[int]bool
+	expectedChoices  int
+	failureReason    StreamEndReason
+	failureError     error
 }
 
 // StreamOutcome holds classification facts only; upstream messages never
@@ -113,6 +119,7 @@ type StreamOutcome struct {
 	ErrorType        string
 	ErrorStatus      int
 	IncompleteReason string
+	FailureReason    StreamEndReason
 }
 
 func NewStreamStatus() *StreamStatus {
@@ -121,13 +128,34 @@ func NewStreamStatus() *StreamStatus {
 
 // NewStreamStatusRequiringTerminal creates the status for a protocol whose
 // streams always end with an explicit terminal event.
-func NewStreamStatusRequiringTerminal() *StreamStatus {
-	return &StreamStatus{expectsTerminal: true}
+func NewStreamStatusRequiringTerminal(protocol types.RelayFormat) *StreamStatus {
+	return &StreamStatus{expectsTerminal: true, protocol: protocol}
+}
+
+// NewAttempt preserves only the upstream protocol contract, never a previous
+// attempt's outcome, choices or errors.
+func (s *StreamStatus) NewAttempt() *StreamStatus {
+	if s == nil {
+		return NewStreamStatus()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &StreamStatus{expectsTerminal: s.expectsTerminal, protocol: s.protocol}
 }
 
 func (s *StreamStatus) SetEndReason(reason StreamEndReason, err error) {
 	if s == nil {
 		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A reader can finish before the handler drains its queue. Do not lose a
+	// later handler panic just because EOF/[DONE] won the transport race.
+	if s.failureReason == StreamEndReasonNone {
+		switch reason {
+		case StreamEndReasonTimeout, StreamEndReasonScannerErr, StreamEndReasonPanic:
+			s.failureReason, s.failureError = reason, err
+		}
 	}
 	s.endOnce.Do(func() {
 		s.EndReason = reason
@@ -172,16 +200,41 @@ func (s *StreamStatus) RequiresTerminal() bool {
 	return s.expectsTerminal
 }
 
-// SetTerminalEventSeen records that the protocol terminal event arrived, as
-// recognised from raw wire data. Adaptors only parse what they convert, so the
-// scanner reports this and completion never depends on adaptor coverage.
-func (s *StreamStatus) SetTerminalEventSeen() {
+// ObserveDone accepts the Chat Completions sentinel only for that upstream
+// protocol. A bare [DONE] cannot complete a Responses or Claude response.
+func (s *StreamStatus) ObserveDone() {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.terminalSeen = true
+	if s.protocol == types.RelayFormatOpenAI && s.response == ResponseOutcomeUnknown {
+		s.response = ResponseOutcomeCompleted
+	}
+}
+
+// ObserveChoice defers completion until all parsed choices have finished. This
+// avoids accepting the first choice's finish reason while another is pending.
+func (s *StreamStatus) ObserveChoice(index int, finished bool, expected int) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.choiceFinished == nil {
+		s.choiceFinished = make(map[int]bool)
+	}
+	s.choiceFinished[index] = s.choiceFinished[index] || finished
+	s.expectedChoices = max(s.expectedChoices, expected, 1)
+}
+
+func (s *StreamStatus) TransportFailure() (StreamEndReason, error) {
+	if s == nil {
+		return StreamEndReasonNone, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failureReason, s.failureError
 }
 
 // MarkCompleted, MarkIncomplete and MarkCancelled keep the first terminal seen;
@@ -259,6 +312,7 @@ func (s *StreamStatus) OutcomeSnapshot() StreamOutcome {
 		ErrorType:        s.errorType,
 		ErrorStatus:      s.errorStatus,
 		IncompleteReason: s.incompleteReason,
+		FailureReason:    s.failureReason,
 	}
 }
 
@@ -286,12 +340,13 @@ func (s *StreamStatus) IsNormalEnd() bool {
 	if s == nil {
 		return true
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failureReason != StreamEndReasonNone {
+		return false
+	}
 	switch s.EndReason {
-	case StreamEndReasonDone, StreamEndReasonHandlerStop:
-		return true
-	case StreamEndReasonEOF:
-		s.mu.Lock()
-		defer s.mu.Unlock()
+	case StreamEndReasonDone, StreamEndReasonHandlerStop, StreamEndReasonEOF:
 		return !s.protocolIncompleteLocked()
 	}
 	return false
@@ -302,10 +357,24 @@ func (s *StreamStatus) IsNormalEnd() bool {
 // upstream closed the connection first. Call it once every stream worker has
 // stopped, so parsed events have had their chance to mark a terminal outcome.
 func (s *StreamStatus) FinalizeProtocolOutcome() {
-	if s == nil || !s.ProtocolIncomplete() {
+	if s == nil {
 		return
 	}
-	s.MarkIncomplete(IncompleteReasonMissingTerminal)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.response == ResponseOutcomeUnknown && len(s.choiceFinished) >= max(s.expectedChoices, 1) {
+		completed := true
+		for _, finished := range s.choiceFinished {
+			completed = completed && finished
+		}
+		if completed {
+			s.response = ResponseOutcomeCompleted
+		}
+	}
+	if s.protocolIncompleteLocked() {
+		s.response = ResponseOutcomeIncomplete
+		s.incompleteReason = IncompleteReasonMissingTerminal
+	}
 }
 
 // ProtocolIncomplete reports a stream that never reached the terminal event its
@@ -332,13 +401,14 @@ func (s *StreamStatus) protocolIncompleteLocked() bool {
 	case ResponseOutcomeIncomplete:
 		return s.incompleteReason == IncompleteReasonMissingTerminal
 	}
-	// A transport end could still be clean: every handler that owns a stream runs
-	// the scanner, and each one reports the terminal event it saw on the wire.
+	// Only protocol adaptors can declare completion. Transport EOF or a foreign
+	// sentinel alone is not evidence of a valid protocol terminal.
 	switch s.EndReason {
-	case StreamEndReasonEOF, StreamEndReasonNone:
-		return !s.terminalSeen
+	case StreamEndReasonEOF, StreamEndReasonNone, StreamEndReasonDone:
+		return true
 	}
-	// timeout, panic, scanner errors and client disconnects already fail alone.
+	// Transport failures are surfaced separately. Client cancellation retains
+	// the existing bounded-drain accounting policy.
 	return false
 }
 

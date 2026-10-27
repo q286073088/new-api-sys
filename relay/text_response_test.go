@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay/channel/claude"
 	"github.com/QuantumNous/new-api/relay/channel/gemini"
 	"github.com/QuantumNous/new-api/relay/channel/openai"
@@ -99,7 +101,7 @@ func TestTextResponseStreamOutcome(t *testing.T) {
 				// truncation instead of the request being billed as a success.
 				require.NotNil(t, apiErr)
 				assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
-				assert.Equal(t, types.ErrorCodeBadResponse, apiErr.GetErrorCode())
+				assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
 				assert.True(t, info.StreamStatus.ProtocolIncomplete())
 				assert.False(t, info.StreamStatus.IsNormalEnd())
 				return
@@ -160,40 +162,7 @@ func TestTextResponseAccountingMatrix(t *testing.T) {
 	t.Cleanup(func() { common.RedisEnabled, common.BatchUpdateEnabled = oldRedis, oldBatch })
 	for _, dialect := range []common.DatabaseType{common.DatabaseTypeSQLite, common.DatabaseTypeMySQL, common.DatabaseTypePostgreSQL} {
 		t.Run(string(dialect), func(t *testing.T) {
-			var driver gorm.Dialector = sqlite.Open(":memory:")
-			switch dialect {
-			case common.DatabaseTypeMySQL:
-				dsn := os.Getenv("TEST_FIXED_MYSQL_DSN")
-				if dsn == "" {
-					t.Skip("TEST_FIXED_MYSQL_DSN not configured")
-				}
-				driver = mysql.Open(dsn)
-			case common.DatabaseTypePostgreSQL:
-				dsn := os.Getenv("TEST_FIXED_POSTGRES_DSN")
-				if dsn == "" {
-					t.Skip("TEST_FIXED_POSTGRES_DSN not configured")
-				}
-				driver = postgres.New(postgres.Config{DSN: dsn, PreferSimpleProtocol: true})
-			}
-			db, err := gorm.Open(driver, &gorm.Config{})
-			require.NoError(t, err)
-			sqlDB, err := db.DB()
-			require.NoError(t, err)
-			sqlDB.SetMaxOpenConns(1)
-			t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
-			oldDB, oldLogDB := model.DB, model.LOG_DB
-			oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
-			model.DB, model.LOG_DB = db, db
-			common.SetDatabaseTypes(dialect, dialect)
-			t.Cleanup(func() { model.DB, model.LOG_DB = oldDB, oldLogDB; common.SetDatabaseTypes(oldMain, oldLog) })
-			require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}, &model.Log{}))
-			query := "select version()"
-			if dialect == common.DatabaseTypeSQLite {
-				query = "select sqlite_version()"
-			}
-			var version string
-			require.NoError(t, db.Raw(query).Scan(&version).Error)
-			t.Logf("database: %s", version)
+			db := textResponseAccountingDB(t, dialect)
 			for index, tc := range []struct {
 				name, expression   string
 				output, mode, want int
@@ -298,15 +267,25 @@ func TestTextResponseRetryDiscardsPrelude(t *testing.T) {
 // A truncated stream must be refunded: the failure happens before settlement, so
 // the common failure policy returns the reservation instead of charging for a
 // partial answer.
-func TestTextResponseTruncatedStreamRefunds(t *testing.T) {
-	oldRedis, oldBatch := common.RedisEnabled, common.BatchUpdateEnabled
-	common.RedisEnabled, common.BatchUpdateEnabled = false, false
-	t.Cleanup(func() { common.RedisEnabled, common.BatchUpdateEnabled = oldRedis, oldBatch })
-	oldTimeout := constant.StreamingTimeout
-	constant.StreamingTimeout = 5
-	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
 
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+func textResponseAccountingDB(t *testing.T, dialect common.DatabaseType) *gorm.DB {
+	t.Helper()
+	var driver gorm.Dialector = sqlite.Open(":memory:")
+	switch dialect {
+	case common.DatabaseTypeMySQL:
+		dsn := os.Getenv("TEST_FIXED_MYSQL_DSN")
+		if dsn == "" {
+			t.Skip("TEST_FIXED_MYSQL_DSN not configured")
+		}
+		driver = mysql.Open(dsn)
+	case common.DatabaseTypePostgreSQL:
+		dsn := os.Getenv("TEST_FIXED_POSTGRES_DSN")
+		if dsn == "" {
+			t.Skip("TEST_FIXED_POSTGRES_DSN not configured")
+		}
+		driver = postgres.New(postgres.Config{DSN: dsn, PreferSimpleProtocol: true})
+	}
+	db, err := gorm.Open(driver, &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
@@ -315,80 +294,153 @@ func TestTextResponseTruncatedStreamRefunds(t *testing.T) {
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
 	model.DB, model.LOG_DB = db, db
-	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
-	t.Cleanup(func() { model.DB, model.LOG_DB = oldDB, oldLogDB; common.SetDatabaseTypes(oldMain, oldLog) })
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}, &model.Log{}))
-
-	user := model.User{Username: "truncated_refund", Quota: 2000000, Status: common.UserStatusEnabled}
-	require.NoError(t, db.Create(&user).Error)
-	token := model.Token{UserId: user.Id, Key: "truncated-refund", Name: "truncated-refund", RemainQuota: 2000000, Status: common.TokenStatusEnabled}
-	require.NoError(t, db.Create(&token).Error)
-	channel := model.Channel{Name: "truncated-refund", Key: "unused", Status: common.ChannelStatusEnabled}
-	require.NoError(t, db.Create(&channel).Error)
+	common.SetDatabaseTypes(dialect, dialect)
 	t.Cleanup(func() {
-		require.NoError(t, db.Where("user_id = ?", user.Id).Delete(&model.Log{}).Error)
-		require.NoError(t, db.Unscoped().Delete(&token).Error)
-		require.NoError(t, db.Unscoped().Delete(&user).Error)
-		require.NoError(t, db.Unscoped().Delete(&channel).Error)
+		model.DB, model.LOG_DB = oldDB, oldLogDB
+		common.SetDatabaseTypes(oldMain, oldLog)
 	})
-
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-	info := &relaycommon.RelayInfo{
-		UserId: user.Id, TokenId: token.Id, TokenKey: token.Key, ForcePreConsume: true,
-		UserSetting: dto.UserSetting{BillingPreference: "wallet_only"},
-		ChannelMeta: &relaycommon.ChannelMeta{ChannelId: channel.Id},
-		RelayMode:   relayconstant.RelayModeChatCompletions, RelayFormat: types.RelayFormatOpenAI,
-		OriginModelName: "truncated-refund-test", UsingGroup: "default", UserGroup: "default",
-		StartTime: time.Now(), IsStream: true, DisablePing: true,
-		PriceData: hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
-		TieredBillingSnapshot: &billingexpr.BillingSnapshot{
-			BillingMode: "tiered_expr", ExprString: "p * 2 + c * 4",
-			ExprHash: billingexpr.ExprHashString("p * 2 + c * 4"), QuotaPerUnit: common.QuotaPerUnit, GroupRatio: 1,
-		},
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Channel{}, &model.Log{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}))
+	query := "select version()"
+	if dialect == common.DatabaseTypeSQLite {
+		query = "select sqlite_version()"
 	}
-	info.SetEstimatePromptTokens(100)
-	require.Nil(t, service.PreConsumeBilling(c, 5000, info))
-	require.True(t, info.Billing.NeedsRefund(), "the reservation must exist before the stream starts")
+	var version string
+	require.NoError(t, db.Raw(query).Scan(&version).Error)
+	t.Logf("database: %s", version)
+	return db
+}
 
-	// Output arrives, then upstream closes the connection without [DONE].
-	resp := &http.Response{
-		StatusCode: http.StatusOK,
-		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
-		Body:       io.NopCloser(strings.NewReader("data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\" world\"}}]}\n\n")),
-	}
-	finish := guardTextResponse(c)
-	_, apiErr := openai.OaiStreamHandler(c, info, resp)
-	apiErr = finish(apiErr)
-	require.NotNil(t, apiErr)
-
-	refunded := make(chan struct{}, 1)
-	callback := "truncated_refund"
-	require.NoError(t, db.Callback().Update().After("gorm:commit_or_rollback_transaction").Register(callback, func(tx *gorm.DB) {
-		if tx.Statement.Table == "tokens" && tx.Error == nil {
-			select {
-			case refunded <- struct{}{}:
-			default:
+// Exercise the real reservation lifecycle for both funding sources. A downstream
+// cancellation retains billing for drained usage; upstream truncation refunds.
+func TestTextResponseTruncatedStreamRefunds(t *testing.T) {
+	oldRedis, oldBatch := common.RedisEnabled, common.BatchUpdateEnabled
+	common.RedisEnabled, common.BatchUpdateEnabled = false, false
+	t.Cleanup(func() { common.RedisEnabled, common.BatchUpdateEnabled = oldRedis, oldBatch })
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 5
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	for _, dialect := range []common.DatabaseType{common.DatabaseTypeSQLite, common.DatabaseTypeMySQL, common.DatabaseTypePostgreSQL} {
+		t.Run(string(dialect), func(t *testing.T) {
+			db := textResponseAccountingDB(t, dialect)
+			for _, preference := range []string{"wallet_only", "subscription_only"} {
+				for _, ending := range []string{"eof", "read_error", "downstream_cancel"} {
+					t.Run(preference+"/"+ending, func(t *testing.T) {
+						key := preference + "_" + ending
+						user := model.User{Username: key, Quota: 2000000, Status: common.UserStatusEnabled}
+						require.NoError(t, db.Create(&user).Error)
+						token := model.Token{UserId: user.Id, Key: key, Name: key, RemainQuota: 2000000, Status: common.TokenStatusEnabled}
+						require.NoError(t, db.Create(&token).Error)
+						channel := model.Channel{Name: key, Key: "unused", Status: common.ChannelStatusEnabled}
+						require.NoError(t, db.Create(&channel).Error)
+						plan := model.SubscriptionPlan{Title: key}
+						sub := model.UserSubscription{}
+						if preference == "subscription_only" {
+							require.NoError(t, db.Create(&plan).Error)
+							sub = model.UserSubscription{UserId: user.Id, PlanId: plan.Id, AmountTotal: 2000000, AmountUsed: 123, Status: "active", EndTime: common.GetTimestamp() + 3600}
+							require.NoError(t, db.Create(&sub).Error)
+						}
+						t.Cleanup(func() {
+							require.NoError(t, db.Where("user_id = ?", user.Id).Delete(&model.Log{}).Error)
+							require.NoError(t, db.Where("user_id = ?", user.Id).Delete(&model.SubscriptionPreConsumeRecord{}).Error)
+							if sub.Id != 0 {
+								require.NoError(t, db.Delete(&sub).Error)
+								require.NoError(t, db.Delete(&plan).Error)
+								model.InvalidateSubscriptionPlanCache(plan.Id)
+							}
+							require.NoError(t, db.Unscoped().Delete(&token).Error)
+							require.NoError(t, db.Unscoped().Delete(&user).Error)
+							require.NoError(t, db.Unscoped().Delete(&channel).Error)
+						})
+						c, _ := gin.CreateTestContext(httptest.NewRecorder())
+						c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+						info := &relaycommon.RelayInfo{
+							UserId: user.Id, TokenId: token.Id, TokenKey: token.Key, ForcePreConsume: true, RequestId: key,
+							UserSetting: dto.UserSetting{BillingPreference: preference}, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: channel.Id, UpstreamModelName: "gpt-4o"},
+							RelayMode: relayconstant.RelayModeChatCompletions, RelayFormat: types.RelayFormatOpenAI,
+							OriginModelName: "truncated-refund-test", UsingGroup: "default", UserGroup: "default",
+							StartTime: time.Now(), IsStream: true, DisablePing: true,
+							PriceData:             hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
+							TieredBillingSnapshot: &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: "p * 2 + c * 4", ExprHash: billingexpr.ExprHashString("p * 2 + c * 4"), QuotaPerUnit: common.QuotaPerUnit, GroupRatio: 1},
+						}
+						info.SetEstimatePromptTokens(100)
+						require.Nil(t, service.PreConsumeBilling(c, 5000, info))
+						require.True(t, info.Billing.NeedsRefund())
+						if sub.Id != 0 {
+							require.NoError(t, db.First(&sub, sub.Id).Error)
+							require.EqualValues(t, 5123, sub.AmountUsed)
+						}
+						body := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n" +
+							"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":10,\"total_tokens\":110}}\n\n"
+						var reader io.Reader = strings.NewReader(body)
+						if ending == "read_error" {
+							reader = io.MultiReader(reader, failedStreamReader{})
+						}
+						if ending == "downstream_cancel" {
+							ctx, cancel := context.WithCancel(c.Request.Context())
+							c.Request = c.Request.WithContext(ctx)
+							cancel()
+						}
+						finish := guardTextResponse(c)
+						resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(reader)}
+						usage, apiErr := openai.OaiStreamHandler(c, info, resp)
+						apiErr = finish(apiErr)
+						wantCharge := 0
+						if ending == "downstream_cancel" {
+							require.Nil(t, apiErr)
+							require.NotNil(t, usage)
+							require.Nil(t, service.PostTextConsumeQuota(c, info, usage, nil))
+							wantCharge = 120
+							assert.False(t, info.Billing.NeedsRefund())
+						} else {
+							require.NotNil(t, apiErr)
+							require.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
+							refunded := make(chan struct{}, 1)
+							require.NoError(t, db.Callback().Update().After("gorm:commit_or_rollback_transaction").Register("stream_refund", func(tx *gorm.DB) {
+								if tx.Statement.Table == "tokens" && tx.Error == nil {
+									select {
+									case refunded <- struct{}{}:
+									default:
+									}
+								}
+							}))
+							require.Same(t, apiErr, RefundFailedRequestBilling(c, info, apiErr))
+							RefundFailedRequestBilling(c, info, apiErr)
+							select {
+							case <-refunded:
+							case <-time.After(5 * time.Second):
+								t.Fatal("refund did not finish")
+							}
+							require.NoError(t, db.Callback().Update().Remove("stream_refund"))
+						}
+						require.NoError(t, db.First(&user, user.Id).Error)
+						require.NoError(t, db.First(&token, token.Id).Error)
+						assert.Equal(t, 2000000-wantCharge, token.RemainQuota)
+						assert.Equal(t, wantCharge, user.UsedQuota)
+						if sub.Id != 0 {
+							require.NoError(t, db.First(&sub, sub.Id).Error)
+							assert.EqualValues(t, 123+wantCharge, sub.AmountUsed)
+							assert.Equal(t, 2000000, user.Quota, "subscription must not charge the wallet")
+							var record model.SubscriptionPreConsumeRecord
+							require.NoError(t, db.Where("request_id = ?", info.RequestId).First(&record).Error)
+							if wantCharge == 0 {
+								assert.Equal(t, "refunded", record.Status)
+							} else {
+								assert.Equal(t, "settled", record.Status)
+							}
+						} else {
+							assert.Equal(t, 2000000-wantCharge, user.Quota)
+						}
+						if wantCharge == 0 {
+							var logs int64
+							require.NoError(t, db.Model(&model.Log{}).Where("user_id = ?", user.Id).Count(&logs).Error)
+							assert.Zero(t, logs)
+							assert.Zero(t, user.RequestCount)
+						}
+					})
+				}
 			}
-		}
-	}))
-	require.Same(t, apiErr, RefundFailedRequestBilling(c, info, apiErr))
-	select {
-	case <-refunded:
-	case <-time.After(5 * time.Second):
-		t.Fatal("refund did not finish")
+		})
 	}
-	require.NoError(t, db.Callback().Update().Remove(callback))
-
-	require.NoError(t, db.First(&user, user.Id).Error)
-	require.NoError(t, db.First(&token, token.Id).Error)
-	assert.Equal(t, 2000000, user.Quota)
-	assert.Equal(t, 2000000, token.RemainQuota)
-	assert.Zero(t, user.UsedQuota)
-	assert.Zero(t, user.RequestCount)
-	var logs int64
-	require.NoError(t, db.Model(&model.Log{}).Where("user_id = ?", user.Id).Count(&logs).Error)
-	assert.Zero(t, logs, "a refunded truncation must not produce a consume log")
 }
 
 // A truncated stream must fail before any terminal frame reaches the client: a
@@ -460,7 +512,7 @@ func TestTextResponseTruncatedStreamFailsBeforeTerminalFrame(t *testing.T) {
 
 			require.NotNil(t, apiErr)
 			assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
-			assert.Equal(t, types.ErrorCodeBadResponse, apiErr.GetErrorCode())
+			assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
 			assert.Nil(t, usage)
 
 			// The output the client already received is preserved, but no terminal
@@ -504,4 +556,123 @@ func TestTextResponseEstimatesDeliveredOutput(t *testing.T) {
 		assert.Equal(t, usage.PromptTokens+usage.CompletionTokens, usage.TotalTokens)
 		assert.Equal(t, http.StatusOK, recorder.Code)
 	}
+}
+
+func TestTextResponseProtocolCompletion(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 5
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	chatText := "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n"
+	chatStop := "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":3,\"total_tokens\":5}}\n\n"
+	responsesText := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n"
+	responsesDone := "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":2,\"output_tokens\":3,\"total_tokens\":5}}}\n\n"
+	for _, tc := range []struct {
+		name, body string
+		mode       int
+		format     types.RelayFormat
+		handler    func(*gin.Context, *relaycommon.RelayInfo, *http.Response) (*dto.Usage, *types.NewAPIError)
+		choices    int
+		incomplete bool
+	}{
+		{"chat finish reason without DONE", chatText + chatStop, relayconstant.RelayModeChatCompletions, types.RelayFormatOpenAI, openai.OaiStreamHandler, 1, false},
+		{"chat converted to responses without DONE", chatText + chatStop, relayconstant.RelayModeResponses, types.RelayFormatOpenAIResponses, openai.OaiChatToResponsesStreamHandler, 1, false},
+		{"tool finish converted to responses", "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{}\"}}]}}]}\n\n" + strings.ReplaceAll(chatStop, "\"stop\"", "\"tool_calls\""), relayconstant.RelayModeResponses, types.RelayFormatOpenAIResponses, openai.OaiChatToResponsesStreamHandler, 1, false},
+		{"unfinished second choice", chatText + "data: {\"choices\":[{\"index\":1,\"delta\":{\"content\":\"pending\"}}]}\n\n" + chatStop, relayconstant.RelayModeChatCompletions, types.RelayFormatOpenAI, openai.OaiStreamHandler, 2, true},
+		{"missing requested second choice", chatText + chatStop, relayconstant.RelayModeChatCompletions, types.RelayFormatOpenAI, openai.OaiStreamHandler, 2, true},
+		{"responses converted to chat without DONE", responsesText + responsesDone, relayconstant.RelayModeChatCompletions, types.RelayFormatOpenAI, openai.OaiResponsesToChatStreamHandler, 1, false},
+		{"responses bare DONE is insufficient", responsesText + "data: [DONE]\n\n", relayconstant.RelayModeResponses, types.RelayFormatOpenAIResponses, openai.OaiResponsesStreamHandler, 1, true},
+		{"foreign message_stop cannot complete chat", chatText + "data: {\"type\":\"message_stop\"}\n\n", relayconstant.RelayModeChatCompletions, types.RelayFormatOpenAI, openai.OaiStreamHandler, 1, true},
+		{"legitimate responses output limit", responsesText + "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"},\"usage\":{\"input_tokens\":2,\"output_tokens\":3,\"total_tokens\":5}}}\n\n", relayconstant.RelayModeResponses, types.RelayFormatOpenAIResponses, openai.OaiResponsesStreamHandler, 1, false},
+		{"gemini finish reason at EOF", "data: {\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"hello\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":2,\"candidatesTokenCount\":3,\"totalTokenCount\":5}}\n\n", relayconstant.RelayModeGemini, types.RelayFormatGemini, gemini.GeminiChatStreamHandler, 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			info := &relaycommon.RelayInfo{
+				RelayMode: tc.mode, RelayFormat: tc.format, IsStream: true, DisablePing: true,
+				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"},
+				Request:     &dto.GeneralOpenAIRequest{N: &tc.choices},
+			}
+			info.SetEstimatePromptTokens(2)
+			finish := guardTextResponse(c)
+			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(tc.body))}
+			usage, apiErr := tc.handler(c, info, resp)
+			apiErr = finish(apiErr)
+			if tc.incomplete {
+				require.NotNil(t, apiErr)
+				assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
+				assert.Equal(t, perfmetrics.OutcomeFailure, perfmetrics.ClassifyRelayOutcome(c.Request.Context(), info, apiErr))
+				return
+			}
+			require.Nil(t, apiErr)
+			require.NotNil(t, usage)
+			assert.Positive(t, usage.CompletionTokens)
+			assert.Equal(t, perfmetrics.OutcomeSuccess, perfmetrics.ClassifyRelayOutcome(c.Request.Context(), info, apiErr))
+		})
+	}
+}
+
+type failedStreamReader struct{ panicOnRead bool }
+
+func (r failedStreamReader) Read(_ []byte) (int, error) {
+	if r.panicOnRead {
+		panic("test upstream reader panic")
+	}
+	return 0, io.ErrUnexpectedEOF
+}
+
+func TestTextResponseStreamTransportFailures(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 1
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	body := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n" +
+		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"}}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":3,\"total_tokens\":5}}\n\n"
+	for _, reason := range []relaycommon.StreamEndReason{relaycommon.StreamEndReasonScannerErr, relaycommon.StreamEndReasonPanic, relaycommon.StreamEndReasonTimeout} {
+		t.Run(string(reason), func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			info := &relaycommon.RelayInfo{RelayMode: relayconstant.RelayModeChatCompletions, RelayFormat: types.RelayFormatOpenAI, IsStream: true, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"}}
+			info.SetEstimatePromptTokens(2)
+			var reader io.ReadCloser = io.NopCloser(io.MultiReader(strings.NewReader(body), failedStreamReader{panicOnRead: reason == relaycommon.StreamEndReasonPanic}))
+			if reason == relaycommon.StreamEndReasonTimeout {
+				pipe, writer := io.Pipe()
+				reader = pipe
+				go func() { _, _ = io.WriteString(writer, body) }()
+				t.Cleanup(func() { _ = writer.Close() })
+			}
+			finish := guardTextResponse(c)
+			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: reader}
+			usage, apiErr := openai.OaiStreamHandler(c, info, resp)
+			apiErr = finish(apiErr)
+			require.NotNil(t, apiErr)
+			assert.Nil(t, usage)
+			assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
+			assert.Equal(t, reason, info.StreamStatus.EndReason)
+			assert.Contains(t, recorder.Body.String(), "hello")
+			assert.NotContains(t, recorder.Body.String(), "[DONE]")
+			assert.True(t, types.IsSkipRetryError(apiErr), "partial output must never be replayed")
+			assert.Equal(t, perfmetrics.OutcomeFailure, perfmetrics.ClassifyRelayOutcome(c.Request.Context(), info, apiErr))
+		})
+	}
+}
+
+func TestTextResponseTruncatedMappingPreservesRetry(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 5
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	info := &relaycommon.RelayInfo{RelayMode: relayconstant.RelayModeResponses, RelayFormat: types.RelayFormatOpenAIResponses, IsStream: true, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"}}
+	finish := guardTextResponse(c)
+	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.created\",\"response\":{\"id\":\"failed-attempt\"}}\n\n"))}
+	_, apiErr := openai.OaiResponsesStreamHandler(c, info, resp)
+	require.NotNil(t, apiErr)
+	service.ResetStatusCode(apiErr, "{\"502\":200}")
+	apiErr = finish(apiErr)
+	assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
+	assert.False(t, c.Writer.Written())
+	assert.Empty(t, recorder.Body.String())
+	assert.Equal(t, "retry", service.DecideRelayRetry(c, apiErr, 2).Action)
 }

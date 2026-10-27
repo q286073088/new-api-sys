@@ -64,8 +64,7 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 	}
 	defer service.CloseResponseBodyGracefully(resp)
 
-	info.StreamStatus = relaycommon.NewStreamStatus()
-	info.StreamStatus.RequireTerminal()
+	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal(types.RelayFormatOpenAIResponses)
 	accumulator := relayconvert.NewResponsesBufferedAccumulator()
 	var finalResponse *dto.OpenAIResponsesResponse
 	var streamErr *types.NewAPIError
@@ -81,7 +80,7 @@ func OaiResponsesToChatBufferedStreamHandler(c *gin.Context, info *relaycommon.R
 		data = strings.TrimSpace(data)
 		if data == "" || data == "[DONE]" {
 			if data == "[DONE]" {
-				info.StreamStatus.SetTerminalEventSeen()
+				info.StreamStatus.ObserveDone()
 				break
 			}
 			continue
@@ -262,7 +261,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	}
 
 	// 必须在扫描开始前声明，提前断流才能被判为不完整。
-	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal()
+	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal(types.RelayFormatOpenAIResponses)
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		if streamErr != nil {
 			sr.Stop(streamErr)
@@ -292,6 +291,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 			return
 		}
 
+		service.ObserveResponsesOutcome(info, &streamResp)
 		results, err := service.ConvertStreamResponseChunk(c, info, state, &streamResp)
 		if err != nil {
 			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
@@ -310,7 +310,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		return nil, streamErr
 	}
 	// 断流检查必须早于终止事件，客户端不能先收到正常结束再收到错误。
-	if truncated := service.TruncatedStreamError(info); truncated != nil {
+	if truncated := service.StreamResponseError(info); truncated != nil {
 		return nil, truncated
 	}
 

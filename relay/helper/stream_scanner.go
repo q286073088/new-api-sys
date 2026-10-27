@@ -97,13 +97,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		return
 	}
 
-	// 无条件新建 StreamStatus，但保留调用方在扫描前声明的协议终态要求：
-	// 声明必须早于扫描，否则提前断流无法被判为不完整。
-	requireTerminal := info.StreamStatus.RequiresTerminal()
-	info.StreamStatus = relaycommon.NewStreamStatus()
-	if requireTerminal {
-		info.StreamStatus.RequireTerminal()
-	}
+	info.StreamStatus = info.StreamStatus.NewAttempt()
 	streamStartedAt := time.Now()
 	var firstDataAt, lastReadAt time.Time
 	var upstreamReadError error
@@ -331,7 +325,6 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				case "response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled", "response.canceled", "message_stop":
 					eventType = event.Type
 					terminalEventSeen = true
-					info.StreamStatus.SetTerminalEventSeen()
 				}
 				for _, usage := range []json.RawMessage{event.Usage, event.UsageMetadata, event.Response.Usage, event.Message.Usage} {
 					if value := strings.TrimSpace(string(usage)); value != "" && value != "null" {
@@ -342,7 +335,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			if strings.HasPrefix(data, "[DONE]") {
 				eventType = "[DONE]"
 				terminalEventSeen = true
-				info.StreamStatus.SetTerminalEventSeen()
+				info.StreamStatus.ObserveDone()
 			}
 			if len(recentEvents) == 8 {
 				recentEvents = recentEvents[1:]
@@ -377,9 +370,9 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				// not evidence of a separate upstream failure.
 				if ctx.Err() == nil && c.Request.Context().Err() == nil {
 					upstreamReadError = err
+					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, err)
 				}
 				logger.LogError(c, "scanner error: "+err.Error())
-				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, err)
 			}
 		}
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonEOF, nil)

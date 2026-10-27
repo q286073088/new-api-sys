@@ -174,7 +174,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	responseText := strings.Builder{}
 
 	// 必须在扫描开始前声明，提前断流才能被判为不完整。
-	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal()
+	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal(types.RelayFormatGemini)
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		var geminiResponse dto.GeminiChatResponse
 		if err := common.UnmarshalJsonStr(data, &geminiResponse); err != nil {
@@ -188,15 +188,20 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			common.SetContextKey(c, constant.ContextKeyAdminRejectReason, fmt.Sprintf("gemini_block_reason=%s", *geminiResponse.PromptFeedback.BlockReason))
 		}
 		info.ObserveResponseModel(gjson.Get(data, "modelVersion").Str)
+		expected := 1
+		if request, ok := info.Request.(*dto.GeminiChatRequest); ok && request.GenerationConfig.CandidateCount != nil {
+			expected = max(expected, *request.GenerationConfig.CandidateCount)
+		}
 		for _, candidate := range geminiResponse.Candidates {
-			if candidate.FinishReason == nil || *candidate.FinishReason == "" || *candidate.FinishReason == "FINISH_REASON_UNSPECIFIED" {
+			finished := candidate.FinishReason != nil && *candidate.FinishReason != "" && *candidate.FinishReason != "FINISH_REASON_UNSPECIFIED"
+			info.StreamStatus.ObserveChoice(int(candidate.Index), finished, expected)
+			if !finished {
 				continue
 			}
 			switch *candidate.FinishReason {
 			case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
 				info.PerformanceBusinessRejection = true
 			}
-			info.StreamStatus.MarkCompleted()
 		}
 
 		markGeminiGoogleSearchCall(c, &geminiResponse)
@@ -233,7 +238,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	})
 
 	// 断流检查必须早于 final chunk，客户端不能先收到正常结束再收到错误。
-	if truncated := service.TruncatedStreamError(info); truncated != nil {
+	if truncated := service.StreamResponseError(info); truncated != nil {
 		return nil, truncated
 	}
 

@@ -36,6 +36,7 @@ func TestObserveStreamChoicesDedupesFunctionCallNames(t *testing.T) {
 	assert.Empty(t, info.StreamStatus.ResponseOutcome(), "tool call deltas carry no finish reason")
 
 	observeStreamChoices(info, `{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`, seen, &names)
+	info.StreamStatus.FinalizeProtocolOutcome()
 	assert.Equal(t, "completed", info.StreamStatus.ResponseOutcome())
 	assert.False(t, info.PerformanceBusinessRejection)
 

@@ -152,7 +152,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var streamFunctionCallNames []string
 
 	// 必须在扫描开始前声明，提前断流才能被判为不完整。
-	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal()
+	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal(types.RelayFormatOpenAI)
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		if lastStreamData != "" {
 			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
@@ -175,7 +175,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	})
 
 	// 断流检查必须早于任何结束帧：客户端不能先收到 [DONE] 再收到错误。
-	if truncated := service.TruncatedStreamError(info); truncated != nil {
+	if truncated := service.StreamResponseError(info); truncated != nil {
 		return nil, truncated
 	}
 
@@ -246,13 +246,8 @@ func observeStreamChoices(info *relaycommon.RelayInfo, data string, seen map[str
 	if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
 		return
 	}
+	service.ObserveChatStreamOutcome(info, &streamResponse)
 	for _, choice := range streamResponse.Choices {
-		if choice.FinishReason != nil && *choice.FinishReason != "" {
-			if *choice.FinishReason == constant.FinishReasonContentFilter {
-				info.PerformanceBusinessRejection = true
-			}
-			info.StreamStatus.MarkCompleted()
-		}
 		for i, tc := range choice.Delta.ToolCalls {
 			name := strings.TrimSpace(tc.Function.Name)
 			if name == "" {

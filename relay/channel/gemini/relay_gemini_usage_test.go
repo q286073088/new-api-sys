@@ -83,6 +83,7 @@ func TestGeminiChatStreamHandlerClaudeFirstFrameUsesUpstreamUsage(t *testing.T) 
 
 	chunkData, err := common.Marshal(dto.GeminiChatResponse{
 		Candidates: []dto.GeminiChatCandidate{{
+			FinishReason: common.GetPointer("STOP"),
 			Content: dto.GeminiChatContent{
 				Role:  "model",
 				Parts: []dto.GeminiPart{{Text: "hello"}},
@@ -230,6 +231,7 @@ func TestGeminiStreamHandlerCompletionTokensExcludeToolUsePromptTokens(t *testin
 		},
 	}
 
+	chunk.Candidates[0].FinishReason = common.GetPointer("STOP")
 	chunkData, err := common.Marshal(chunk)
 	require.NoError(t, err)
 
@@ -389,6 +391,7 @@ func TestGeminiStreamHandlerUsesEstimatedPromptTokensWhenUsagePromptMissing(t *t
 		},
 	}
 
+	chunk.Candidates[0].FinishReason = common.GetPointer("STOP")
 	chunkData, err := common.Marshal(chunk)
 	require.NoError(t, err)
 
@@ -530,6 +533,7 @@ func TestGeminiStreamHandlerPromptOnlyUsageMetadataEstimatesCompletionTokens(t *
 		},
 	}
 
+	chunk.Candidates[0].FinishReason = common.GetPointer("STOP")
 	chunkData, err := common.Marshal(chunk)
 	require.NoError(t, err)
 
@@ -620,7 +624,7 @@ func TestGeminiStreamHandlerEmptyUsageMetadataBuildsEstimatedBillingUsage(t *tes
 	}
 	info.SetEstimatePromptTokens(20)
 
-	streamBody := []byte("data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"partial\"}]}}],\"usageMetadata\":{}}\n" + "data: [DONE]\n")
+	streamBody := []byte("data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"partial\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{}}\n" + "data: [DONE]\n")
 	resp := &http.Response{
 		Body: io.NopCloser(bytes.NewReader(streamBody)),
 	}

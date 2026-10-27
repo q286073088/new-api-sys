@@ -391,21 +391,27 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 
 const ErrorCodeEmptyResponse types.ErrorCode = "empty_response"
 
-// TruncatedStreamError rejects a stream whose upstream closed the connection
-// before sending the terminal event its protocol always sends. The client
-// already received a partial body, so this must surface as an error frame rather
-// than a successful response: returning an error also skips settlement, which
-// lets the common failure policy refund the reservation.
-func TruncatedStreamError(info *relaycommon.RelayInfo) *types.NewAPIError {
-	if info == nil || info.StreamStatus == nil || !info.StreamStatus.ProtocolIncomplete() {
+const ErrorCodeStreamIncomplete types.ErrorCode = "stream_incomplete"
+
+// StreamResponseError separates upstream transport/protocol failure from a
+// downstream cancellation. Returning an error prevents a success terminal and
+// settlement; the existing response guard and billing policy own retry/refund.
+func StreamResponseError(info *relaycommon.RelayInfo) *types.NewAPIError {
+	if info == nil || info.StreamStatus == nil {
 		return nil
 	}
-	// Retryability is left to the text response guard, which knows whether any
-	// output already reached the client: a committed body cannot be retried,
-	// while a stream that failed before its first token still can.
+	status := info.StreamStatus
+	if status.EndReason == relaycommon.StreamEndReasonClientGone || status.EndReason == relaycommon.StreamEndReasonPingFail ||
+		(status.Diagnostics != nil && status.Diagnostics.DrainedAfterClientGone) {
+		return nil
+	}
+	failure, _ := status.TransportFailure()
+	if failure == relaycommon.StreamEndReasonNone && !status.ProtocolIncomplete() {
+		return nil
+	}
 	return types.NewOpenAIError(
-		fmt.Errorf("上游响应在完成前中断，本次未扣费"),
-		types.ErrorCodeBadResponse,
+		fmt.Errorf("上游响应在完成前中断"),
+		ErrorCodeStreamIncomplete,
 		http.StatusBadGateway,
 	)
 }
@@ -414,7 +420,7 @@ func TruncatedStreamError(info *relaycommon.RelayInfo) *types.NewAPIError {
 // Embeddings, moderation, image/audio endpoints and standalone search are not
 // text generations. Completed image tools remain valid non-text output.
 func ValidateTextOutput(ctx *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage) *types.NewAPIError {
-	if err := TruncatedStreamError(info); err != nil {
+	if err := StreamResponseError(info); err != nil {
 		return err
 	}
 	generation := false

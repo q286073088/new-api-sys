@@ -56,7 +56,7 @@ func ClassifyRelayOutcome(ctx context.Context, info *relaycommon.RelayInfo, apiE
 			return OutcomeFailure
 		}
 	}
-	if stream.HasErrors || deadlineExceeded {
+	if stream.HasErrors || deadlineExceeded || stream.FailureReason != relaycommon.StreamEndReasonNone {
 		return OutcomeFailure
 	}
 	switch stream.EndReason {
