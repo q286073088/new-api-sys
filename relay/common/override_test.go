@@ -760,6 +760,67 @@ func TestApplyParamOverrideConditionInvert(t *testing.T) {
 	assertJSONEqual(t, `{"model":"gpt-4","temperature":0.7}`, string(out))
 }
 
+func TestApplyParamOverrideConditionTypeMismatchDoesNotFailRequest(t *testing.T) {
+	// tool_choice 是对象，但条件里写的是字符串 "required"。
+	// 类型不匹配应当视为条件不命中，而不是让整个请求 500。
+	input := []byte(`{"model":"deepseek-v4.1-flash","tool_choice":{"type":"function","function":{"name":"get_weather"}}}`)
+	override := map[string]any{
+		"operations": []any{
+			map[string]any{
+				"path": "tool_choice",
+				"mode": "delete",
+				"conditions": []any{
+					map[string]any{
+						"path":  "tool_choice",
+						"mode":  "full",
+						"value": "required",
+					},
+				},
+			},
+			map[string]any{
+				"path": "tool_choice",
+				"mode": "delete",
+				"conditions": []any{
+					map[string]any{
+						"path":  "tool_choice.type",
+						"mode":  "full",
+						"value": "function",
+					},
+				},
+			},
+		},
+	}
+
+	out, err := ApplyParamOverride(input, override, nil)
+	require.NoError(t, err, "type mismatch in condition must not fail the request")
+	// 第一个条件不命中；第二个命中，所以 tool_choice 被删除。
+	assertJSONEqual(t, `{"model":"deepseek-v4.1-flash"}`, string(out))
+}
+
+func TestApplyParamOverrideNumericConditionOnNonNumberDoesNotFailRequest(t *testing.T) {
+	input := []byte(`{"model":"gpt-4","temperature":"hot"}`)
+	override := map[string]any{
+		"operations": []any{
+			map[string]any{
+				"path":  "model",
+				"mode":  "set",
+				"value": "gpt-4o",
+				"conditions": []any{
+					map[string]any{
+						"path":  "temperature",
+						"mode":  "gt",
+						"value": 0.5,
+					},
+				},
+			},
+		},
+	}
+
+	out, err := ApplyParamOverride(input, override, nil)
+	require.NoError(t, err, "numeric condition on non-number must not fail the request")
+	assertJSONEqual(t, `{"model":"gpt-4","temperature":"hot"}`, string(out))
+}
+
 func TestApplyParamOverrideConditionPassMissingKey(t *testing.T) {
 	input := []byte(`{"temperature":0.7}`)
 	override := map[string]any{

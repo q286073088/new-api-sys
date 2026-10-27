@@ -745,9 +745,10 @@ func compareEqual(jsonValue, targetValue gjson.Result) (bool, error) {
 		return jsonValue.Bool() == targetValue.Bool(), nil
 	}
 
-	// 如果类型不同，报错
+	// 条件只判断是否命中：类型不同即不命中，不能让整个请求失败。
+	// 例如 tool_choice 是对象，而条件里写的是字符串 "required"。
 	if jsonValue.Type != targetValue.Type {
-		return false, fmt.Errorf("compare for different types, got %v and %v", jsonValue.Type, targetValue.Type)
+		return false, nil
 	}
 
 	switch jsonValue.Type {
@@ -763,9 +764,9 @@ func compareEqual(jsonValue, targetValue gjson.Result) (bool, error) {
 }
 
 func compareNumeric(jsonValue, targetValue gjson.Result, operator string) (bool, error) {
-	// 只有数字类型才支持数值比较
+	// 只有数字类型才支持数值比较；非数字视为条件不命中，而不是请求错误。
 	if jsonValue.Type != gjson.Number || targetValue.Type != gjson.Number {
-		return false, fmt.Errorf("numeric comparison requires both values to be numbers, got %v and %v", jsonValue.Type, targetValue.Type)
+		return false, nil
 	}
 
 	jsonNum := jsonValue.Num
