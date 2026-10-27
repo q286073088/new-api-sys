@@ -173,6 +173,8 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	var accumulatedUsageMetadata *dto.GeminiUsageMetadata
 	responseText := strings.Builder{}
 
+	// 必须在扫描开始前声明，提前断流才能被判为不完整。
+	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal()
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		var geminiResponse dto.GeminiChatResponse
 		if err := common.UnmarshalJsonStr(data, &geminiResponse); err != nil {
@@ -229,7 +231,11 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			sr.Stop(streamErr)
 		}
 	})
-	info.StreamStatus.RequireTerminal()
+
+	// 断流检查必须早于 final chunk，客户端不能先收到正常结束再收到错误。
+	if truncated := service.TruncatedStreamError(info); truncated != nil {
+		return nil, truncated
+	}
 
 	if !hasBillableUsageMetadata {
 		if info.ReceivedResponseCount > 0 {

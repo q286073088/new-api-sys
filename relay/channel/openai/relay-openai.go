@@ -151,6 +151,8 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	seenStreamToolCalls := make(map[string]struct{})
 	var streamFunctionCallNames []string
 
+	// 必须在扫描开始前声明，提前断流才能被判为不完整。
+	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal()
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
 		if lastStreamData != "" {
 			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
@@ -172,7 +174,10 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		}
 	})
 
-	info.StreamStatus.RequireTerminal()
+	// 断流检查必须早于任何结束帧：客户端不能先收到 [DONE] 再收到错误。
+	if truncated := service.TruncatedStreamError(info); truncated != nil {
+		return nil, truncated
+	}
 
 	// 处理最后的响应
 	shouldSendLastResp := true

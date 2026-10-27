@@ -33,6 +33,10 @@ const (
 	ResponseOutcomeCancelled  ResponseOutcome = "cancelled"
 )
 
+// IncompleteReasonMissingTerminal marks a stream whose upstream closed the
+// connection before sending the terminal event its protocol always sends.
+const IncompleteReasonMissingTerminal = "missing_terminal_event"
+
 const maxStreamErrorEntries = 20
 
 type StreamErrorEntry struct {
@@ -95,6 +99,7 @@ type StreamStatus struct {
 	errorStatus      int
 	incompleteReason string
 	expectsTerminal  bool
+	terminalSeen     bool
 }
 
 // StreamOutcome holds classification facts only; upstream messages never
@@ -112,6 +117,12 @@ type StreamOutcome struct {
 
 func NewStreamStatus() *StreamStatus {
 	return &StreamStatus{}
+}
+
+// NewStreamStatusRequiringTerminal creates the status for a protocol whose
+// streams always end with an explicit terminal event.
+func NewStreamStatusRequiringTerminal() *StreamStatus {
+	return &StreamStatus{expectsTerminal: true}
 }
 
 func (s *StreamStatus) SetEndReason(reason StreamEndReason, err error) {
@@ -148,6 +159,29 @@ func (s *StreamStatus) RequireTerminal() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expectsTerminal = true
+}
+
+// RequiresTerminal reports the declaration made by RequireTerminal. adaptors
+// check it because StreamScannerHandler replaces the published status object.
+func (s *StreamStatus) RequiresTerminal() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.expectsTerminal
+}
+
+// SetTerminalEventSeen records that the protocol terminal event arrived, as
+// recognised from raw wire data. Adaptors only parse what they convert, so the
+// scanner reports this and completion never depends on adaptor coverage.
+func (s *StreamStatus) SetTerminalEventSeen() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.terminalSeen = true
 }
 
 // MarkCompleted, MarkIncomplete and MarkCancelled keep the first terminal seen;
@@ -246,13 +280,76 @@ func (s *StreamStatus) TotalErrorCount() int {
 	return s.ErrorCount
 }
 
+// IsNormalEnd reports a clean end. A protocol that always sends a terminal event
+// only ends cleanly at EOF when it actually reached one.
 func (s *StreamStatus) IsNormalEnd() bool {
 	if s == nil {
 		return true
 	}
-	return s.EndReason == StreamEndReasonDone ||
-		s.EndReason == StreamEndReasonEOF ||
-		s.EndReason == StreamEndReasonHandlerStop
+	switch s.EndReason {
+	case StreamEndReasonDone, StreamEndReasonHandlerStop:
+		return true
+	case StreamEndReasonEOF:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return !s.protocolIncompleteLocked()
+	}
+	return false
+}
+
+// FinalizeProtocolOutcome records what the transport alone cannot say: a
+// protocol that always ends with an explicit terminal event did not finish when
+// upstream closed the connection first. Call it once every stream worker has
+// stopped, so parsed events have had their chance to mark a terminal outcome.
+func (s *StreamStatus) FinalizeProtocolOutcome() {
+	if s == nil || !s.ProtocolIncomplete() {
+		return
+	}
+	s.MarkIncomplete(IncompleteReasonMissingTerminal)
+}
+
+// ProtocolIncomplete reports a stream that never reached the terminal event its
+// protocol always sends, so the client only received a truncated response.
+func (s *StreamStatus) ProtocolIncomplete() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.protocolIncompleteLocked()
+}
+
+// protocolIncompleteLocked keeps the rule in one place for IsNormalEnd and
+// ProtocolIncomplete. Legitimate incomplete reasons (output limit, content
+// filter) are produced by the adaptor itself and stay valid.
+func (s *StreamStatus) protocolIncompleteLocked() bool {
+	if !s.expectsTerminal {
+		return false
+	}
+	switch s.response {
+	case ResponseOutcomeCompleted, ResponseOutcomeFailed, ResponseOutcomeCancelled:
+		return false
+	case ResponseOutcomeIncomplete:
+		return s.incompleteReason == IncompleteReasonMissingTerminal
+	}
+	// A transport end could still be clean: every handler that owns a stream runs
+	// the scanner, and each one reports the terminal event it saw on the wire.
+	switch s.EndReason {
+	case StreamEndReasonEOF, StreamEndReasonNone:
+		return !s.terminalSeen
+	}
+	// timeout, panic, scanner errors and client disconnects already fail alone.
+	return false
+}
+
+// IncompleteReason reports why a protocol announced an incomplete response.
+func (s *StreamStatus) IncompleteReason() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.incompleteReason
 }
 
 func (s *StreamStatus) Summary() string {

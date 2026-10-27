@@ -157,6 +157,126 @@ func TestStreamStatus_IsNormalEnd_NilSafe(t *testing.T) {
 	assert.True(t, s.IsNormalEnd())
 }
 
+func TestStreamStatus_ProtocolIncompleteRequiresTerminalEvent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		prepare      func(*StreamStatus)
+		normal       bool
+		incomplete   bool
+		wantFinalize bool
+	}{
+		{
+			name:    "protocol without a terminal contract ends at EOF normally",
+			prepare: func(s *StreamStatus) { s.SetEndReason(StreamEndReasonEOF, nil) },
+			normal:  true,
+		},
+		{
+			name: "contract without terminal event is truncated",
+			prepare: func(s *StreamStatus) {
+				s.RequireTerminal()
+				s.SetEndReason(StreamEndReasonEOF, nil)
+			},
+			incomplete:   true,
+			wantFinalize: true,
+		},
+		{
+			name: "contract with terminal event seen is complete",
+			prepare: func(s *StreamStatus) {
+				s.RequireTerminal()
+				s.SetTerminalEventSeen()
+				s.MarkCompleted()
+				s.SetEndReason(StreamEndReasonEOF, nil)
+			},
+			normal: true,
+		},
+		{
+			// Compatibility gateways may omit [DONE] while still sending the last
+			// chunk with a finish reason; only the terminal event proves the end.
+			name: "contract with terminal event but no completion mark is not truncated",
+			prepare: func(s *StreamStatus) {
+				s.RequireTerminal()
+				s.SetTerminalEventSeen()
+				s.SetEndReason(StreamEndReasonEOF, nil)
+			},
+			normal: true,
+		},
+		{
+			name: "explicit upstream failure is not a truncation",
+			prepare: func(s *StreamStatus) {
+				s.RequireTerminal()
+				s.MarkFailed("server_error", "server_error", 500)
+				s.SetEndReason(StreamEndReasonEOF, nil)
+			},
+			normal: true,
+		},
+		{
+			name: "legitimate output limit stays a valid incomplete response",
+			prepare: func(s *StreamStatus) {
+				s.RequireTerminal()
+				s.MarkIncomplete("max_output_tokens")
+				s.SetEndReason(StreamEndReasonEOF, nil)
+			},
+			normal: true,
+		},
+		{
+			name: "timeout is handled by its own end reason",
+			prepare: func(s *StreamStatus) {
+				s.RequireTerminal()
+				s.SetEndReason(StreamEndReasonTimeout, nil)
+			},
+		},
+		{
+			name: "client gone is handled by its own end reason",
+			prepare: func(s *StreamStatus) {
+				s.RequireTerminal()
+				s.SetEndReason(StreamEndReasonClientGone, nil)
+			},
+		},
+		{
+			name: "done never needs a terminal event",
+			prepare: func(s *StreamStatus) {
+				s.RequireTerminal()
+				s.SetEndReason(StreamEndReasonDone, nil)
+			},
+			normal: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewStreamStatus()
+			tc.prepare(s)
+			assert.Equal(t, tc.normal, s.IsNormalEnd())
+			assert.Equal(t, tc.incomplete, s.ProtocolIncomplete())
+
+			s.FinalizeProtocolOutcome()
+			if tc.wantFinalize {
+				assert.Equal(t, IncompleteReasonMissingTerminal, s.IncompleteReason())
+				assert.True(t, s.ProtocolIncomplete())
+				assert.False(t, s.IsNormalEnd())
+				assert.Equal(t, string(ResponseOutcomeIncomplete), s.ResponseOutcome())
+			} else {
+				// An adaptor-provided reason (output limit, content filter) is never
+				// overwritten by the transport-level verdict.
+				assert.NotEqual(t, IncompleteReasonMissingTerminal, s.IncompleteReason())
+			}
+		})
+	}
+}
+
+func TestStreamStatus_RequiresTerminalSurvivesScannerReset(t *testing.T) {
+	t.Parallel()
+	s := NewStreamStatusRequiringTerminal()
+	assert.True(t, s.RequiresTerminal())
+
+	fresh := NewStreamStatus()
+	assert.False(t, fresh.RequiresTerminal())
+
+	var nilStatus *StreamStatus
+	assert.False(t, nilStatus.RequiresTerminal())
+	assert.False(t, nilStatus.ProtocolIncomplete())
+	nilStatus.FinalizeProtocolOutcome()
+}
+
 func TestStreamStatus_Summary(t *testing.T) {
 	t.Parallel()
 

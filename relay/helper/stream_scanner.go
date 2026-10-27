@@ -97,8 +97,13 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		return
 	}
 
-	// 无条件新建 StreamStatus
+	// 无条件新建 StreamStatus，但保留调用方在扫描前声明的协议终态要求：
+	// 声明必须早于扫描，否则提前断流无法被判为不完整。
+	requireTerminal := info.StreamStatus.RequiresTerminal()
 	info.StreamStatus = relaycommon.NewStreamStatus()
+	if requireTerminal {
+		info.StreamStatus.RequireTerminal()
+	}
 	streamStartedAt := time.Now()
 	var firstDataAt, lastReadAt time.Time
 	var upstreamReadError error
@@ -323,9 +328,10 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				switch event.Type {
 				case "response.created", "response.in_progress", "response.output_item.added", "response.output_item.done", "response.content_part.added", "response.content_part.done", "response.output_text.delta", "response.output_text.done", "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done", "message_start", "message_delta", "content_block_start", "content_block_delta", "content_block_stop", "ping", "error":
 					eventType = event.Type
-				case "response.completed", "response.incomplete", "response.failed", "message_stop":
+				case "response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled", "response.canceled", "message_stop":
 					eventType = event.Type
 					terminalEventSeen = true
+					info.StreamStatus.SetTerminalEventSeen()
 				}
 				for _, usage := range []json.RawMessage{event.Usage, event.UsageMetadata, event.Response.Usage, event.Message.Usage} {
 					if value := strings.TrimSpace(string(usage)); value != "" && value != "null" {
@@ -336,6 +342,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			if strings.HasPrefix(data, "[DONE]") {
 				eventType = "[DONE]"
 				terminalEventSeen = true
+				info.StreamStatus.SetTerminalEventSeen()
 			}
 			if len(recentEvents) == 8 {
 				recentEvents = recentEvents[1:]
@@ -407,6 +414,8 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 
 	streamEndedAt := time.Now()
 	cleanup()
+	// 传输层结束不等于协议结束：所有 worker 停止后再判定是否缺少终止事件。
+	info.StreamStatus.FinalizeProtocolOutcome()
 	info.StreamStatus.Diagnostics = &relaycommon.StreamDiagnostics{
 		ClientGoneAt:             clientGoneAt,
 		DrainStartedAt:           drainStartedAt,
