@@ -1,7 +1,10 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -96,4 +99,65 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		useTimeSeconds := int(time.Since(startTime).Seconds())
 		model.RecordErrorLog(c, userId, channelError.ChannelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 	}
+}
+
+// RecordBillingFailure records a final local failure before any channel attempt.
+// Billing retries call this only after exhaustion; a recovered retry writes no row.
+func RecordBillingFailure(c *gin.Context, info *relaycommon.RelayInfo, apiErr *types.NewAPIError) {
+	if c == nil || apiErr == nil || !types.IsRecordErrorLog(apiErr) || apiErr.GetErrorCode() == types.ErrorCodeInsufficientUserQuota || errors.Is(apiErr, context.Canceled) {
+		return
+	}
+	if c.Request != nil && errors.Is(c.Request.Context().Err(), context.Canceled) {
+		return
+	}
+	if apiErr.GetErrorCode() == types.ErrorCodePreConsumeTokenQuotaFailed && apiErr.StatusCode == http.StatusForbidden {
+		return
+	}
+	if c.GetBool("billing_failure_recorded") {
+		return
+	}
+	c.Set("billing_failure_recorded", true)
+
+	start := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime)
+	if start.IsZero() && info != nil {
+		start = info.StartTime
+	}
+	if start.IsZero() {
+		start = time.Now()
+	}
+	elapsed := max(time.Duration(0), time.Since(start))
+	failure := map[string]any{"stage": "prepare_request_billing", "elapsed_ms": elapsed.Milliseconds()}
+	if value, ok := c.Get("billing_failure"); ok {
+		if metadata, ok := value.(map[string]any); ok {
+			// Never copy causes, SQL, credentials or arbitrary diagnostic fields.
+			for _, key := range []string{"stage", "attempts", "error_kind", "compensation"} {
+				if value, ok := metadata[key]; ok {
+					failure[key] = value
+				}
+			}
+		}
+	}
+	state := RequestPolicy(c)
+	state.AddEvent(PolicyEvent{Status: apiErr.StatusCode, ErrorCode: string(apiErr.GetErrorCode()), ErrorSource: "local", Decision: PolicyDecision{Action: "stop", Reason: "billing_failure", Source: "local"}, Health: "unchanged"})
+	state.FinalLogged = true
+	// Emit safe request-correlated diagnostics before attempting persistence.
+	if detail, err := common.Marshal(failure); err == nil {
+		logger.LogError(c, fmt.Sprintf("billing failure (channel #0, status code: %d, error code: %s): %s", apiErr.StatusCode, apiErr.GetErrorCode(), detail))
+	}
+	if !constant.ErrorLogEnabled {
+		return
+	}
+
+	other := model.NewLogOther()
+	if c.Request != nil && c.Request.URL != nil {
+		other.SetPublic("request_path", c.Request.URL.Path)
+	}
+	other.SetPublic("error_source", "local")
+	other.SetPublic("error_type", apiErr.GetErrorType())
+	other.SetPublic("error_code", apiErr.GetErrorCode())
+	other.SetPublic("status_code", apiErr.StatusCode)
+	other.SetAdmin("billing_failure", failure)
+	AppendRelayLogAdminInfo(c, info, other)
+	AppendTaskPluginContextAuditInfo(c, other)
+	model.RecordErrorLog(c, c.GetInt("id"), 0, c.GetString("original_model"), c.GetString("token_name"), "Request billing preparation failed", c.GetInt("token_id"), int(elapsed/time.Second), common.GetContextKeyBool(c, constant.ContextKeyIsStream), c.GetString("group"), other)
 }

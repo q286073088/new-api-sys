@@ -3,8 +3,12 @@ package model
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"hash/fnv"
+	"io"
+	"net"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -279,4 +283,31 @@ func probeSubscriptionLock(pool *sql.DB, connectionID uint64, requestID, operati
 	if data, marshalErr := common.Marshal(event); marshalErr == nil {
 		common.SysLog("billing_lock_wait " + string(data))
 	}
+}
+
+// IsTemporaryBillingError classifies infrastructure failures without treating
+// quota, schema and ownership errors as a reason to retry.
+func IsTemporaryBillingError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var networkError net.Error
+	if errors.As(err, &networkError) {
+		return true
+	}
+	var mysqlError *mysql.MySQLError
+	if errors.As(err, &mysqlError) {
+		switch mysqlError.Number {
+		case 1040, 1053, 1205, 1213, 2006, 2013:
+			return true
+		}
+	}
+	var postgresError *pgconn.PgError
+	if errors.As(err, &postgresError) {
+		return strings.HasPrefix(postgresError.Code, "08") || postgresError.Code == "40P01" || postgresError.Code == "40001" || postgresError.Code == "53300" || postgresError.Code == "57P01"
+	}
+	return false
 }

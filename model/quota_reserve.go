@@ -101,7 +101,11 @@ func cacheApplyUserQuotaDelta(userID int, delta int64) (cacheQuotaResult, int64,
 }
 
 func cacheTryReserveTokenQuota(id int, key string, amount int64) (cacheQuotaResult, error) {
-	result, err := common.RDB.Eval(context.Background(), tokenQuotaReserveScript,
+	return cacheTryReserveTokenQuotaContext(context.Background(), id, key, amount)
+}
+
+func cacheTryReserveTokenQuotaContext(ctx context.Context, id int, key string, amount int64) (cacheQuotaResult, error) {
+	result, err := common.RDB.Eval(ctx, tokenQuotaReserveScript,
 		[]string{getTokenCacheKey(key)}, amount, id, common.GetTimestamp()).Int()
 	return quotaResultFromLua(result, err)
 }
@@ -130,11 +134,18 @@ func persistUserQuotaDelta(id int, delta int) error {
 }
 
 func persistTokenQuotaDelta(id int, delta int) error {
+	return persistTokenQuotaDeltaContext(context.Background(), id, delta)
+}
+
+func persistTokenQuotaDeltaContext(ctx context.Context, id int, delta int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if common.BatchUpdateEnabled {
 		addNewRecord(BatchUpdateTypeTokenQuota, id, delta)
 		return nil
 	}
-	result := DB.Model(&Token{}).Where("id = ?", id).Updates(
+	result := DB.WithContext(ctx).Model(&Token{}).Where("id = ?", id).Updates(
 		map[string]any{
 			"remain_quota":  gorm.Expr("remain_quota + ?", delta),
 			"used_quota":    gorm.Expr("used_quota - ?", delta),
@@ -158,7 +169,11 @@ func reserveUserQuotaDB(id int, quota int) (bool, error) {
 }
 
 func reserveTokenQuotaDB(id int, quota int) (bool, error) {
-	result := DB.Model(&Token{}).
+	return reserveTokenQuotaDBContext(context.Background(), id, quota)
+}
+
+func reserveTokenQuotaDBContext(ctx context.Context, id int, quota int) (bool, error) {
+	result := DB.WithContext(ctx).Model(&Token{}).
 		Where("id = ? AND remain_quota >= ?", id, quota).
 		Updates(map[string]any{
 			"remain_quota":  gorm.Expr("remain_quota - ?", quota),
@@ -210,6 +225,15 @@ func TryReserveUserQuota(id int, quota int) (bool, error) {
 // TryReserveTokenQuota atomically checks and deducts a token quota. Unlimited
 // tokens skip the balance check but still update remain/used accounting.
 func TryReserveTokenQuota(id int, key string, quota int, unlimited bool) (bool, error) {
+	return TryReserveTokenQuotaContext(context.Background(), id, key, quota, unlimited)
+}
+
+// TryReserveTokenQuotaContext keeps database and Redis work inside the caller's
+// billing deadline. It never retries a quota mutation after a network failure.
+func TryReserveTokenQuotaContext(ctx context.Context, id int, key string, quota int, unlimited bool) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	if quota < 0 {
 		return false, errors.New("quota 不能为负数！")
 	}
@@ -217,28 +241,30 @@ func TryReserveTokenQuota(id int, key string, quota int, unlimited bool) (bool, 
 		return true, nil
 	}
 	if unlimited {
-		return true, DecreaseTokenQuota(id, key, quota)
+		return true, DecreaseTokenQuotaContext(ctx, id, key, quota)
 	}
 	if !common.RedisEnabled {
-		return reserveTokenQuotaDB(id, quota)
+		return reserveTokenQuotaDBContext(ctx, id, quota)
 	}
 
-	result, err := cacheTryReserveTokenQuota(id, key, int64(quota))
+	result, err := cacheTryReserveTokenQuotaContext(ctx, id, key, int64(quota))
 	if err == nil && result == cacheQuotaMiss {
-		if _, hydrateErr := GetTokenByKey(key, true); hydrateErr == nil {
-			result, err = cacheTryReserveTokenQuota(id, key, int64(quota))
+		var token Token
+		if hydrateErr := DB.WithContext(ctx).Where(commonKeyCol+" = ?", key).First(&token).Error; hydrateErr == nil {
+			_, _ = cacheInitToken(token)
+			result, err = cacheTryReserveTokenQuotaContext(ctx, id, key, int64(quota))
 		}
 	}
 	if err != nil || result == cacheQuotaMiss {
 		if err != nil {
 			common.SysLog("token quota cache reserve unavailable, falling back to database: " + err.Error())
 		}
-		return reserveTokenQuotaDB(id, quota)
+		return reserveTokenQuotaDBContext(ctx, id, quota)
 	}
 	if result == cacheQuotaInsufficient {
 		return false, nil
 	}
-	if err = persistTokenQuotaDelta(id, -quota); err != nil {
+	if err = persistTokenQuotaDeltaContext(ctx, id, -quota); err != nil {
 		compensated, compensateErr := cacheApplyTokenQuotaDelta(id, key, int64(quota))
 		if compensateErr != nil || compensated != cacheQuotaOK {
 			common.SysError(fmt.Sprintf("failed to compensate reserved token quota: result=%d error=%v", compensated, compensateErr))

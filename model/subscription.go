@@ -1451,15 +1451,27 @@ func PrepareUserSubscriptionPreConsumeContext(parent context.Context, requestId 
 	db := DB.WithContext(ctx)
 
 	var snapshots []subscriptionPreConsumeCandidate
-	if err := db.Table("(?) AS clock", db.Raw("SELECT "+dbTimestampExpression()+" AS now")).
-		Select("user_subscriptions.*, clock.now AS preconsume_now, ledger.id AS preconsume_record_id, subscription_plans.id AS preconsume_plan_id, subscription_plans.allowed_groups AS preconsume_plan_allowed_groups, subscription_plans.quota_reset_period AS preconsume_plan_reset_period, subscription_plans.quota_reset_custom_seconds AS preconsume_plan_reset_custom_secs").
-		Joins("LEFT JOIN subscription_pre_consume_records AS ledger ON ledger.request_id = ?", requestId).
-		Joins("LEFT JOIN user_subscriptions ON user_subscriptions.user_id = ? AND user_subscriptions.status = ? AND user_subscriptions.end_time > clock.now", userId, "active").
-		Joins("LEFT JOIN subscription_plans ON subscription_plans.id = user_subscriptions.plan_id").
-		Order("user_subscriptions.end_time asc, user_subscriptions.id asc").
-		Scan(&snapshots).Error; err != nil {
-		return nil, err
+	for attempt := 1; ; attempt++ {
+		snapshots = nil
+		err := db.Table("(?) AS clock", db.Raw("SELECT "+dbTimestampExpression()+" AS now")).
+			Select("user_subscriptions.*, clock.now AS preconsume_now, ledger.id AS preconsume_record_id, subscription_plans.id AS preconsume_plan_id, subscription_plans.allowed_groups AS preconsume_plan_allowed_groups, subscription_plans.quota_reset_period AS preconsume_plan_reset_period, subscription_plans.quota_reset_custom_seconds AS preconsume_plan_reset_custom_secs").
+			Joins("LEFT JOIN subscription_pre_consume_records AS ledger ON ledger.request_id = ?", requestId).
+			Joins("LEFT JOIN user_subscriptions ON user_subscriptions.user_id = ? AND user_subscriptions.status = ? AND user_subscriptions.end_time > clock.now", userId, "active").
+			Joins("LEFT JOIN subscription_plans ON subscription_plans.id = user_subscriptions.plan_id").
+			Order("user_subscriptions.end_time asc, user_subscriptions.id asc").Scan(&snapshots).Error
+		if err == nil {
+			break
+		}
+		// This stage is read-only. Never use this retry around the whole billing
+		// session, token deduction or a transaction with an unknown commit result.
+		if attempt >= 2 || !IsTemporaryBillingError(err) || ctx.Err() != nil {
+			return nil, err
+		}
+		if err := waitForSubscriptionRetry(ctx, time.Duration(25+rand.IntN(50))*time.Millisecond); err != nil {
+			return nil, err
+		}
 	}
+
 	prepared := &SubscriptionPreConsumePreparation{
 		parentContext: parent, deadline: deadline,
 		requestId: requestId, userId: userId, group: group, amount: amount,
@@ -1548,6 +1560,9 @@ func PreConsumeUserSubscription(requestId string, userId int, group string, amou
 	}
 	return prepared.PreConsume()
 }
+
+// BillingDeadline is shared by snapshot reads, reservation and token quota.
+func (p *SubscriptionPreConsumePreparation) BillingDeadline() time.Time { return p.deadline }
 
 func (p *SubscriptionPreConsumePreparation) PreConsume() (_ *SubscriptionPreConsumeResult, retErr error) {
 	if p == nil || p.userId <= 0 || p.amount <= 0 || p.requestId == "" || p.group == "" || p.group == "auto" {
@@ -2082,21 +2097,52 @@ func adjustTaskSubscriptionPreConsume(db *gorm.DB, requestID string, previousTas
 // RefundSubscriptionPreConsume only cancels an outstanding reservation. A
 // settled consumption must use the explicit task correction API instead.
 func RefundSubscriptionPreConsume(requestID string) error {
-	return withSubscriptionPreConsumeTx(DB, requestID, "refund", func(tx *gorm.DB, record *SubscriptionPreConsumeRecord, sub *UserSubscription) error {
-		if record.Status == "refunded" || record.Status == "settled" || record.Status == "task_settled" {
-			return nil
+	return withSubscriptionPreConsumeTx(DB, requestID, "refund", refundSubscriptionReservation)
+}
+
+func refundSubscriptionReservation(tx *gorm.DB, record *SubscriptionPreConsumeRecord, sub *UserSubscription) error {
+	if record.Status == "refunded" || record.Status == "settled" || record.Status == "task_settled" {
+		return nil
+	}
+	if record.Status != "consumed" {
+		return errors.New("settled subscription consumption cannot be refunded")
+	}
+	if record.QuotaResetVersion == sub.QuotaResetVersion {
+		if err := applySubscriptionConsumptionTx(tx, sub, -record.PreConsumed); err != nil {
+			return err
 		}
-		if record.Status != "consumed" {
-			return errors.New("settled subscription consumption cannot be refunded")
+	}
+	record.Status = "refunded"
+	return tx.Save(record).Error
+}
+
+// CancelSubscriptionPreConsumeContext fences a failed pre-consume by its unique
+// request id. The insert serializes against an in-flight reservation, including
+// one whose COMMIT reply was lost. A tombstone prevents any later debit with
+// this id; an existing committed reservation is refunded exactly once.
+func CancelSubscriptionPreConsumeContext(ctx context.Context, requestID string, userID int) error {
+	if requestID == "" || userID <= 0 {
+		return errors.New("invalid subscription cancellation")
+	}
+	db := DB.WithContext(ctx)
+	for attempt := 1; ; attempt++ {
+		record := SubscriptionPreConsumeRecord{RequestId: requestID, UserId: userID, Status: "refunded", LifecycleVersion: 1}
+		err := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "request_id"}}, DoNothing: true}).Create(&record).Error
+		if err == nil {
+			err = withSubscriptionPreConsumeTx(db, requestID, "cancel", func(tx *gorm.DB, r *SubscriptionPreConsumeRecord, sub *UserSubscription) error {
+				if r.UserId != userID {
+					return errors.New("subscription cancellation ownership mismatch")
+				}
+				return refundSubscriptionReservation(tx, r, sub)
+			})
 		}
-		if record.QuotaResetVersion == sub.QuotaResetVersion {
-			if err := applySubscriptionConsumptionTx(tx, sub, -record.PreConsumed); err != nil {
-				return err
-			}
+		if err == nil || attempt >= 3 || !IsTemporaryBillingError(err) || ctx.Err() != nil {
+			return err
 		}
-		record.Status = "refunded"
-		return tx.Save(record).Error
-	})
+		if err := waitForSubscriptionRetry(ctx, time.Duration(25*attempt+rand.IntN(50))*time.Millisecond); err != nil {
+			return err
+		}
+	}
 }
 
 // ResetDueSubscriptions resets subscriptions whose next_reset_time has passed.

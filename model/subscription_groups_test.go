@@ -970,3 +970,39 @@ func TestSubscriptionClaimRollsBackAfterQuotaUpdate(t *testing.T) {
 		})
 	}
 }
+
+// A failed request must fence both a committed reservation whose reply was
+// lost and a reservation that has not reached the unique request-id insert.
+func TestSubscriptionCancellationFencesUnknownCommit(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupReferralDatabase(t, dialect, false)
+			now := GetDBTimestamp()
+			plan := SubscriptionPlan{Title: "cancellation", AllowedGroups: SubscriptionAllowedGroups{"vip"}}
+			require.NoError(t, DB.Create(&plan).Error)
+			sub := UserSubscription{UserId: 9731, PlanId: plan.Id, AmountTotal: 100, EndTime: now + 3600, Status: "active"}
+			require.NoError(t, DB.Create(&sub).Error)
+			for _, committed := range []bool{false, true} {
+				requestID := fmt.Sprintf("cancel-unknown-%t", committed)
+				prepared, err := PrepareUserSubscriptionPreConsume(requestID, sub.UserId, "vip", 10)
+				require.NoError(t, err)
+				if committed {
+					_, err = prepared.PreConsume()
+					require.NoError(t, err)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				require.NoError(t, CancelSubscriptionPreConsumeContext(ctx, requestID, sub.UserId))
+				require.NoError(t, CancelSubscriptionPreConsumeContext(ctx, requestID, sub.UserId))
+				cancel()
+				_, err = prepared.PreConsume()
+				require.Error(t, err, "a failed request id must never debit after cancellation")
+				require.NoError(t, DB.First(&sub, sub.Id).Error)
+				assert.Zero(t, sub.AmountUsed, "cancellation must refund a committed reservation exactly once")
+				var record SubscriptionPreConsumeRecord
+				require.NoError(t, DB.Where("request_id = ?", requestID).First(&record).Error)
+				assert.Equal(t, "refunded", record.Status)
+				require.Error(t, CancelSubscriptionPreConsumeContext(context.Background(), requestID, sub.UserId+1), "another user must not cancel this reservation")
+			}
+		})
+	}
+}

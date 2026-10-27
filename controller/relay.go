@@ -67,9 +67,48 @@ func geminiRelayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewA
 	return err
 }
 
+// respondRelayError decorates protocol payloads without replacing the underlying cause.
+func respondRelayError(c *gin.Context, relayFormat types.RelayFormat, ws *websocket.Conn, apiErr *types.NewAPIError) {
+	requestID := c.GetString(common.RequestIdKey)
+	openAIError := apiErr.ToOpenAIError()
+	if apiErr.GetErrorType() == types.ErrorTypeClaudeError {
+		openAIError.Message = apiErr.ToClaudeError().Message
+	}
+	openAIError.Message = common.MessageWithRequestId(openAIError.Message, requestID)
+	isBillingUnavailable := apiErr.GetErrorCode() == service.BillingTemporarilyUnavailable
+	payload := gin.H{"error": openAIError}
+	if relayFormat == types.RelayFormatClaude {
+		claudeError := apiErr.ToClaudeError()
+		// Protocol messages are safe to return; Err retains the underlying cause.
+		claudeError.Message = openAIError.Message
+		if isBillingUnavailable {
+			claudeError.Type = "api_error"
+		}
+		payload = gin.H{"type": "error", "error": claudeError}
+	}
+	if ws == nil && c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
+		body, err := common.Marshal(payload)
+		if err == nil {
+			_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", body)
+			c.Writer.Flush()
+		}
+		return
+	}
+	if isBillingUnavailable && !c.Writer.Written() {
+		c.Header("Retry-After", "2")
+	}
+	if relayFormat == types.RelayFormatOpenAIRealtime {
+		helper.WssError(c, ws, openAIError)
+		return
+	}
+	if !c.Writer.Written() {
+		c.Header("Content-Type", "application/json; charset=utf-8")
+	}
+	c.JSON(apiErr.StatusCode, payload)
+}
+
 func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
-	requestId := c.GetString(common.RequestIdKey)
 	//group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
 	//originalModel := common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
 
@@ -92,32 +131,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if newAPIError != nil {
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
-			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
-			if ws == nil && c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
-				payload := gin.H{"error": newAPIError.ToOpenAIError()}
-				if relayFormat == types.RelayFormatClaude {
-					payload = gin.H{"type": "error", "error": newAPIError.ToClaudeError()}
-				}
-				body, err := common.Marshal(payload)
-				if err == nil {
-					_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", body)
-					c.Writer.Flush()
-				}
-				return
-			}
-			switch relayFormat {
-			case types.RelayFormatOpenAIRealtime:
-				helper.WssError(c, ws, newAPIError.ToOpenAIError())
-			case types.RelayFormatClaude:
-				c.JSON(newAPIError.StatusCode, gin.H{
-					"type":  "error",
-					"error": newAPIError.ToClaudeError(),
-				})
-			default:
-				c.JSON(newAPIError.StatusCode, gin.H{
-					"error": newAPIError.ToOpenAIError(),
-				})
-			}
+			respondRelayError(c, relayFormat, ws, newAPIError)
 		}
 	}()
 
@@ -160,6 +174,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}()
 
 	if newAPIError = relay.PrepareRequestBilling(c, relayInfo); newAPIError != nil {
+		service.RecordBillingFailure(c, relayInfo, newAPIError)
 		return
 	}
 	defer func() {

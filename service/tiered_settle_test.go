@@ -1156,14 +1156,14 @@ func setupBillingDatabase(t *testing.T, dialect string) {
 	model.DB = db
 	common.SetDatabaseTypes(kind, previousLog)
 	t.Cleanup(func() {
-		for _, table := range []any{&model.SubscriptionPreConsumeRecord{}, &model.UserSubscription{}, &model.SubscriptionPlan{}, &model.Token{}, &model.User{}} {
+		for _, table := range []any{&model.SystemTask{}, &model.SubscriptionPreConsumeRecord{}, &model.UserSubscription{}, &model.SubscriptionPlan{}, &model.Token{}, &model.User{}} {
 			assert.NoError(t, db.Migrator().DropTable(table))
 		}
 		assert.NoError(t, sqlDB.Close())
 		model.DB = previousDB
 		common.SetDatabaseTypes(previousMain, previousLog)
 	})
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.SubscriptionPlan{}, &model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{}, &model.SystemTask{}))
 }
 
 func TestSubscriptionBillingRoundTrips(t *testing.T) {

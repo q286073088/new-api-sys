@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -405,7 +406,14 @@ func increaseTokenQuota(id int, quota int) (err error) {
 	return err
 }
 
-func DecreaseTokenQuota(id int, key string, quota int) (err error) {
+func DecreaseTokenQuota(id int, key string, quota int) error {
+	return DecreaseTokenQuotaContext(context.Background(), id, key, quota)
+}
+
+func DecreaseTokenQuotaContext(ctx context.Context, id int, key string, quota int) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if quota < 0 {
 		return errors.New("quota 不能为负数！")
 	}
@@ -420,7 +428,7 @@ func DecreaseTokenQuota(id int, key string, quota int) (err error) {
 		addNewRecord(BatchUpdateTypeTokenQuota, id, -quota)
 		return nil
 	}
-	return decreaseTokenQuota(id, quota)
+	return persistTokenQuotaDeltaContext(ctx, id, -quota)
 }
 
 func decreaseTokenQuota(id int, quota int) (err error) {
