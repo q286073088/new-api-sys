@@ -49,6 +49,42 @@ func TestTaskPluginChannelSelectionFiltersBothCachePaths(t *testing.T) {
 	assert.Contains(t, []string{"legacy-alpha", "legacy-beta"}, selected.Name)
 }
 
+func TestChannelRetryExhaustsSamePriorityBeforeDowngrading(t *testing.T) {
+	truncateTables(t)
+	const modelName = "priority-retry-model"
+	seen := map[int]struct{}{}
+	for _, channel := range []Channel{
+		{Id: 930001, Type: constant.ChannelTypeOpenAI, Key: "key-930001", Models: modelName, Group: "default", Status: common.ChannelStatusEnabled, Priority: common.GetPointer[int64](10), Weight: common.GetPointer[uint](100)},
+		{Id: 930002, Type: constant.ChannelTypeOpenAI, Key: "key-930002", Models: modelName, Group: "default", Status: common.ChannelStatusEnabled, Priority: common.GetPointer[int64](10), Weight: common.GetPointer[uint](100)},
+		{Id: 930003, Type: constant.ChannelTypeOpenAI, Key: "key-930003", Models: modelName, Group: "default", Status: common.ChannelStatusEnabled, Priority: common.GetPointer[int64](5), Weight: common.GetPointer[uint](100)},
+	} {
+		require.NoError(t, channel.Insert())
+	}
+
+	first, err := getChannelExcluding("default", modelName, 0, nil, seen)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	assert.Contains(t, []int{930001, 930002}, first.Id)
+	seen[first.Id] = struct{}{}
+
+	second, err := getChannelExcluding("default", modelName, 1, nil, seen)
+	require.NoError(t, err)
+	require.NotNil(t, second)
+	assert.NotEqual(t, first.Id, second.Id, "retry must try another channel at the same priority first")
+	seen[second.Id] = struct{}{}
+
+	third, err := getChannelExcluding("default", modelName, 2, nil, seen)
+	require.NoError(t, err)
+	require.NotNil(t, third)
+	assert.Equal(t, 930003, third.Id, "lower priority is used only after the current priority is exhausted")
+	seen[third.Id] = struct{}{}
+
+	fallback, err := getChannelExcluding("default", modelName, 3, nil, seen)
+	require.NoError(t, err)
+	require.NotNil(t, fallback)
+	assert.Equal(t, 930003, fallback.Id, "after all candidates are tried, remain on the lowest priority")
+}
+
 func identityFilters(key string, channelTypes []int) []dto.ChannelFilter {
 	return []dto.ChannelFilter{{
 		Kind:                   dto.FilterTaskPluginIdentity,

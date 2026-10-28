@@ -66,7 +66,11 @@ func setupChannelSelectAutoGroupsTest(t *testing.T) *gorm.DB {
 
 func createChannelSelectAutoGroupsChannel(t *testing.T, db *gorm.DB, id int, group, modelName string) {
 	t.Helper()
-	priority := int64(0)
+	createChannelSelectChannel(t, db, id, group, modelName, 0)
+}
+
+func createChannelSelectChannel(t *testing.T, db *gorm.DB, id int, group, modelName string, priority int64) {
+	t.Helper()
 	weight := uint(100)
 	require.NoError(t, db.Create(&model.Channel{
 		Id:       id,
@@ -87,6 +91,53 @@ func createChannelSelectAutoGroupsChannel(t *testing.T, db *gorm.DB, id int, gro
 		Priority:  &priority,
 		Weight:    weight,
 	}).Error)
+}
+
+func TestChannelRetryExhaustsSamePriorityBeforeDowngrading(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	const modelName = "priority-retry-model"
+	createChannelSelectChannel(t, db, 2201, "default", modelName, 10)
+	createChannelSelectChannel(t, db, 2202, "default", modelName, 10)
+	createChannelSelectChannel(t, db, 2203, "default", modelName, 5)
+
+	gin.SetMode(gin.TestMode)
+	model.InitChannelCache()
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+	retry := &RetryParam{
+		Ctx:        ctx,
+		TokenGroup: "default",
+		ModelName:  modelName,
+		Retry:      common.GetPointer(0),
+	}
+
+	first, _, err := CacheGetRandomSatisfiedChannel(retry)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	assert.Contains(t, []int{2201, 2202}, first.Id)
+	retry.MarkAttemptedChannel(first.Id)
+
+	retry.IncreaseRetry()
+	second, _, err := CacheGetRandomSatisfiedChannel(retry)
+	require.NoError(t, err)
+	require.NotNil(t, second)
+	assert.Contains(t, []int{2201, 2202}, second.Id)
+	assert.NotEqual(t, first.Id, second.Id, "retry must try another channel at the same priority first")
+	retry.MarkAttemptedChannel(second.Id)
+
+	retry.IncreaseRetry()
+	third, _, err := CacheGetRandomSatisfiedChannel(retry)
+	require.NoError(t, err)
+	require.NotNil(t, third)
+	assert.Equal(t, 2203, third.Id, "lower priority is used only after the current priority is exhausted")
+	retry.MarkAttemptedChannel(third.Id)
+
+	retry.IncreaseRetry()
+	fallback, _, err := CacheGetRandomSatisfiedChannel(retry)
+	require.NoError(t, err)
+	require.NotNil(t, fallback)
+	assert.Equal(t, 2203, fallback.Id, "after all candidates are tried, remain on the lowest priority")
 }
 
 func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(t *testing.T) {
@@ -118,6 +169,7 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	assert.Equal(t, "vip", selectedGroup)
 	assert.Equal(t, "vip", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
 	assert.Empty(t, setting.GetAutoGroups(), "the selection must not depend on the global Auto list")
+	param.MarkAttemptedChannel(first.Id)
 
 	param.IncreaseRetry()
 	second, selectedGroup, err := CacheGetRandomSatisfiedChannel(param)

@@ -204,6 +204,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = channelErr
 			break
 		}
+		retryParam.MarkAttemptedChannel(channel.Id)
 		service.AppendUsedChannel(c, channel.Id)
 		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
 			newAPIError = billingErr
@@ -583,6 +584,7 @@ func executeTaskSubmissionWith(
 		}
 		diagnostics.attempt(retryParam.Attempt+1, channel, relayInfo.LockedChannel != nil)
 
+		retryParam.MarkAttemptedChannel(channel.Id)
 		service.AppendUsedChannel(c, channel.Id)
 		bodyStorage, bodyErr := common.GetBodyStorage(c)
 		if bodyErr != nil {

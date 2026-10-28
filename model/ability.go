@@ -139,12 +139,23 @@ func GetChannel(
 	retry int,
 	filters []dto.ChannelFilter,
 ) (*Channel, error) {
+	return getChannelExcluding(group, model, retry, filters, nil)
+}
+
+func getChannelExcluding(
+	group string,
+	model string,
+	retry int,
+	filters []dto.ChannelFilter,
+	tried map[int]struct{},
+) (*Channel, error) {
 	var abilities []Ability
 	err := DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, model, true).Order("priority DESC, weight DESC").Find(&abilities).Error
 	if err != nil {
 		return nil, err
 	}
 	abilities = filterAbilitiesByConstraints(abilities, model, filters)
+	untriedAbilities := abilities
 	if len(abilities) > 0 {
 		priorities := make([]int64, 0)
 		seen := make(map[int64]bool)
@@ -162,10 +173,51 @@ func GetChannel(
 		if retry >= len(priorities) {
 			retry = len(priorities) - 1
 		}
-		targetPriority := priorities[retry]
-		abilities = lo.Filter(abilities, func(ability Ability, _ int) bool {
-			return ability.Priority == nil && targetPriority == 0 || ability.Priority != nil && *ability.Priority == targetPriority
-		})
+		startPriorityIndex := retry
+		attemptedPriority := int64(0)
+		hasAttemptedPriority := false
+		for _, ability := range untriedAbilities {
+			if _, attempted := tried[ability.ChannelId]; !attempted {
+				continue
+			}
+			priority := int64(0)
+			if ability.Priority != nil {
+				priority = *ability.Priority
+			}
+			if !hasAttemptedPriority || priority < attemptedPriority {
+				attemptedPriority = priority
+				hasAttemptedPriority = true
+			}
+		}
+		if hasAttemptedPriority {
+			for priorityIndex, priority := range priorities {
+				if priority == attemptedPriority {
+					startPriorityIndex = priorityIndex
+					break
+				}
+			}
+		}
+		abilities = nil
+		for priorityIndex := startPriorityIndex; priorityIndex < len(priorities); priorityIndex++ {
+			targetPriority := priorities[priorityIndex]
+			abilities = lo.Filter(untriedAbilities, func(ability Ability, _ int) bool {
+				priorityMatches := ability.Priority == nil && targetPriority == 0 || ability.Priority != nil && *ability.Priority == targetPriority
+				if !priorityMatches {
+					return false
+				}
+				_, attempted := tried[ability.ChannelId]
+				return !attempted
+			})
+			if len(abilities) > 0 {
+				break
+			}
+		}
+		if len(abilities) == 0 {
+			lowestPriority := priorities[len(priorities)-1]
+			abilities = lo.Filter(untriedAbilities, func(ability Ability, _ int) bool {
+				return ability.Priority == nil && lowestPriority == 0 || ability.Priority != nil && *ability.Priority == lowestPriority
+			})
+		}
 	}
 	channel := Channel{}
 	if len(abilities) > 0 {

@@ -52,6 +52,7 @@ type RetryParam struct {
 	retryLimit   *int
 	modelLimit   bool
 	resetNextTry bool
+	attempted    map[int]struct{}
 }
 
 // GetRetryLimit freezes the original model's retry budget for this request.
@@ -97,6 +98,16 @@ func (p *RetryParam) IncreaseRetry() {
 
 func (p *RetryParam) ResetRetryNextTry() {
 	p.resetNextTry = true
+}
+
+func (p *RetryParam) MarkAttemptedChannel(channelID int) {
+	if p == nil || channelID <= 0 {
+		return
+	}
+	if p.attempted == nil {
+		p.attempted = make(map[int]struct{})
+	}
+	p.attempted[channelID] = struct{}{}
 }
 
 // CacheGetRandomSatisfiedChannel tries to get a random channel that satisfies the requirements.
@@ -173,11 +184,12 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			}
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
 
-			channel, _ = model.GetRandomSatisfiedChannel(
+			channel, _ = model.GetRandomSatisfiedChannelExcluding(
 				autoGroup,
 				param.ModelName,
 				priorityRetry,
 				filters,
+				param.attempted,
 			)
 			if channel == nil {
 				// Current group has no available channel for this model, try next group
@@ -216,11 +228,12 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			break
 		}
 	} else {
-		channel, err = model.GetRandomSatisfiedChannel(
+		channel, err = model.GetRandomSatisfiedChannelExcluding(
 			param.TokenGroup,
 			param.ModelName,
 			param.GetRetry(),
 			filters,
+			param.attempted,
 		)
 		if err != nil {
 			return nil, param.TokenGroup, err
