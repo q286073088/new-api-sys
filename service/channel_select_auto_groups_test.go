@@ -1,7 +1,9 @@
 package service
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -9,7 +11,9 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -22,6 +26,7 @@ func setupChannelSelectAutoGroupsTest(t *testing.T) *gorm.DB {
 	t.Helper()
 
 	originalDB := model.DB
+	originalMainDatabaseType := common.MainDatabaseType()
 	originalMemoryCacheEnabled := common.MemoryCacheEnabled
 	originalRetryTimes := common.RetryTimes
 	originalAutoGroups := setting.AutoGroups2JsonString()
@@ -34,6 +39,7 @@ func setupChannelSelectAutoGroupsTest(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}))
 	model.DB = db
+	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
 	common.MemoryCacheEnabled = true
 	common.RetryTimes = 0
 
@@ -44,6 +50,7 @@ func setupChannelSelectAutoGroupsTest(t *testing.T) *gorm.DB {
 
 	t.Cleanup(func() {
 		model.DB = originalDB
+		common.SetMainDatabaseType(originalMainDatabaseType)
 		common.MemoryCacheEnabled = originalMemoryCacheEnabled
 		common.RetryTimes = originalRetryTimes
 		require.NoError(t, setting.UpdateAutoGroupsByJsonString(originalAutoGroups))
@@ -95,49 +102,91 @@ func createChannelSelectChannel(t *testing.T, db *gorm.DB, id int, group, modelN
 
 func TestChannelRetryExhaustsSamePriorityBeforeDowngrading(t *testing.T) {
 	db := setupChannelSelectAutoGroupsTest(t)
+	oldRetryConfig := operation_setting.ModelRetryTimesJSON()
+	t.Cleanup(func() { require.NoError(t, operation_setting.UpdateModelRetryTimes(oldRetryConfig)) })
+	require.NoError(t, operation_setting.UpdateModelRetryTimes(`{}`))
 	const modelName = "priority-retry-model"
 	createChannelSelectChannel(t, db, 2201, "default", modelName, 10)
 	createChannelSelectChannel(t, db, 2202, "default", modelName, 10)
 	createChannelSelectChannel(t, db, 2203, "default", modelName, 5)
+	createChannelSelectChannel(t, db, 2204, "default", modelName, 20)
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 2204).Update("status", common.ChannelStatusManuallyDisabled).Error)
+	require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", 2204).Update("enabled", false).Error)
 
 	gin.SetMode(gin.TestMode)
-	model.InitChannelCache()
+	for _, retryBudget := range []int{0, 2} {
+		t.Run(fmt.Sprintf("retries_%d", retryBudget), func(t *testing.T) {
+			common.MemoryCacheEnabled = true
+			common.RetryTimes = retryBudget
+			model.InitChannelCache()
 
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+			retry := &RetryParam{
+				Ctx:        ctx,
+				TokenGroup: "default",
+				ModelName:  modelName,
+				Retry:      common.GetPointer(0),
+			}
+			var sequence []int
+			for ; retry.GetRemainingRetries() >= 0; retry.IncreaseRetry() {
+				channel, _, err := CacheGetRandomSatisfiedChannel(retry)
+				require.NoError(t, err)
+				require.NotNil(t, channel)
+				sequence = append(sequence, channel.Id)
+				retry.MarkAttemptedChannel(channel.Id)
+
+				upstreamErr := types.NewErrorWithStatusCode(errors.New("injected retryable upstream error"), types.ErrorCodeBadResponseStatusCode, http.StatusBadGateway)
+				if DecideRelayRetry(ctx, upstreamErr, retry.GetRemainingRetries()).Action != "retry" {
+					break
+				}
+			}
+
+			if retryBudget == 0 {
+				require.Len(t, sequence, 1, "RetryTimes is additional retries after the initial attempt")
+				assert.Contains(t, []int{2201, 2202}, sequence[0])
+				return
+			}
+			require.Len(t, sequence, 3)
+			assert.Contains(t, []int{2201, 2202}, sequence[0])
+			assert.Contains(t, []int{2201, 2202}, sequence[1])
+			assert.NotEqual(t, sequence[0], sequence[1], "same-priority channels are tried before downgrade")
+			assert.Equal(t, 2203, sequence[2], "lower priority is used only after the current priority is exhausted")
+		})
+	}
+}
+
+func TestAutoGroupSelectionReturnsDatabaseErrors(t *testing.T) {
+	db := setupChannelSelectAutoGroupsTest(t)
+	selectionErr := errors.New("injected channel selection database error")
+	callbackName := "test:channel_selection_error"
+	selectionQueries := 0
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if tx.Statement.Table == "abilities" {
+			selectionQueries++
+			tx.AddError(selectionErr)
+		}
+	}))
+	t.Cleanup(func() { require.NoError(t, db.Callback().Query().Remove(callbackName)) })
+	common.MemoryCacheEnabled = false
+
+	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
-	retry := &RetryParam{
+	common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+	common.SetContextKey(ctx, constant.ContextKeyTokenCrossGroupRetry, true)
+
+	_, _, selectErr := SelectChannelForRequest(ctx, "database-error-model", &RetryParam{
 		Ctx:        ctx,
-		TokenGroup: "default",
-		ModelName:  modelName,
+		TokenGroup: "auto",
+		ModelName:  "database-error-model",
 		Retry:      common.GetPointer(0),
-	}
-
-	first, _, err := CacheGetRandomSatisfiedChannel(retry)
-	require.NoError(t, err)
-	require.NotNil(t, first)
-	assert.Contains(t, []int{2201, 2202}, first.Id)
-	retry.MarkAttemptedChannel(first.Id)
-
-	retry.IncreaseRetry()
-	second, _, err := CacheGetRandomSatisfiedChannel(retry)
-	require.NoError(t, err)
-	require.NotNil(t, second)
-	assert.Contains(t, []int{2201, 2202}, second.Id)
-	assert.NotEqual(t, first.Id, second.Id, "retry must try another channel at the same priority first")
-	retry.MarkAttemptedChannel(second.Id)
-
-	retry.IncreaseRetry()
-	third, _, err := CacheGetRandomSatisfiedChannel(retry)
-	require.NoError(t, err)
-	require.NotNil(t, third)
-	assert.Equal(t, 2203, third.Id, "lower priority is used only after the current priority is exhausted")
-	retry.MarkAttemptedChannel(third.Id)
-
-	retry.IncreaseRetry()
-	fallback, _, err := CacheGetRandomSatisfiedChannel(retry)
-	require.NoError(t, err)
-	require.NotNil(t, fallback)
-	assert.Equal(t, 2203, fallback.Id, "after all candidates are tried, remain on the lowest priority")
+	})
+	require.NotNil(t, selectErr)
+	assert.Equal(t, 503, selectErr.StatusCode)
+	assert.Equal(t, types.ErrorCodeGetChannelFailed, selectErr.Code)
+	assert.Contains(t, selectErr.Params["Error"], selectionErr.Error())
+	assert.Equal(t, 1, selectionQueries, "selection errors must stop immediately instead of querying the next group")
 }
 
 func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(t *testing.T) {

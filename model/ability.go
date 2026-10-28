@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 
@@ -69,7 +68,10 @@ func GetAvailableModelTestChannels(modelName string) ([]*Channel, error) {
 		Order("priority DESC, weight DESC, channel_id ASC").Find(&abilities).Error; err != nil {
 		return nil, err
 	}
-	abilities = filterAbilitiesByConstraints(abilities, modelName, nil)
+	abilities, err := filterAbilitiesByConstraints(abilities, modelName, nil)
+	if err != nil {
+		return nil, err
+	}
 	channels := make([]*Channel, 0, len(abilities))
 	seen := make(map[int]bool)
 	for _, ability := range abilities {
@@ -150,74 +152,27 @@ func getChannelExcluding(
 	tried map[int]struct{},
 ) (*Channel, error) {
 	var abilities []Ability
-	err := DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, model, true).Order("priority DESC, weight DESC").Find(&abilities).Error
+	if err := DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, model, true).
+		Order("priority DESC, weight DESC").Find(&abilities).Error; err != nil {
+		return nil, err
+	}
+	abilities, err := filterAbilitiesByConstraints(abilities, model, filters)
 	if err != nil {
 		return nil, err
 	}
-	abilities = filterAbilitiesByConstraints(abilities, model, filters)
-	untriedAbilities := abilities
-	if len(abilities) > 0 {
-		priorities := make([]int64, 0)
-		seen := make(map[int64]bool)
-		for _, ability := range abilities {
-			priority := int64(0)
-			if ability.Priority != nil {
-				priority = *ability.Priority
-			}
-			if !seen[priority] {
-				seen[priority] = true
-				priorities = append(priorities, priority)
-			}
-		}
-		sort.Slice(priorities, func(i, j int) bool { return priorities[i] > priorities[j] })
-		if retry >= len(priorities) {
-			retry = len(priorities) - 1
-		}
-		startPriorityIndex := retry
-		attemptedPriority := int64(0)
-		hasAttemptedPriority := false
-		for _, ability := range untriedAbilities {
-			if _, attempted := tried[ability.ChannelId]; !attempted {
-				continue
-			}
-			priority := int64(0)
-			if ability.Priority != nil {
-				priority = *ability.Priority
-			}
-			if !hasAttemptedPriority || priority < attemptedPriority {
-				attemptedPriority = priority
-				hasAttemptedPriority = true
-			}
-		}
-		if hasAttemptedPriority {
-			for priorityIndex, priority := range priorities {
-				if priority == attemptedPriority {
-					startPriorityIndex = priorityIndex
-					break
-				}
-			}
-		}
-		abilities = nil
-		for priorityIndex := startPriorityIndex; priorityIndex < len(priorities); priorityIndex++ {
-			targetPriority := priorities[priorityIndex]
-			abilities = lo.Filter(untriedAbilities, func(ability Ability, _ int) bool {
-				priorityMatches := ability.Priority == nil && targetPriority == 0 || ability.Priority != nil && *ability.Priority == targetPriority
-				if !priorityMatches {
-					return false
-				}
-				_, attempted := tried[ability.ChannelId]
-				return !attempted
-			})
-			if len(abilities) > 0 {
-				break
-			}
-		}
-		if len(abilities) == 0 {
-			lowestPriority := priorities[len(priorities)-1]
-			abilities = lo.Filter(untriedAbilities, func(ability Ability, _ int) bool {
-				return ability.Priority == nil && lowestPriority == 0 || ability.Priority != nil && *ability.Priority == lowestPriority
-			})
-		}
+	candidates := make([]channelRetryCandidate, 0, len(abilities))
+	for _, ability := range abilities {
+		candidates = append(candidates, channelRetryCandidate{
+			channelID: ability.ChannelId,
+			priority:  lo.FromPtrOr(ability.Priority, int64(0)),
+		})
+	}
+	selectedIDs := prioritizeChannelRetryCandidates(candidates, retry, tried)
+	if len(selectedIDs) > 0 {
+		abilities = lo.Filter(abilities, func(ability Ability, _ int) bool {
+			_, selected := selectedIDs[ability.ChannelId]
+			return selected
+		})
 	}
 	channel := Channel{}
 	if len(abilities) > 0 {
@@ -240,14 +195,88 @@ func getChannelExcluding(
 		return nil, nil
 	}
 	err = DB.First(&channel, "id = ?", channel.Id).Error
-	return &channel, err
+	if err != nil {
+		return nil, err
+	}
+	return &channel, nil
 }
 
-// filterAbilitiesByConstraints applies the same ChannelSatisfiesFilters
-// predicate used by the memory-cache path. A failed channel lookup fails
-// closed when a task-plugin identity or non-streaming capability is required.
-func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters []dto.ChannelFilter) []Ability {
-	// Apply the local exclusion before any lookup, including its error fallback.
+type channelRetryCandidate struct {
+	channelID int
+	priority  int64
+}
+
+// prioritizeChannelRetryCandidates shares only the retry order; each caller
+// retains its existing candidate lookup, filters, and weighted selection.
+func prioritizeChannelRetryCandidates(candidates []channelRetryCandidate, retry int, tried map[int]struct{}) map[int]struct{} {
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	priorities := make([]int64, 0, len(candidates))
+	seenPriorities := make(map[int64]struct{}, len(candidates))
+	for _, candidate := range candidates {
+		if _, exists := seenPriorities[candidate.priority]; exists {
+			continue
+		}
+		seenPriorities[candidate.priority] = struct{}{}
+		priorities = append(priorities, candidate.priority)
+	}
+	slices.Sort(priorities)
+	slices.Reverse(priorities)
+
+	startPriorityIndex := 0
+	hasAttemptedCandidate := false
+	attemptedPriority := int64(0)
+	for _, candidate := range candidates {
+		if _, attempted := tried[candidate.channelID]; !attempted {
+			continue
+		}
+		if !hasAttemptedCandidate || candidate.priority > attemptedPriority {
+			attemptedPriority = candidate.priority
+		}
+		hasAttemptedCandidate = true
+	}
+	if len(tried) == 0 {
+		startPriorityIndex = max(0, min(retry, len(priorities)-1))
+	} else if hasAttemptedCandidate {
+		for priorityIndex, priority := range priorities {
+			if priority == attemptedPriority {
+				startPriorityIndex = priorityIndex
+				break
+			}
+		}
+	}
+
+	for priorityIndex := startPriorityIndex; priorityIndex < len(priorities); priorityIndex++ {
+		selected := make(map[int]struct{})
+		for _, candidate := range candidates {
+			if candidate.priority != priorities[priorityIndex] {
+				continue
+			}
+			if _, attempted := tried[candidate.channelID]; !attempted {
+				selected[candidate.channelID] = struct{}{}
+			}
+		}
+		if len(selected) > 0 {
+			return selected
+		}
+	}
+
+	lowestPriority := priorities[len(priorities)-1]
+	fallback := make(map[int]struct{})
+	for _, candidate := range candidates {
+		if candidate.priority == lowestPriority {
+			fallback[candidate.channelID] = struct{}{}
+		}
+	}
+	return fallback
+}
+
+// filterAbilitiesByConstraints applies the same channel filters used by the
+// memory-cache path and propagates lookup failures to the caller.
+func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters []dto.ChannelFilter) ([]Ability, error) {
+	// Apply the local exclusion before any channel lookup.
 	allowed := make([]Ability, 0, len(abilities))
 	for _, ability := range abilities {
 		if !common.IsChannelExcludedOnNode(ability.ChannelId) {
@@ -256,7 +285,10 @@ func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters
 	}
 	abilities = allowed
 	if len(abilities) == 0 {
-		return nil
+		return nil, nil
+	}
+	if len(filters) == 0 {
+		return abilities, nil
 	}
 
 	channelIds := make([]int, 0, len(abilities))
@@ -271,12 +303,7 @@ func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters
 
 	var channels []*Channel
 	if err := DB.Where("id IN ?", channelIds).Find(&channels).Error; err != nil {
-		if identityFilterRequiresKey(filters) || slices.ContainsFunc(filters, func(filter dto.ChannelFilter) bool {
-			return filter.Kind == dto.FilterNonStreaming
-		}) {
-			return nil
-		}
-		return abilities
+		return nil, err
 	}
 
 	channelsByID := make(map[int]*Channel, len(channels))
@@ -284,23 +311,23 @@ func filterAbilitiesByConstraints(abilities []Ability, modelName string, filters
 		channelsByID[channel.Id] = channel
 	}
 
+	for _, ability := range abilities {
+		if _, exists := channelsByID[ability.ChannelId]; !exists {
+			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", ability.ChannelId)
+		}
+	}
+
 	filtered := make([]Ability, 0, len(abilities))
 	for _, ability := range abilities {
 		channel := channelsByID[ability.ChannelId]
+		if channel.Status != common.ChannelStatusEnabled {
+			continue
+		}
 		if ok, _ := ChannelSatisfiesFilters(channel, modelName, filters); ok {
 			filtered = append(filtered, ability)
 		}
 	}
-	return filtered
-}
-
-func identityFilterRequiresKey(filters []dto.ChannelFilter) bool {
-	for _, filter := range filters {
-		if filter.Kind == dto.FilterTaskPluginIdentity && filter.TaskPluginKey != "" {
-			return true
-		}
-	}
-	return false
+	return filtered, nil
 }
 
 func (channel *Channel) AddAbilities(tx *gorm.DB) error {

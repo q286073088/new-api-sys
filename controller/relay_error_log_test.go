@@ -221,6 +221,51 @@ func TestRespondRelayErrorAddsRequestIDToProtocolMessage(t *testing.T) {
 	}
 }
 
+func TestChannelSelectionFailureReturnsClientErrorWithoutRelayRetry(t *testing.T) {
+	database := setupRelayErrorLogDatabase(t)
+	require.NoError(t, database.AutoMigrate(&model.Ability{}))
+	previousMemoryCacheEnabled := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() { common.MemoryCacheEnabled = previousMemoryCacheEnabled })
+
+	selectionErr := errors.New("injected channel selection database failure")
+	callbackName := "test:channel_selection_database_error"
+	require.NoError(t, database.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if tx.Statement.Table == "abilities" {
+			tx.AddError(selectionErr)
+		}
+	}))
+	t.Cleanup(func() { require.NoError(t, database.Callback().Query().Remove(callbackName)) })
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{
+		TokenGroup:      "default",
+		OriginModelName: "selection-error-model",
+		ChannelMeta:     &relaycommon.ChannelMeta{},
+	}
+	channel, apiErr := getChannel(ctx, info, &service.RetryParam{
+		Ctx:        ctx,
+		TokenGroup: "default",
+		ModelName:  info.OriginModelName,
+		Retry:      common.GetPointer(0),
+	})
+	assert.Nil(t, channel)
+	require.NotNil(t, apiErr)
+	assert.Contains(t, apiErr.Error(), selectionErr.Error())
+	assert.Equal(t, types.ErrorCodeGetChannelFailed, apiErr.GetErrorCode())
+	assert.True(t, types.IsSkipRetryError(apiErr), "local selection failures must not trigger upstream channel retries")
+	assert.Equal(t, "stop", service.DecideRelayRetry(ctx, apiErr, 3).Action)
+
+	respondRelayError(ctx, types.RelayFormatOpenAI, nil, apiErr)
+	assert.Equal(t, http.StatusServiceUnavailable, recorder.Code)
+	var payload map[string]map[string]any
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+	assert.Equal(t, "get_channel_failed", payload["error"]["code"])
+	assert.Equal(t, "new_api_error", payload["error"]["type"])
+}
+
 func billingFailureLogContext(requestID string) (*gin.Context, *httptest.ResponseRecorder) {
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)

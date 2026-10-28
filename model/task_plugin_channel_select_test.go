@@ -1,13 +1,22 @@
 package model
 
 import (
+	"errors"
+	"fmt"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+	"gorm.io/gorm/schema"
 )
 
 func TestTaskPluginChannelSelectionFiltersBothCachePaths(t *testing.T) {
@@ -50,39 +59,201 @@ func TestTaskPluginChannelSelectionFiltersBothCachePaths(t *testing.T) {
 }
 
 func TestChannelRetryExhaustsSamePriorityBeforeDowngrading(t *testing.T) {
-	truncateTables(t)
-	const modelName = "priority-retry-model"
-	seen := map[int]struct{}{}
-	for _, channel := range []Channel{
-		{Id: 930001, Type: constant.ChannelTypeOpenAI, Key: "key-930001", Models: modelName, Group: "default", Status: common.ChannelStatusEnabled, Priority: common.GetPointer[int64](10), Weight: common.GetPointer[uint](100)},
-		{Id: 930002, Type: constant.ChannelTypeOpenAI, Key: "key-930002", Models: modelName, Group: "default", Status: common.ChannelStatusEnabled, Priority: common.GetPointer[int64](10), Weight: common.GetPointer[uint](100)},
-		{Id: 930003, Type: constant.ChannelTypeOpenAI, Key: "key-930003", Models: modelName, Group: "default", Status: common.ChannelStatusEnabled, Priority: common.GetPointer[int64](5), Weight: common.GetPointer[uint](100)},
-	} {
-		require.NoError(t, channel.Insert())
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			var driver gorm.Dialector
+			switch dialect {
+			case "sqlite":
+				driver = sqlite.Open(":memory:")
+			case "mysql":
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN not configured")
+				}
+				driver = mysql.Open(dsn)
+			case "postgres":
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN not configured")
+				}
+				driver = postgres.Open(dsn)
+			}
+			db, err := gorm.Open(driver, &gorm.Config{NamingStrategy: schema.NamingStrategy{
+				TablePrefix: fmt.Sprintf("channel_retry_%d_", time.Now().UnixNano()),
+			}})
+			require.NoError(t, err)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			previousDB, previousType, previousCache := DB, common.MainDatabaseType(), common.MemoryCacheEnabled
+			DB = db
+			common.SetMainDatabaseType(common.DatabaseType(dialect))
+			initCol()
+			t.Cleanup(func() {
+				assert.NoError(t, db.Migrator().DropTable(&Ability{}, &Channel{}))
+				DB = previousDB
+				common.SetMainDatabaseType(previousType)
+				common.MemoryCacheEnabled = previousCache
+				initCol()
+				if previousCache {
+					InitChannelCache()
+				}
+				assert.NoError(t, sqlDB.Close())
+			})
+			require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}))
+			var version string
+			versionQuery := "SELECT version()"
+			if dialect == "sqlite" {
+				versionQuery = "SELECT sqlite_version()"
+			}
+			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+			t.Logf("database version: %s", version)
+
+			const modelName = "priority-retry-model"
+			for _, channel := range []Channel{
+				{Id: 930001, Type: constant.ChannelTypeOpenAI, Key: "key-930001", Models: modelName, Group: "default", Status: common.ChannelStatusEnabled, Priority: common.GetPointer[int64](10), Weight: common.GetPointer[uint](100)},
+				{Id: 930002, Type: constant.ChannelTypeOpenAI, Key: "key-930002", Models: modelName, Group: "default", Status: common.ChannelStatusEnabled, Priority: common.GetPointer[int64](10), Weight: common.GetPointer[uint](100)},
+				{Id: 930003, Type: constant.ChannelTypeOpenAI, Key: "key-930003", Models: modelName, Group: "default", Status: common.ChannelStatusEnabled, Priority: common.GetPointer[int64](5), Weight: common.GetPointer[uint](100)},
+			} {
+				require.NoError(t, channel.Insert())
+			}
+
+			for _, useCache := range []bool{false, true} {
+				for _, disableFailed := range []bool{false, true} {
+					t.Run(fmt.Sprintf("cache_%t/disable_failed_%t", useCache, disableFailed), func(t *testing.T) {
+						common.MemoryCacheEnabled = useCache
+						if useCache {
+							InitChannelCache()
+						}
+						tried := make(map[int]struct{})
+						first, err := GetRandomSatisfiedChannelExcluding("default", modelName, 0, nil, tried)
+						require.NoError(t, err)
+						require.NotNil(t, first)
+						assert.Contains(t, []int{930001, 930002}, first.Id)
+						tried[first.Id] = struct{}{}
+						if disableFailed {
+							require.NoError(t, db.Model(&Channel{}).Where("id = ?", first.Id).Update("status", common.ChannelStatusAutoDisabled).Error)
+							require.NoError(t, db.Model(&Ability{}).Where("channel_id = ?", first.Id).Update("enabled", false).Error)
+							CacheUpdateChannelStatus(first.Id, common.ChannelStatusAutoDisabled)
+							t.Cleanup(func() {
+								assert.NoError(t, db.Model(&Channel{}).Where("id = ?", first.Id).Update("status", common.ChannelStatusEnabled).Error)
+								assert.NoError(t, db.Model(&Ability{}).Where("channel_id = ?", first.Id).Update("enabled", true).Error)
+							})
+						}
+
+						second, err := GetRandomSatisfiedChannelExcluding("default", modelName, 1, nil, tried)
+						require.NoError(t, err)
+						require.NotNil(t, second)
+						require.Contains(t, []int{930001, 930002}, second.Id, "a disabled failed channel must not skip its same-priority sibling")
+						assert.NotEqual(t, first.Id, second.Id)
+						tried[second.Id] = struct{}{}
+
+						third, err := GetRandomSatisfiedChannelExcluding("default", modelName, 2, nil, tried)
+						require.NoError(t, err)
+						require.NotNil(t, third)
+						assert.Equal(t, 930003, third.Id)
+						tried[third.Id] = struct{}{}
+
+						fallback, err := GetRandomSatisfiedChannelExcluding("default", modelName, 3, nil, tried)
+						require.NoError(t, err)
+						require.NotNil(t, fallback)
+						assert.Equal(t, 930003, fallback.Id, "exhausted candidates retain the existing lowest-priority fallback")
+					})
+				}
+			}
+		})
 	}
+}
 
-	first, err := getChannelExcluding("default", modelName, 0, nil, seen)
-	require.NoError(t, err)
-	require.NotNil(t, first)
-	assert.Contains(t, []int{930001, 930002}, first.Id)
-	seen[first.Id] = struct{}{}
+func TestRandomChannelSelectionReturnsCacheConsistencyError(t *testing.T) {
+	originalMemoryCacheEnabled := common.MemoryCacheEnabled
+	channelSyncLock.Lock()
+	originalGroups := group2model2channels
+	originalChannels := channelsIDM
+	group2model2channels = map[string]map[string][]int{
+		"default": {"cache-consistency-model": {940001, 940002}},
+	}
+	channelsIDM = map[int]*Channel{
+		940001: {Id: 940001, Priority: common.GetPointer[int64](10)},
+	}
+	channelSyncLock.Unlock()
+	common.MemoryCacheEnabled = true
+	t.Cleanup(func() {
+		channelSyncLock.Lock()
+		common.MemoryCacheEnabled = originalMemoryCacheEnabled
+		group2model2channels = originalGroups
+		channelsIDM = originalChannels
+		channelSyncLock.Unlock()
+	})
 
-	second, err := getChannelExcluding("default", modelName, 1, nil, seen)
-	require.NoError(t, err)
-	require.NotNil(t, second)
-	assert.NotEqual(t, first.Id, second.Id, "retry must try another channel at the same priority first")
-	seen[second.Id] = struct{}{}
+	selected, err := GetRandomSatisfiedChannelExcluding("default", "cache-consistency-model", 0, nil, nil)
+	assert.Nil(t, selected)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "940002")
+}
 
-	third, err := getChannelExcluding("default", modelName, 2, nil, seen)
-	require.NoError(t, err)
-	require.NotNil(t, third)
-	assert.Equal(t, 930003, third.Id, "lower priority is used only after the current priority is exhausted")
-	seen[third.Id] = struct{}{}
+func TestGetChannelReturnsDatabaseErrorsFromFilterLookup(t *testing.T) {
+	truncateTables(t)
+	originalMemoryCacheEnabled := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() { common.MemoryCacheEnabled = originalMemoryCacheEnabled })
 
-	fallback, err := getChannelExcluding("default", modelName, 3, nil, seen)
-	require.NoError(t, err)
-	require.NotNil(t, fallback)
-	assert.Equal(t, 930003, fallback.Id, "after all candidates are tried, remain on the lowest priority")
+	priority := int64(0)
+	weight := uint(1)
+	channel := Channel{
+		Id: 950001, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled,
+		Models: "filter-error-model", Group: "default", Priority: &priority, Weight: &weight,
+	}
+	require.NoError(t, channel.Insert())
+
+	selectionErr := errors.New("injected channel lookup error")
+	callbackName := "test:channel_filter_lookup_error"
+	require.NoError(t, DB.Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if tx.Statement.Table == "channels" {
+			tx.AddError(selectionErr)
+		}
+	}))
+	t.Cleanup(func() { require.NoError(t, DB.Callback().Query().Remove(callbackName)) })
+
+	selected, err := GetChannel("default", "filter-error-model", 0, []dto.ChannelFilter{{Kind: dto.FilterResponsesWebSocket}})
+	assert.Nil(t, selected)
+	require.ErrorIs(t, err, selectionErr)
+}
+
+func TestGetChannelReturnsConsistencyErrorForOrphanAbility(t *testing.T) {
+	truncateTables(t)
+	originalMainDatabaseType := common.MainDatabaseType()
+	originalMemoryCacheEnabled := common.MemoryCacheEnabled
+	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() {
+		common.SetMainDatabaseType(originalMainDatabaseType)
+		common.MemoryCacheEnabled = originalMemoryCacheEnabled
+	})
+
+	const orphanChannelID = 960001
+	priority := int64(0)
+	require.NoError(t, DB.Create(&Ability{
+		Group: "default", Model: "orphan-ability-model", ChannelId: orphanChannelID,
+		Enabled: true, Priority: &priority,
+	}).Error)
+
+	for _, test := range []struct {
+		name    string
+		filters []dto.ChannelFilter
+	}{
+		{name: "without_filters"},
+		{name: "with_filters", filters: []dto.ChannelFilter{{Kind: dto.FilterResponsesWebSocket}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			selected, err := GetChannel("default", "orphan-ability-model", 0, test.filters)
+			assert.Nil(t, selected)
+			require.Error(t, err, "missing channel rows must not be mistaken for an empty group")
+			if len(test.filters) > 0 {
+				assert.Contains(t, err.Error(), "960001")
+			}
+		})
+	}
 }
 
 func identityFilters(key string, channelTypes []int) []dto.ChannelFilter {
@@ -108,7 +279,9 @@ func TestSharedPluginKeysFilterBothChannelSources(t *testing.T) {
 		matches, _ := ChannelSatisfiesFilters(&channel, "shared", filters)
 		assert.Equal(t, index < 2, matches)
 	}
-	assert.Equal(t, abilities[:2], filterAbilitiesByConstraints(abilities, "shared", filters))
+	filteredAbilities, err := filterAbilitiesByConstraints(abilities, "shared", filters)
+	require.NoError(t, err)
+	assert.Equal(t, abilities[:2], filteredAbilities)
 	InitChannelCache()
 	channelSyncLock.RLock()
 	kept, emptied := filterCandidateIDs([]int{910001, 910002, 910003}, "shared", filters)

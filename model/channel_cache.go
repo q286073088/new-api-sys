@@ -124,10 +124,11 @@ func GetRandomSatisfiedChannel(
 	return GetRandomSatisfiedChannelExcluding(group, model, retry, filters, nil)
 }
 
-// GetRandomSatisfiedChannelExcluding keeps the requested priority level until
-// every eligible channel at that level has been attempted. Once the level is
-// exhausted, it moves to the next lower priority. retry remains the priority
-// index so callers that do not track attempts keep their existing behavior.
+// GetRandomSatisfiedChannelExcluding tries unattempted channels at the current
+// priority before moving lower. The highest attempted priority anchors the
+// search; otherwise retry is a priority index for callers without attempt tracking.
+// When all candidates have been tried, the lowest priority is retried within
+// the caller's existing retry budget.
 func GetRandomSatisfiedChannelExcluding(
 	group string,
 	model string,
@@ -163,82 +164,30 @@ func GetRandomSatisfiedChannelExcluding(
 		return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channels[0])
 	}
 
-	uniquePriorities := make(map[int]bool)
+	candidates := make([]channelRetryCandidate, 0, len(channels))
+	eligibleChannels := make([]*Channel, 0, len(channels))
 	for _, channelId := range channels {
 		if channel, ok := channelsIDM[channelId]; ok {
-			uniquePriorities[int(channel.GetPriority())] = true
+			eligibleChannels = append(eligibleChannels, channel)
+			candidates = append(candidates, channelRetryCandidate{
+				channelID: channelId,
+				priority:  channel.GetPriority(),
+			})
 		} else {
 			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channelId)
 		}
 	}
-	var sortedUniquePriorities []int
-	for priority := range uniquePriorities {
-		sortedUniquePriorities = append(sortedUniquePriorities, priority)
-	}
-	sort.Sort(sort.Reverse(sort.IntSlice(sortedUniquePriorities)))
-
-	if retry >= len(sortedUniquePriorities) {
-		retry = len(sortedUniquePriorities) - 1
-	}
-	startPriorityIndex := retry
-	attemptedPriority := int64(0)
-	hasAttemptedPriority := false
-	for _, channelID := range channels {
-		channel := channelsIDM[channelID]
-		if _, attempted := tried[channel.Id]; !attempted {
-			continue
-		}
-		priority := channel.GetPriority()
-		if !hasAttemptedPriority || priority < attemptedPriority {
-			attemptedPriority = priority
-			hasAttemptedPriority = true
+	selectedIDs := prioritizeChannelRetryCandidates(candidates, retry, tried)
+	var targetChannels []*Channel
+	for _, channel := range eligibleChannels {
+		if _, selected := selectedIDs[channel.Id]; selected {
+			targetChannels = append(targetChannels, channel)
 		}
 	}
-	if hasAttemptedPriority {
-		for priorityIndex, priority := range sortedUniquePriorities {
-			if int64(priority) == attemptedPriority {
-				startPriorityIndex = priorityIndex
-				break
-			}
-		}
+	if len(targetChannels) == 0 {
+		return nil, fmt.Errorf("no channel found, group: %s, model: %s", group, model)
 	}
-	for priorityIndex := startPriorityIndex; priorityIndex < len(sortedUniquePriorities); priorityIndex++ {
-		targetPriority := int64(sortedUniquePriorities[priorityIndex])
-		var targetChannels []*Channel
-		for _, channelId := range channels {
-			if channel, ok := channelsIDM[channelId]; ok {
-				if channel.GetPriority() == targetPriority {
-					if _, attempted := tried[channel.Id]; !attempted {
-						targetChannels = append(targetChannels, channel)
-					}
-				}
-			} else {
-				return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channelId)
-			}
-		}
-		if len(targetChannels) == 0 {
-			continue
-		}
-		return selectWeightedChannel(targetChannels), nil
-	}
-
-	// Every eligible channel has been attempted. Keep retrying the lowest
-	// priority instead of failing selection.
-	lowestPriority := int64(sortedUniquePriorities[len(sortedUniquePriorities)-1])
-	var fallbackChannels []*Channel
-	for _, channelId := range channels {
-		channel, ok := channelsIDM[channelId]
-		if !ok {
-			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channelId)
-		}
-		if channel.GetPriority() == lowestPriority {
-			fallbackChannels = append(fallbackChannels, channel)
-		}
-	}
-	if len(fallbackChannels) == 0 {
-		return nil, fmt.Errorf("no channel found, group: %s, model: %s, priority: %d", group, model, lowestPriority)
-	}
-	return selectWeightedChannel(fallbackChannels), nil
+	return selectWeightedChannel(targetChannels), nil
 }
 
 func selectWeightedChannel(channels []*Channel) *Channel {
