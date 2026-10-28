@@ -269,6 +269,59 @@ func TestClearCurrentChannelAffinityCache(t *testing.T) {
 	require.False(t, ShouldSkipRetryAfterChannelAffinityFailure(ctx))
 }
 
+func TestClearChannelAffinityCacheByFingerprint(t *testing.T) {
+	cache := getChannelAffinityCache()
+	targetSuffix := fmt.Sprintf("delete-test:model:default:session-a-%d", time.Now().UnixNano())
+	otherSuffix := fmt.Sprintf("delete-test:model:default:session-b-%d", time.Now().UnixNano())
+	require.NoError(t, cache.SetWithTTL(targetSuffix, 1, time.Minute))
+	require.NoError(t, cache.SetWithTTL(otherSuffix, 2, time.Minute))
+	t.Cleanup(func() {
+		_, _ = cache.DeleteMany([]string{targetSuffix, otherSuffix})
+	})
+
+	fingerprint := channelAffinityCacheKeyFingerprint(channelAffinityCacheNamespace + ":" + targetSuffix)
+	deleted, err := ClearChannelAffinityCacheByFingerprint(fingerprint)
+	require.NoError(t, err)
+	assert.True(t, deleted)
+	_, targetFound, err := cache.Get(targetSuffix)
+	require.NoError(t, err)
+	assert.False(t, targetFound)
+	other, otherFound, err := cache.Get(otherSuffix)
+	require.NoError(t, err)
+	assert.True(t, otherFound)
+	assert.Equal(t, 2, other)
+
+	deleted, err = ClearChannelAffinityCacheByFingerprint(fingerprint)
+	require.NoError(t, err)
+	assert.False(t, deleted, "a missing cache entry is a successful no-op")
+
+	for _, invalid := range []string{"", "abcd", strings.Repeat("z", 64)} {
+		_, err := ClearChannelAffinityCacheByFingerprint(invalid)
+		assert.Error(t, err)
+	}
+}
+
+func TestChannelAffinityLogIncludesSafeCacheFingerprint(t *testing.T) {
+	secret := "private-session-value"
+	cacheKey := channelAffinityCacheNamespace + ":rule:model:default:" + secret
+	ctx := buildChannelAffinityTemplateContextForTest(channelAffinityMeta{
+		CacheKey:       cacheKey,
+		RuleName:       "rule",
+		UsingGroup:     "default",
+		KeyHint:        secret,
+		KeyFingerprint: affinityFingerprint(secret),
+	})
+	MarkChannelAffinityUsed(ctx, "default", 1)
+
+	other := model.NewLogOther()
+	AppendChannelAffinityAdminInfo(ctx, other)
+	adminInfo := other.Snapshot()["admin_info"].(map[string]any)
+	info := adminInfo["channel_affinity"].(map[string]any)
+	assert.Equal(t, channelAffinityCacheKeyFingerprint(cacheKey), info["cache_key_fp"])
+	assert.NotContains(t, fmt.Sprint(info), secret)
+	assert.NotContains(t, info, "key_hint")
+}
+
 func TestChannelAffinityHitCodexTemplatePassHeadersEffective(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

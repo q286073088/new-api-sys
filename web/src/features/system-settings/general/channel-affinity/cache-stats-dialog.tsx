@@ -18,12 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useEffect, useMemo, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
+import { Button } from '@/components/ui/button'
 import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
-import { getAffinityUsageCache } from './api'
+import { clearAffinityBinding, getAffinityUsageCache } from './api'
 
 function formatRate(hit: number, total: number): string {
   if (!total || total <= 0) return '-'
@@ -40,6 +43,7 @@ interface Props {
     using_group: string
     key_hint: string
     key_fp: string
+    cache_key_fp?: string
   } | null
 }
 
@@ -47,7 +51,33 @@ export function CacheStatsDialog(props: Props) {
   const { t } = useTranslation()
   const [loading, setLoading] = useState(false)
   const [stats, setStats] = useState<Record<string, unknown> | null>(null)
+  const [clearDialogOpen, setClearDialogOpen] = useState(false)
+  const [clearing, setClearing] = useState(false)
   const seqRef = useRef(0)
+
+  const handleClearBinding = async () => {
+    const cacheKeyFingerprint = props.target?.cache_key_fp
+    if (!cacheKeyFingerprint) return
+
+    setClearing(true)
+    try {
+      const result = await clearAffinityBinding(cacheKeyFingerprint)
+      if (!result.success) {
+        handleServerError(result, t('Request failed'))
+        return
+      }
+      toast.success(
+        result.data?.deleted
+          ? t('Session binding cleared')
+          : t('Session binding was already absent')
+      )
+      setClearDialogOpen(false)
+    } catch (error) {
+      handleServerError(error, t('Request failed'))
+    } finally {
+      setClearing(false)
+    }
+  }
 
   useEffect(() => {
     if (!props.open || !props.target?.rule_name || !props.target?.key_fp) {
@@ -180,6 +210,28 @@ export function CacheStatsDialog(props: Props) {
           {t('No data available')}
         </div>
       )}
+      {props.target?.cache_key_fp && (
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          onClick={() => setClearDialogOpen(true)}
+        >
+          {t('Clear Session Binding')}
+        </Button>
+      )}
+      <ConfirmDialog
+        open={clearDialogOpen}
+        onOpenChange={setClearDialogOpen}
+        title={t('Clear Session Binding')}
+        desc={t(
+          'Remove the cached channel selection for this session? The next request will select a channel again.'
+        )}
+        confirmText={t('Clear binding')}
+        handleConfirm={handleClearBinding}
+        destructive
+        isLoading={clearing}
+      />
     </Dialog>
   )
 }

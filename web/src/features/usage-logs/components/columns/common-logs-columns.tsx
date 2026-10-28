@@ -491,6 +491,7 @@ export function useCommonLogsColumns(
                                 '',
                               key_hint: affinity.key_hint || '',
                               key_fp: affinity.key_fp || '',
+                              cache_key_fp: affinity.cache_key_fp || '',
                             })
                             setAffinityDialogOpen(true)
                           }}

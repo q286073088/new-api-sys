@@ -177,6 +177,7 @@ function UsageLogsContent() {
                   '',
                 key_hint: affinityTarget.key_hint || '',
                 key_fp: affinityTarget.key_fp || '',
+                cache_key_fp: affinityTarget.cache_key_fp || '',
               }
             : null
         }

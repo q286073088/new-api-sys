@@ -50,6 +50,19 @@ export async function clearRuleCache(
   return res.data
 }
 
+export async function clearAffinityBinding(
+  cacheKeyFingerprint: string
+): Promise<{
+  success: boolean
+  message?: string
+  data?: { deleted: boolean }
+}> {
+  const res = await api.delete('/api/option/channel_affinity_cache', {
+    params: { cache_key_fp: cacheKeyFingerprint },
+  })
+  return res.data
+}
+
 export async function getAffinityUsageCache(params: {
   rule_name: string
   using_group: string

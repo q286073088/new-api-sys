@@ -20,9 +20,28 @@ func GetChannelAffinityCacheStats(c *gin.Context) {
 func ClearChannelAffinityCache(c *gin.Context) {
 	all := strings.TrimSpace(c.Query("all"))
 	ruleName := strings.TrimSpace(c.Query("rule_name"))
+	cacheKeyFingerprint := strings.TrimSpace(c.Query("cache_key_fp"))
 
 	if all == "true" {
 		deleted := service.ClearChannelAffinityCacheAll()
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"message": "",
+			"data": gin.H{
+				"deleted": deleted,
+			},
+		})
+		return
+	}
+	if cacheKeyFingerprint != "" {
+		deleted, err := service.ClearChannelAffinityCacheByFingerprint(cacheKeyFingerprint)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"message": err.Error(),
+			})
+			return
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
 			"message": "",
@@ -36,7 +55,7 @@ func ClearChannelAffinityCache(c *gin.Context) {
 	if ruleName == "" {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
-			"message": "缺少参数：rule_name，或使用 all=true 清空全部",
+			"message": "缺少参数：cache_key_fp、rule_name，或使用 all=true 清空全部",
 		})
 		return
 	}

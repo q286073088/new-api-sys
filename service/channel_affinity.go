@@ -1,6 +1,8 @@
 package service
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"hash/fnv"
 	"maps"
@@ -245,6 +247,39 @@ func ClearChannelAffinityCacheByRuleName(ruleName string) (int, error) {
 		return 0, err
 	}
 	return deleted, nil
+}
+
+func ClearChannelAffinityCacheByFingerprint(fingerprint string) (bool, error) {
+	fingerprint = strings.TrimSpace(fingerprint)
+	if len(fingerprint) != sha256.Size*2 {
+		return false, fmt.Errorf("cache_key_fp 格式无效")
+	}
+	if _, err := hex.DecodeString(fingerprint); err != nil {
+		return false, fmt.Errorf("cache_key_fp 格式无效")
+	}
+
+	cache := getChannelAffinityCache()
+	keys, err := cache.Keys()
+	if err != nil {
+		return false, err
+	}
+	prefix := channelAffinityCacheNamespace + ":"
+	for _, key := range keys {
+		suffix, ok := strings.CutPrefix(key, prefix)
+		if !ok {
+			continue
+		}
+		digest := sha256.Sum256([]byte(suffix))
+		if hex.EncodeToString(digest[:]) != fingerprint {
+			continue
+		}
+		deleted, err := cache.DeleteMany([]string{key})
+		if err != nil {
+			return false, err
+		}
+		return deleted[key], nil
+	}
+	return false, nil
 }
 
 func matchAnyRegexCached(patterns []string, s string) bool {
@@ -702,8 +737,19 @@ func MarkChannelAffinityUsed(c *gin.Context, selectedGroup string, channelID int
 		"key_path":       meta.KeySourcePath,
 		"key_hint":       meta.KeyHint,
 		"key_fp":         meta.KeyFingerprint,
+		"cache_key_fp":   channelAffinityCacheKeyFingerprint(meta.CacheKey),
 	}
 	c.Set(ginKeyChannelAffinityLogInfo, info)
+}
+
+func channelAffinityCacheKeyFingerprint(cacheKey string) string {
+	prefix := channelAffinityCacheNamespace + ":"
+	suffix, ok := strings.CutPrefix(cacheKey, prefix)
+	if !ok || suffix == "" {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(suffix))
+	return hex.EncodeToString(digest[:])
 }
 
 func AppendChannelAffinityAdminInfo(c *gin.Context, other *model.LogOther) {
