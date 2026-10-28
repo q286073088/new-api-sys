@@ -764,6 +764,14 @@ export function extractUsageOnComplete(task, result, body) { return (body || {})
 			body: map[string]any{"image_count": dto.MaxImageN + 1},
 		},
 		{
+			name: "case-insensitive duration key with separators",
+			body: map[string]any{"Duration_Seconds": relaycommon.MaxTaskDurationSeconds + 1},
+		},
+		{
+			name: "case-insensitive image count key with separators",
+			body: map[string]any{"IMAGE-COUNT": dto.MaxImageN + 1},
+		},
+		{
 			name: "negative resolved duration",
 			body: map[string]any{"duration": -1},
 		},

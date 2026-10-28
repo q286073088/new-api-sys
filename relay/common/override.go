@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/QuantumNous/new-api/common"
 	kitreasoning "github.com/QuantumNous/new-api/relaykit/relayconvert/reasoning"
@@ -20,6 +21,8 @@ import (
 )
 
 var negativeIndexRegexp = regexp.MustCompile(`\.(-\d+)`)
+
+var paramOverrideRegexCache sync.Map // pattern -> *regexp.Regexp
 
 const (
 	paramOverrideContextRequestHeaders = "request_headers"
@@ -1896,10 +1899,15 @@ func regexReplaceStringValue(data []byte, path, pattern, replacement string) ([]
 	if pattern == "" {
 		return data, fmt.Errorf("regex pattern is required")
 	}
-	re, err := regexp.Compile(pattern)
-	if err != nil {
-		return data, err
+	cached, ok := paramOverrideRegexCache.Load(pattern)
+	if !ok {
+		compiled, err := regexp.Compile(pattern)
+		if err != nil {
+			return data, err
+		}
+		cached, _ = paramOverrideRegexCache.LoadOrStore(pattern, compiled)
 	}
+	re := cached.(*regexp.Regexp)
 	return sjson.SetBytes(data, path, re.ReplaceAllString(current.String(), replacement))
 }
 
