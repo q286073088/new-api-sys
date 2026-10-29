@@ -137,6 +137,11 @@ async function renderCreateDrawer(): Promise<void> {
     },
     { timeout: 1500 }
   )
+  await waitFor(() => {
+    expect(
+      document.querySelector<HTMLSelectElement>('#api-key-group-mode')?.value
+    ).toBe('inherit')
+  })
 }
 
 function findButton(text: string, required: true): HTMLButtonElement
@@ -235,7 +240,7 @@ describe('API keys mutate drawer Auto group integration', () => {
     for (const payload of createdPayloads) {
       expect(payload.group).toBe('auto')
       expect(payload.auto_groups).toEqual([])
-      expect(payload.cross_group_retry).toBe(true)
+      expect(payload.cross_group_retry).toBe(false)
     }
   })
 

@@ -45,7 +45,6 @@ await i18n.use(initReactI18next).init({
 function CellHarness(props: {
   group: string
   ratio?: number | string
-  crossGroupRetry?: boolean
   shouldReduceMotion?: boolean
 }) {
   return (
@@ -54,7 +53,6 @@ function CellHarness(props: {
         <ApiKeyGroupCell
           group={props.group}
           ratio={props.ratio}
-          crossGroupRetry={props.crossGroupRetry ?? false}
           shouldReduceMotion={props.shouldReduceMotion ?? false}
         />
       </TooltipProvider>
@@ -87,9 +85,7 @@ describe('API key group table cell', () => {
   })
 
   test('keeps the group and compact localized multiplier together with one subtle flowing edge', () => {
-    const { container } = render(
-      <CellHarness group='auto' ratio='自动' crossGroupRetry />
-    )
+    const { container } = render(<CellHarness group='auto' ratio='自动' />)
     const group = screen.getByText('Cross-group')
     const multiplier = screen
       .getByText('Auto')

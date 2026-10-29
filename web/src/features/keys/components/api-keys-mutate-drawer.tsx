@@ -63,7 +63,6 @@ import {
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { RelatedPolicyLink } from '@/features/system-settings/request-policies/related-policy-link'
 import { useStatus } from '@/hooks/use-status'
 import { getUserModels, getUserGroups } from '@/lib/api'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
@@ -281,7 +280,6 @@ export function ApiKeysMutateDrawer({
       if (currentGroup === 'auto') {
         form.setValue('auto_groups', [])
         form.setValue('auto_groups_mode', 'inherit')
-        form.setValue('cross_group_retry', false)
       }
     }
   }, [groups, form, selectedGroup])
@@ -437,37 +435,40 @@ export function ApiKeysMutateDrawer({
                         groups.find((item) => item.value !== 'auto')?.value ??
                         ''
                       form.setValue('group', nextGroup, { shouldDirty: true })
-                      form.setValue('cross_group_retry', false, {
-                        shouldDirty: true,
-                      })
                       return
                     }
                     form.setValue('group', 'auto', { shouldDirty: true })
                     form.setValue('auto_groups_mode', 'custom', {
                       shouldDirty: true,
                     })
-                    if (selectedGroup !== 'auto') {
-                      form.setValue('cross_group_retry', true, {
+                    if (mode === 'inherit') {
+                      form.setValue('auto_groups', [], { shouldDirty: true })
+                      form.setValue('auto_groups_mode', 'inherit', {
                         shouldDirty: true,
                       })
-                      if (
-                        mode === 'custom' &&
-                        selectedGroup &&
-                        form.getValues('auto_groups').length === 0
-                      ) {
-                        form.setValue('auto_groups', [selectedGroup], {
-                          shouldDirty: true,
-                        })
-                      }
+                      return
+                    }
+                    if (
+                      selectedGroup !== 'auto' &&
+                      mode === 'custom' &&
+                      selectedGroup &&
+                      form.getValues('auto_groups').length === 0
+                    ) {
+                      form.setValue('auto_groups', [selectedGroup], {
+                        shouldDirty: true,
+                      })
                     }
                   }}
                 >
                   <option value='single'>{t('Single group')}</option>
+                  <option value='inherit'>
+                    {t('Inherit global Auto order')}
+                  </option>
                   <option value='custom'>{t('Custom multiple groups')}</option>
                 </NativeSelect>
                 <FormDescription>
                   {t(
-                    'One API key can access models from all selected groups. Groups without the requested model are skipped; existing retry rules remain unchanged.'
+                    'One API key can access models from all selected groups. Groups without the requested model are skipped; retries stay within the selected group.'
                   )}
                 </FormDescription>
               </FormItem>
@@ -487,15 +488,6 @@ export function ApiKeysMutateDrawer({
                           value={field.value}
                           onValueChange={(group) => {
                             field.onChange(group)
-                            if (group === 'auto') {
-                              form.setValue('cross_group_retry', true, {
-                                shouldDirty: true,
-                              })
-                              return
-                            }
-                            form.setValue('cross_group_retry', false, {
-                              shouldDirty: true,
-                            })
                           }}
                           placeholder={t('Select a group')}
                         />
@@ -521,12 +513,12 @@ export function ApiKeysMutateDrawer({
                       <FormControl>
                         <AutoGroupOrderEditor
                           value={field.value}
-                          mode='custom'
+                          mode={autoGroupsMode}
                           options={groups}
                           globalOptions={globalAutoGroupOptions}
                           maxCount={maxAutoGroups}
                           onChange={(value) => {
-                            form.setValue('auto_groups_mode', 'custom', {
+                            form.setValue('auto_groups_mode', value.mode, {
                               shouldDirty: true,
                               shouldValidate: false,
                             })
@@ -542,34 +534,6 @@ export function ApiKeysMutateDrawer({
                         />
                       </FormControl>
                       <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              )}
-
-              {selectedGroup === 'auto' && (
-                <FormField
-                  control={form.control}
-                  name='cross_group_retry'
-                  render={({ field }) => (
-                    <FormItem className={sideDrawerSwitchItemClassName()}>
-                      <div className='flex flex-col gap-0.5'>
-                        <FormLabel className='text-sm'>
-                          {t('Cross-group retry')}
-                        </FormLabel>
-                        <FormDescription className='line-clamp-2 text-xs sm:line-clamp-none'>
-                          {t(
-                            'When enabled, if channels in the current group fail, it will try channels in the next group in order.'
-                          )}
-                          <RelatedPolicyLink section='routing' />
-                        </FormDescription>
-                      </div>
-                      <FormControl>
-                        <Switch
-                          checked={!!field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
                     </FormItem>
                   )}
                 />

@@ -43,16 +43,16 @@ func AppendTaskPluginIdentityFilter(c *gin.Context, pluginKey string) {
 }
 
 type RetryParam struct {
-	Ctx          *gin.Context
-	TokenGroup   string
-	ModelName    string
-	RequestPath  string
-	Retry        *int
-	Attempt      int
-	retryLimit   *int
-	modelLimit   bool
-	resetNextTry bool
-	attempted    map[int]struct{}
+	Ctx           *gin.Context
+	TokenGroup    string
+	ModelName     string
+	RequestPath   string
+	Retry         *int
+	Attempt       int
+	retryLimit    *int
+	modelLimit    bool
+	selectedGroup string
+	attempted     map[int]struct{}
 }
 
 // GetRetryLimit freezes the original model's retry budget for this request.
@@ -69,7 +69,7 @@ func (p *RetryParam) GetRemainingRetries() int {
 	if p.modelLimit {
 		return limit - p.Attempt
 	}
-	// Unconfigured models retain the existing per-group retry behavior.
+	// Unconfigured models use the global request retry budget.
 	return limit - p.GetRetry()
 }
 
@@ -86,18 +86,10 @@ func (p *RetryParam) SetRetry(retry int) {
 
 func (p *RetryParam) IncreaseRetry() {
 	p.Attempt++
-	if p.resetNextTry {
-		p.resetNextTry = false
-		return
-	}
 	if p.Retry == nil {
 		p.Retry = new(int)
 	}
 	*p.Retry++
-}
-
-func (p *RetryParam) ResetRetryNextTry() {
-	p.resetNextTry = true
 }
 
 func (p *RetryParam) MarkAttemptedChannel(channelID int) {
@@ -112,10 +104,9 @@ func (p *RetryParam) MarkAttemptedChannel(channelID int) {
 
 // CacheGetRandomSatisfiedChannel tries unattempted eligible channels at the
 // current priority before moving lower, within the caller's retry budget.
-// For auto groups, a group without eligible channels is skipped. If cross-group
-// retry is enabled, reaching the per-group retry budget prepares the next group;
-// it does not require exhausting all channels first. Selection errors are
-// returned immediately, not treated as an empty group.
+// Initial Auto selection skips groups without the requested model; retries stay
+// in the group selected for the request. Selection errors are returned
+// immediately, not treated as an empty group.
 func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, error) {
 	var channel *model.Channel
 	var err error
@@ -129,29 +120,25 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 			return nil, selectGroup, errors.New("auto groups is not enabled")
 		}
 
-		// startGroupIndex: the group index to start searching from
-		// startGroupIndex: 开始搜索的分组索引
-		startGroupIndex := 0
-		crossGroupRetry := common.GetContextKeyBool(param.Ctx, constant.ContextKeyTokenCrossGroupRetry)
-
-		if lastGroupIndex, exists := common.GetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex); exists {
-			if idx, ok := lastGroupIndex.(int); ok {
-				startGroupIndex = idx
+		if param.selectedGroup != "" {
+			if !subscriptionRequestAllowsGroup(param.Ctx, param.selectedGroup) {
+				return nil, param.selectedGroup, nil
 			}
+			channel, err = model.GetRandomSatisfiedChannelExcluding(
+				param.selectedGroup,
+				param.ModelName,
+				param.GetRetry(),
+				filters,
+				param.attempted,
+			)
+			return channel, param.selectedGroup, err
 		}
 
-		for i := startGroupIndex; i < len(autoGroups); i++ {
-			autoGroup := autoGroups[i]
+		for _, autoGroup := range autoGroups {
 			if !subscriptionRequestAllowsGroup(param.Ctx, autoGroup) {
 				continue
 			}
-			// Per-group retry count, also used as a legacy priority index for
-			// callers without attempt tracking.
 			priorityRetry := param.GetRetry()
-			// A group skipped during this selection starts with its first try.
-			if i > startGroupIndex {
-				priorityRetry = 0
-			}
 			logger.LogDebug(param.Ctx, "Auto selecting group: %s, priorityRetry: %d", autoGroup, priorityRetry)
 
 			channel, err = model.GetRandomSatisfiedChannelExcluding(
@@ -168,36 +155,12 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 				// Current group has no available channel for this model, try next group
 				// 当前分组没有该模型的可用渠道，尝试下一个分组
 				logger.LogDebug(param.Ctx, "No available channel in group %s for model %s at priorityRetry %d, trying next group", autoGroup, param.ModelName, priorityRetry)
-				// 重置状态以尝试下一个分组
-				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, i+1)
-				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupRetryIndex, 0)
-				// Reset retry counter so outer loop can continue for next group
-				// 重置重试计数器，以便外层循环可以为下一个分组继续
-				param.SetRetry(0)
 				continue
 			}
 			common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroup, autoGroup)
 			selectGroup = autoGroup
+			param.selectedGroup = autoGroup
 			logger.LogDebug(param.Ctx, "Auto selected group: %s", autoGroup)
-
-			// Prepare state for next retry
-			// 为下一次重试准备状态
-			if crossGroupRetry && priorityRetry >= param.GetRetryLimit() {
-				// Current group has exhausted all retries, prepare to switch to next group
-				// This request still uses current group, but next retry will use next group
-				// 当前分组已用完所有重试次数，准备切换到下一个分组
-				// 本次请求仍使用当前分组，但下次重试将使用下一个分组
-				logger.LogDebug(param.Ctx, "Current group %s retries exhausted (priorityRetry=%d >= RetryTimes=%d), preparing switch to next group for next retry", autoGroup, priorityRetry, param.GetRetryLimit())
-				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, i+1)
-				// Reset retry counter so outer loop can continue for next group
-				// 重置重试计数器，以便外层循环可以为下一个分组继续
-				param.SetRetry(0)
-				param.ResetRetryNextTry()
-			} else {
-				// Stay in current group, save current state
-				// 保持在当前分组，保存当前状态
-				common.SetContextKey(param.Ctx, constant.ContextKeyAutoGroupIndex, i)
-			}
 			break
 		}
 	} else {
@@ -335,6 +298,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 					for _, g := range GetRequestAutoGroups(c, userGroup) {
 						if subscriptionRequestAllowsGroup(c, g) && model.IsChannelEnabledForGroupModel(g, modelName, preferred.Id) {
 							selectGroup = g
+							retry.selectedGroup = g
 							common.SetContextKey(c, constant.ContextKeyAutoGroup, g)
 							channel = preferred
 							affinityUsable = true
@@ -374,7 +338,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 		if channel == nil {
 			return nil, selectGroup, &ChannelSelectError{
 				StatusCode: http.StatusServiceUnavailable, Code: types.ErrorCodeModelNotFound, MessageID: i18n.MsgDistributorNoAvailableChannel,
-				Params: map[string]any{"Group": usingGroup, "Model": modelName}, NoAvailableChannel: true,
+				Params: map[string]any{"Group": selectGroup, "Model": modelName}, NoAvailableChannel: true,
 			}
 		}
 	}

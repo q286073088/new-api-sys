@@ -2172,7 +2172,7 @@ func mergeObjects(data []byte, path string, value any, keepOrigin bool) ([]byte,
 //   - user_id：已认证用户 ID。
 //   - user_group：用户所属分组。
 //   - token_group：令牌指定的分组；未指定时回退为用户分组。
-//   - using_group：当前实际使用的分组，自动跨分组重试时可能变化。
+//   - using_group：当前实际使用的分组；Auto 请求重试时保持首次选定的分组。
 //   - request_path：请求路径
 //   - is_channel_test：是否为渠道测试请求（同 is_test）。
 func BuildParamOverrideContext(info *RelayInfo) map[string]any {

@@ -174,7 +174,6 @@ func TestAutoGroupSelectionReturnsDatabaseErrors(t *testing.T) {
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
 	common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
-	common.SetContextKey(ctx, constant.ContextKeyTokenCrossGroupRetry, true)
 
 	_, _, selectErr := SelectChannelForRequest(ctx, "database-error-model", &RetryParam{
 		Ctx:        ctx,
@@ -193,14 +192,14 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	db := setupChannelSelectAutoGroupsTest(t)
 	const modelName = "auto-groups-runtime-model"
 	createChannelSelectAutoGroupsChannel(t, db, 2101, "vip", modelName)
-	createChannelSelectAutoGroupsChannel(t, db, 2102, "default", modelName)
+	createChannelSelectAutoGroupsChannel(t, db, 2102, "vip", modelName)
+	createChannelSelectAutoGroupsChannel(t, db, 2103, "default", "another-model")
 	model.InitChannelCache()
 
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
 	common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
-	common.SetContextKey(ctx, constant.ContextKeyTokenCrossGroupRetry, true)
 
 	retry := 0
 	param := &RetryParam{
@@ -214,7 +213,7 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	first, selectedGroup, err := CacheGetRandomSatisfiedChannel(param)
 	require.NoError(t, err)
 	require.NotNil(t, first)
-	assert.Equal(t, 2101, first.Id)
+	assert.Contains(t, []int{2101, 2102}, first.Id)
 	assert.Equal(t, "vip", selectedGroup)
 	assert.Equal(t, "vip", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
 	assert.Empty(t, setting.GetAutoGroups(), "the selection must not depend on the global Auto list")
@@ -224,12 +223,29 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	second, selectedGroup, err := CacheGetRandomSatisfiedChannel(param)
 	require.NoError(t, err)
 	require.NotNil(t, second)
-	assert.Equal(t, 2102, second.Id)
-	assert.Equal(t, "default", selectedGroup)
-	assert.Equal(t, "default", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
+	assert.NotEqual(t, first.Id, second.Id, "retry should rotate within the selected group")
+	assert.Contains(t, []int{2101, 2102}, second.Id)
+	assert.Equal(t, "vip", selectedGroup)
+	assert.Equal(t, "vip", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
+
+	param.MarkAttemptedChannel(second.Id)
+	param.IncreaseRetry()
+	third, selectedGroup, err := CacheGetRandomSatisfiedChannel(param)
+	require.NoError(t, err)
+	require.NotNil(t, third, "retry should not move to a group without the model")
+	assert.Contains(t, []int{2101, 2102}, third.Id)
+	assert.Equal(t, "vip", selectedGroup)
+	assert.Equal(t, "vip", common.GetContextKeyString(ctx, constant.ContextKeyAutoGroup))
+
+	model.CacheUpdateChannelStatus(2101, common.ChannelStatusManuallyDisabled)
+	model.CacheUpdateChannelStatus(2102, common.ChannelStatusManuallyDisabled)
+	_, _, selectErr := SelectChannelForRequest(ctx, modelName, param)
+	require.NotNil(t, selectErr)
+	assert.True(t, selectErr.NoAvailableChannel)
+	assert.Equal(t, "vip", selectErr.Params["Group"], "retry exhaustion should report the selected group")
 }
 
-func TestAutoGroupsRouteDisjointModelsWithoutChangingRetryRules(t *testing.T) {
+func TestAutoGroupsRouteDisjointModelsByOrderedAvailability(t *testing.T) {
 	db := setupChannelSelectAutoGroupsTest(t)
 	createChannelSelectAutoGroupsChannel(t, db, 101, "default", "gpt-5.6-sol")
 	createChannelSelectAutoGroupsChannel(t, db, 102, "vip", "deepseek-v4-flash")
@@ -242,7 +258,6 @@ func TestAutoGroupsRouteDisjointModelsWithoutChangingRetryRules(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
 			common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, []string{"default", "vip"})
-			common.SetContextKey(c, constant.ContextKeyTokenCrossGroupRetry, false)
 			channel, group, err := CacheGetRandomSatisfiedChannel(&RetryParam{Ctx: c, ModelName: tc.name, TokenGroup: "auto"})
 			require.NoError(t, err)
 			require.NotNil(t, channel)

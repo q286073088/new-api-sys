@@ -68,6 +68,7 @@ describe('API key Auto group form mapping', () => {
     expect(defaults.auto_groups_mode).toBe('inherit')
     expect(defaults.auto_groups).toEqual([])
     expect(transformFormDataToPayload(defaults).auto_groups).toEqual([])
+    expect(transformFormDataToPayload(defaults).cross_group_retry).toBe(false)
   })
 
   test('maps omitted, null, and empty snapshots to inheritance on edit', () => {

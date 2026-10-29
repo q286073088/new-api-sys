@@ -152,13 +152,11 @@ export function useApiKeysColumns(now: number): ColumnDef<ApiKey>[] {
         accessorKey: 'group',
         header: t('Group'),
         cell: ({ row }) => {
-          const apiKey = row.original
           const group = row.getValue('group') as string
           return (
             <ApiKeyGroupCell
               group={group}
               ratio={groupRatios[group]}
-              crossGroupRetry={apiKey.cross_group_retry}
               shouldReduceMotion={shouldReduceMotion}
             />
           )

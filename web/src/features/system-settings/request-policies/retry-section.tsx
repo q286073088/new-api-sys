@@ -81,7 +81,7 @@ export function RetrySection() {
               </FormControl>
               <FormDescription>
                 {t(
-                  'Use the model name requested by the client. A model override limits retries across the entire request; 0 disables retries. Unlisted models keep the global and cross-group retry behavior.'
+                  'Use the model name requested by the client. A model override limits retries across the entire request; 0 disables retries. Unlisted models use the global retry limit and stay within the selected group.'
                 )}
               </FormDescription>
               <FormMessage />

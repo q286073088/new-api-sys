@@ -32,10 +32,8 @@ func TestModelRetryLimitsValidateAndFreezePerRequest(t *testing.T) {
 	assert.Equal(t, 2, param.GetRetryLimit())
 	require.NoError(t, operation_setting.UpdateModelRetryTimes(`{"fast":1}`))
 	assert.Equal(t, 2, param.GetRetryLimit(), "an in-flight request retains its retry budget")
-	param.SetRetry(0)
-	param.ResetRetryNextTry()
 	param.IncreaseRetry()
-	assert.Equal(t, 1, param.Attempt, "switching groups must not reset total attempts")
+	assert.Equal(t, 1, param.Attempt, "a retry attempt counts toward the request total")
 	for _, value := range []string{`null`, `[]`, `{"x":null}`, `{"x":-1}`, `{"x":11}`, `{"x":1.5}`, `{"x":"2"}`, `{" ":2}`} {
 		assert.Error(t, operation_setting.UpdateModelRetryTimes(value))
 	}
