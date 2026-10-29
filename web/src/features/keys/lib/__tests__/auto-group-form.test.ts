@@ -92,6 +92,13 @@ describe('API key Auto group form mapping', () => {
     }
   })
 
+  test('preserves the deprecated retry field when editing an existing key', () => {
+    const defaults = transformApiKeyToFormDefaults(baseApiKey)
+
+    expect(defaults.cross_group_retry).toBe(true)
+    expect(transformFormDataToPayload(defaults).cross_group_retry).toBe(true)
+  })
+
   test('filters a stored snapshot before applying a lowered limit', () => {
     const defaults = transformApiKeyToFormDefaults(
       {

@@ -116,10 +116,10 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 
 	if param.TokenGroup == "auto" {
 		autoGroups := GetRequestAutoGroups(param.Ctx, userGroup)
-		if len(autoGroups) == 0 {
-			return nil, selectGroup, errors.New("auto groups is not enabled")
+		if param.selectedGroup == "" {
+			// The distributor and relay controller use separate RetryParam values.
+			param.selectedGroup = common.GetContextKeyString(param.Ctx, constant.ContextKeyAutoGroup)
 		}
-
 		if param.selectedGroup != "" {
 			if !subscriptionRequestAllowsGroup(param.Ctx, param.selectedGroup) {
 				return nil, param.selectedGroup, nil
@@ -132,6 +132,9 @@ func CacheGetRandomSatisfiedChannel(param *RetryParam) (*model.Channel, string, 
 				param.attempted,
 			)
 			return channel, param.selectedGroup, err
+		}
+		if len(autoGroups) == 0 {
+			return nil, selectGroup, errors.New("auto groups is not enabled")
 		}
 
 		for _, autoGroup := range autoGroups {
@@ -345,7 +348,7 @@ func SelectChannelForRequest(c *gin.Context, modelName string, retry *RetryParam
 	if ok, kind := model.ChannelSatisfiesFilters(channel, modelName, constraints.Filters); !ok {
 		return nil, selectGroup, &ChannelSelectError{
 			StatusCode: http.StatusServiceUnavailable, Code: types.ErrorCodeModelNotFound, MessageID: i18n.MsgDistributorNoAvailableChannel,
-			Params:     map[string]any{"Group": common.GetContextKeyString(c, constant.ContextKeyUsingGroup), "Model": modelName},
+			Params:     map[string]any{"Group": selectGroup, "Model": modelName},
 			FilterKind: kind, Channel: channel, NoAvailableChannel: true,
 		}
 	}

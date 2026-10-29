@@ -245,6 +245,60 @@ func TestCacheGetRandomSatisfiedChannelUsesTokenAutoGroupsWhenGlobalAutoIsEmpty(
 	assert.Equal(t, "vip", selectErr.Params["Group"], "retry exhaustion should report the selected group")
 }
 
+func TestAutoGroupRetryKeepsGroupAcrossRetryParamInstances(t *testing.T) {
+	const modelName = "auto-group-retry-lifecycle-model"
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		name, nextGroupModel string
+	}{
+		{"next_group_without_model", "another-model"},
+		{"next_group_with_model", modelName},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupChannelSelectAutoGroupsTest(t)
+			createChannelSelectAutoGroupsChannel(t, db, 2111, "vip", modelName)
+			createChannelSelectAutoGroupsChannel(t, db, 2113, "vip", modelName)
+			createChannelSelectAutoGroupsChannel(t, db, 2112, "default", tc.nextGroupModel)
+			model.InitChannelCache()
+
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
+			common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip", "default"})
+
+			firstChannel, selectedGroup, selectErr := SelectChannelForRequest(ctx, modelName, &RetryParam{
+				Ctx: ctx, TokenGroup: "auto", ModelName: modelName, Retry: common.GetPointer(0),
+			})
+			require.Nil(t, selectErr)
+			require.NotNil(t, firstChannel)
+			assert.Contains(t, []int{2111, 2113}, firstChannel.Id)
+			assert.Equal(t, "vip", selectedGroup)
+
+			// The relay controller creates a new RetryParam after middleware selection.
+			model.CacheUpdateChannelStatus(firstChannel.Id, common.ChannelStatusManuallyDisabled)
+			retryChannel, retrySelectedGroup, err := CacheGetRandomSatisfiedChannel(&RetryParam{
+				Ctx: ctx, TokenGroup: "auto", ModelName: modelName, Retry: common.GetPointer(1),
+			})
+			require.NoError(t, err)
+			require.NotNil(t, retryChannel)
+			assert.NotEqual(t, firstChannel.Id, retryChannel.Id)
+			assert.Equal(t, "vip", retrySelectedGroup)
+
+			model.CacheUpdateChannelStatus(retryChannel.Id, common.ChannelStatusManuallyDisabled)
+			exhaustedAttempt := &RetryParam{
+				Ctx: ctx, TokenGroup: "auto", ModelName: modelName, Retry: common.GetPointer(2),
+			}
+			channel, group, err := CacheGetRandomSatisfiedChannel(exhaustedAttempt)
+			require.NoError(t, err)
+			assert.Nil(t, channel, "an available channel in a later group must not be used")
+			assert.Equal(t, "vip", group)
+			_, _, selectErr = SelectChannelForRequest(ctx, modelName, exhaustedAttempt)
+			require.NotNil(t, selectErr)
+			assert.True(t, selectErr.NoAvailableChannel)
+			assert.Equal(t, "vip", selectErr.Params["Group"])
+		})
+	}
+}
+
 func TestAutoGroupsRouteDisjointModelsByOrderedAvailability(t *testing.T) {
 	db := setupChannelSelectAutoGroupsTest(t)
 	createChannelSelectAutoGroupsChannel(t, db, 101, "default", "gpt-5.6-sol")

@@ -33,10 +33,10 @@ await i18n.use(initReactI18next).init({
     en: {
       translation: {
         Auto: 'Auto',
-        'Cross-group': 'Cross-group',
+        'Auto routing': 'Auto routing',
         Ratio: 'Ratio',
-        'Automatically selects the best available group with circuit breaker mechanism':
-          'Automatically selects the best available group with circuit breaker mechanism',
+        'Selects the first group in the configured order with an available channel for the requested model.':
+          'Selects the first group in the configured order with an available channel for the requested model.',
       },
     },
   },
@@ -84,9 +84,9 @@ describe('API key group table cell', () => {
     ).toBeVisible()
   })
 
-  test('keeps the group and compact localized multiplier together with one subtle flowing edge', () => {
+  test('labels Auto routing and explains ordered model availability', async () => {
     const { container } = render(<CellHarness group='auto' ratio='自动' />)
-    const group = screen.getByText('Cross-group')
+    const group = screen.getByText('Auto routing')
     const multiplier = screen
       .getByText('Auto')
       .closest<HTMLElement>('[data-slot="badge"]')
@@ -101,6 +101,11 @@ describe('API key group table cell', () => {
     expect(group.closest('[data-api-key-group-cell]')).toContainElement(
       multiplier
     )
+    await userEvent.tab()
+    const tooltipText = await screen.findByText(
+      'Selects the first group in the configured order with an available channel for the requested model.'
+    )
+    expect(tooltipText.closest('[data-slot="tooltip-content"]')).toBeVisible()
   })
 
   test('keeps the automatic tag visible but static when reduced motion is requested', () => {
@@ -113,7 +118,7 @@ describe('API key group table cell', () => {
 
   test('does not invent a multiplier while automatic ratio data is unavailable', () => {
     render(<CellHarness group='auto' />)
-    expect(screen.getByText('Cross-group')).toBeInTheDocument()
+    expect(screen.getByText('Auto routing')).toBeInTheDocument()
     expect(screen.queryByText('Auto')).not.toBeInTheDocument()
   })
 

@@ -80,7 +80,7 @@ export function ApiKeyGroupCell(props: ApiKeyGroupCellProps) {
         }
       >
         <StatusBadge
-          label={t('Cross-group')}
+          label={t('Auto routing')}
           variant='info'
           copyable={false}
           className='px-0'
@@ -94,7 +94,7 @@ export function ApiKeyGroupCell(props: ApiKeyGroupCellProps) {
       <TooltipContent>
         <span className='text-xs'>
           {t(
-            'Automatically selects the best available group with circuit breaker mechanism'
+            'Selects the first group in the configured order with an available channel for the requested model.'
           )}
         </span>
       </TooltipContent>
