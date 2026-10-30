@@ -30,6 +30,8 @@ type ThinkingContentInfo struct {
 	HasSentThinkingContent  bool
 }
 
+const codexResponsesLiteHeader = "X-OpenAI-Internal-Codex-Responses-Lite"
+
 const (
 	LastMessageTypeNone     = convmeta.LastMessageTypeNone
 	LastMessageTypeText     = convmeta.LastMessageTypeText
@@ -255,6 +257,49 @@ func (info *RelayInfo) RequestedImageCount() int {
 		return int(count)
 	}
 	return 1
+}
+
+// UsesCodexResponsesLite reports whether the request is sent upstream with
+// Codex Responses Lite enabled. A channel header override takes precedence over
+// the incoming request header, matching how outbound headers are built.
+func (info *RelayInfo) UsesCodexResponsesLite() bool {
+	if info == nil {
+		return false
+	}
+	headerValue := ""
+	overridden := false
+	for key, value := range GetEffectiveHeaderOverride(info) {
+		if strings.EqualFold(key, codexResponsesLiteHeader) {
+			headerValue = strings.TrimSpace(fmt.Sprint(value))
+			overridden = true
+			break
+		}
+	}
+	if name, ok := strings.CutPrefix(headerValue, "{client_header:"); ok {
+		name, ok = strings.CutSuffix(name, "}")
+		headerValue = ""
+		if ok {
+			for key, value := range info.RequestHeaders {
+				if strings.EqualFold(key, strings.TrimSpace(name)) {
+					headerValue = value
+					break
+				}
+			}
+		}
+	} else if !overridden {
+		for key, value := range info.RequestHeaders {
+			if strings.EqualFold(key, codexResponsesLiteHeader) {
+				headerValue = value
+				break
+			}
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(headerValue)) {
+	case "", "0", "false", "no":
+		return false
+	default:
+		return true
+	}
 }
 
 func (info *RelayInfo) InitChannelMeta(c *gin.Context) {

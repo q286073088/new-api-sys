@@ -96,6 +96,36 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 		request.Instructions = json.RawMessage(`""`)
 	}
 
+	// Codex Responses Lite rejects requests unless reasoning.context is
+	// "all_turns" and parallel tool calls are disabled. Codex CLI sets both
+	// itself, but a client whose model metadata missed the Lite flag may omit
+	// them, so normalize from the passthrough header instead of the model name.
+	if info != nil && info.UsesCodexResponsesLite() {
+		// ResponsesHelper rebuilds compact requests without the undocumented
+		// reasoning field; restore it from the original Codex request while
+		// keeping any effort that the model suffix conversion just produced.
+		if compactRequest, ok := info.Request.(*dto.OpenAIResponsesCompactionRequest); ok && compactRequest.Reasoning != nil {
+			reasoning := *compactRequest.Reasoning
+			if request.Reasoning != nil {
+				if request.Reasoning.Effort != "" {
+					reasoning.Effort = request.Reasoning.Effort
+				}
+				if request.Reasoning.Summary != "" {
+					reasoning.Summary = request.Reasoning.Summary
+				}
+				if len(request.Reasoning.Mode) > 0 {
+					reasoning.Mode = request.Reasoning.Mode
+				}
+			}
+			request.Reasoning = &reasoning
+		}
+		request.ParallelToolCalls = json.RawMessage("false")
+		if request.Reasoning == nil {
+			request.Reasoning = &dto.Reasoning{}
+		}
+		request.Reasoning.Context = json.RawMessage(`"all_turns"`)
+	}
+
 	if isCompact {
 		return request, nil
 	}

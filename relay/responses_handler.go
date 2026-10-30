@@ -27,7 +27,8 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		// model, input, instructions, previous_response_id, prompt_cache_key,
 		// prompt_cache_options, prompt_cache_retention, service_tier.
 		// Undocumented Codex-parity fields (tools, reasoning, text) are parsed
-		// for client compatibility but intentionally not sent upstream.
+		// for client compatibility but intentionally not sent upstream here;
+		// the Codex adaptor restores reasoning when Responses Lite requires it.
 		responsesReq = &dto.OpenAIResponsesRequest{
 			Model:                req.Model,
 			Input:                req.Input,
