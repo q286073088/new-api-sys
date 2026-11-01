@@ -551,7 +551,14 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 		user.DisplayName = provider.GetName() + " User"
 	}
 	if oauthUser.Email != "" {
-		user.Email = model.NormalizeEmail(oauthUser.Email)
+		// Provider-verified addresses are not above the site's address policy:
+		// an account created through OAuth must satisfy the same domain and alias
+		// rules as one created through the registration form.
+		email, err := service.ValidateAccountEmail(oauthUser.Email)
+		if err != nil {
+			return nil, nil, err
+		}
+		user.Email = email
 		if err := model.EnsureEmailAvailable(user.Email, 0); err != nil {
 			if errors.Is(err, model.ErrEmailAlreadyTaken) {
 				return nil, nil, &OAuthEmailAlreadyTakenError{}

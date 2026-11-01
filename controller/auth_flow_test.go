@@ -1357,3 +1357,74 @@ func TestOAuthLoginRequiresInitiatingBrowser(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, recorder.Code)
 	assert.Zero(t, provider.exchangeCalls)
 }
+
+func TestRegistrationEnforcesEmailPolicyWithoutVerification(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	oldRegister, oldPasswordRegister, oldEmailVerification := common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled
+	oldQuota := common.QuotaForNewUser
+	oldDomainRestriction, oldWhitelist := common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist
+	common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled, common.QuotaForNewUser = true, true, false, 0
+	common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist = true, []string{"qq.com"}
+	t.Cleanup(func() {
+		common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled, common.QuotaForNewUser = oldRegister, oldPasswordRegister, oldEmailVerification, oldQuota
+		common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist = oldDomainRestriction, oldWhitelist
+	})
+	for _, tc := range []struct {
+		name, email string
+		success     bool
+	}{
+		{"allowed-domain", "buyer@qq.com", true},
+		{"blocked-domain", "bulk@gmail.com", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := common.Marshal(map[string]any{"username": tc.name, "password": "registration-password", "email": tc.email})
+			require.NoError(t, err)
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/register", strings.NewReader(string(body)))
+			Register(ctx)
+			var response struct {
+				Success bool `json:"success"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			require.Equal(t, tc.success, response.Success, recorder.Body.String())
+			var count int64
+			require.NoError(t, db.Model(&model.User{}).Where("username = ?", tc.name).Count(&count).Error)
+			if tc.success {
+				assert.EqualValues(t, 1, count)
+				return
+			}
+			assert.Zero(t, count, "a rejected address must not create an account")
+		})
+	}
+}
+
+func TestOAuthRegistrationEnforcesEmailPolicy(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.UserOAuthBinding{}, &model.CustomOAuthProvider{}))
+	oldRegister := common.RegisterEnabled
+	oldQuota := common.QuotaForNewUser
+	oldDomainRestriction, oldWhitelist := common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist
+	common.RegisterEnabled, common.QuotaForNewUser = true, 0
+	common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist = true, []string{"qq.com"}
+	t.Cleanup(func() {
+		common.RegisterEnabled, common.QuotaForNewUser = oldRegister, oldQuota
+		common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist = oldDomainRestriction, oldWhitelist
+	})
+
+	provider := oauth.GetProvider("github")
+	require.NotNil(t, provider)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/github", nil)
+	_, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "policy-blocked", Username: "policy-blocked", Email: "Bulk@Gmail.com"}, &oauth.OAuthToken{}, "")
+	assert.ErrorIs(t, err, service.ErrAccountEmailRestricted)
+	var blocked int64
+	require.NoError(t, db.Model(&model.User{}).Where("username = ?", "policy-blocked").Count(&blocked).Error)
+	assert.Zero(t, blocked, "a blocked provider address must not create an account")
+
+	user, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "policy-allowed", Username: "policy-allowed", Email: "Buyer@QQ.com"}, &oauth.OAuthToken{}, "")
+	require.NoError(t, err)
+	var saved model.User
+	require.NoError(t, db.First(&saved, user.Id).Error)
+	assert.Equal(t, "buyer@qq.com", saved.Email)
+}

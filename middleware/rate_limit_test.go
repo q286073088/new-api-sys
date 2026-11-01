@@ -223,3 +223,135 @@ func TestRedisFailurePolicies(t *testing.T) {
 	assert.Empty(t, userResponse.Body.String())
 	assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/email", "192.0.2.62:12345").Code)
 }
+
+func performRegistrationRequest(router http.Handler, path string, remoteAddr string) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, path, nil)
+	request.RemoteAddr = remoteAddr
+	router.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func TestRegistrationRateLimitBucketsRotatingAddressesByNetwork(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	redisServer, _ := useRateLimitMiniRedis(t)
+	previousNetwork, previousGlobal := common.RegistrationNetworkRateLimitEnable, common.RegistrationGlobalRateLimitEnable
+	previousNetworkNum, previousNetworkDuration := common.RegistrationNetworkRateLimitNum, common.RegistrationNetworkRateLimitDuration
+	common.RegistrationNetworkRateLimitEnable, common.RegistrationGlobalRateLimitEnable = true, false
+	common.RegistrationNetworkRateLimitNum, common.RegistrationNetworkRateLimitDuration = 2, 900
+	t.Cleanup(func() {
+		common.RegistrationNetworkRateLimitEnable, common.RegistrationGlobalRateLimitEnable = previousNetwork, previousGlobal
+		common.RegistrationNetworkRateLimitNum, common.RegistrationNetworkRateLimitDuration = previousNetworkNum, previousNetworkDuration
+	})
+
+	router := gin.New()
+	require.NoError(t, router.SetTrustedProxies(nil))
+	router.POST("/register", RegistrationRateLimit(), func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
+	// A botnet rotating inside one /24 must share a single window; a different
+	// prefix keeps its own allowance.
+	assert.Equal(t, http.StatusNoContent, performRegistrationRequest(router, "/register", "198.51.100.10:1000").Code, "first address in the prefix")
+	assert.Equal(t, http.StatusNoContent, performRegistrationRequest(router, "/register", "198.51.100.11:1000").Code)
+	limited := performRegistrationRequest(router, "/register", "198.51.100.12:1000")
+	assert.Equal(t, http.StatusTooManyRequests, limited.Code)
+	assert.Equal(t, "900", limited.Header().Get("Retry-After"))
+	assert.Equal(t, http.StatusNoContent, performRegistrationRequest(router, "/register", "198.51.101.10:1000").Code)
+
+	key := redisNetworkRateLimitKey("RN", "198.51.100.10")
+	count, err := redisServer.Get(key)
+	require.NoError(t, err)
+	assert.Equal(t, "3", count, "rejected attempts stay charged to the prefix")
+}
+
+func TestRegistrationRateLimitCapsNodeWideVolume(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	redisServer, _ := useRateLimitMiniRedis(t)
+	previousNetwork, previousGlobal := common.RegistrationNetworkRateLimitEnable, common.RegistrationGlobalRateLimitEnable
+	previousGlobalNum, previousGlobalDuration := common.RegistrationGlobalRateLimitNum, common.RegistrationGlobalRateLimitDuration
+	common.RegistrationNetworkRateLimitEnable, common.RegistrationGlobalRateLimitEnable = false, true
+	common.RegistrationGlobalRateLimitNum, common.RegistrationGlobalRateLimitDuration = 2, 600
+	t.Cleanup(func() {
+		common.RegistrationNetworkRateLimitEnable, common.RegistrationGlobalRateLimitEnable = previousNetwork, previousGlobal
+		common.RegistrationGlobalRateLimitNum, common.RegistrationGlobalRateLimitDuration = previousGlobalNum, previousGlobalDuration
+	})
+
+	router := gin.New()
+	require.NoError(t, router.SetTrustedProxies(nil))
+	router.POST("/register", RegistrationRateLimit(), func(c *gin.Context) {
+		// Succeed only when the test supplies a new account name, mirroring the
+		// API's 200-with-success=false rejection contract.
+		if c.Query("create") != "" {
+			c.Set(RegistrationSuccessKey, true)
+		}
+		c.Status(http.StatusOK)
+	})
+
+	for i, address := range []string{"203.0.113.1:1000", "203.0.113.2:1000", "203.0.113.3:1000"} {
+		assert.Equal(t, http.StatusOK, performRegistrationRequest(router, "/register", address).Code, "attempt %d", i)
+	}
+	assert.False(t, redisServer.Exists(redisGlobalRateLimitKey("RG")), "attempts that create no account must not spend the shared budget")
+
+	assert.Equal(t, http.StatusOK, performRegistrationRequest(router, "/register?create=1", "203.0.113.4:1000").Code)
+	assert.Equal(t, http.StatusOK, performRegistrationRequest(router, "/register?create=1", "203.0.113.5:1000").Code)
+	assert.Equal(t, http.StatusTooManyRequests, performRegistrationRequest(router, "/register?create=1", "203.0.113.6:1000").Code)
+	count, err := redisServer.Get(redisGlobalRateLimitKey("RG"))
+	require.NoError(t, err)
+	assert.Equal(t, "2", count, "checking the shared budget must not charge it")
+}
+
+func TestRegistrationRateLimitRejectsBeforeChargingSharedBudget(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	redisServer, _ := useRateLimitMiniRedis(t)
+	previousNetwork, previousGlobal := common.RegistrationNetworkRateLimitEnable, common.RegistrationGlobalRateLimitEnable
+	previousGlobalNum, previousGlobalDuration := common.RegistrationGlobalRateLimitNum, common.RegistrationGlobalRateLimitDuration
+	common.RegistrationNetworkRateLimitEnable, common.RegistrationGlobalRateLimitEnable = false, true
+	common.RegistrationGlobalRateLimitNum, common.RegistrationGlobalRateLimitDuration = 1, 600
+	t.Cleanup(func() {
+		common.RegistrationNetworkRateLimitEnable, common.RegistrationGlobalRateLimitEnable = previousNetwork, previousGlobal
+		common.RegistrationGlobalRateLimitNum, common.RegistrationGlobalRateLimitDuration = previousGlobalNum, previousGlobalDuration
+	})
+
+	router := gin.New()
+	require.NoError(t, router.SetTrustedProxies(nil))
+	router.POST("/register", RegistrationRateLimit(), func(c *gin.Context) {
+		c.Set(RegistrationSuccessKey, true)
+		c.Status(http.StatusOK)
+	})
+
+	assert.Equal(t, http.StatusOK, performRegistrationRequest(router, "/register", "203.0.113.20:1000").Code)
+	rejected := performRegistrationRequest(router, "/register", "203.0.113.21:1000")
+	assert.Equal(t, http.StatusTooManyRequests, rejected.Code)
+	assert.Equal(t, "600", rejected.Header().Get("Retry-After"))
+	count, err := redisServer.Get(redisGlobalRateLimitKey("RG"))
+	require.NoError(t, err)
+	assert.Equal(t, "1", count, "a rejected request must not extend the window")
+}
+
+func TestRegistrationRateLimitDisabledSkipsChecks(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	_, redisClient := useRateLimitMiniRedis(t)
+	require.NoError(t, redisClient.Close())
+	previousNetwork, previousGlobal := common.RegistrationNetworkRateLimitEnable, common.RegistrationGlobalRateLimitEnable
+	common.RegistrationNetworkRateLimitEnable, common.RegistrationGlobalRateLimitEnable = false, false
+	t.Cleanup(func() {
+		common.RegistrationNetworkRateLimitEnable, common.RegistrationGlobalRateLimitEnable = previousNetwork, previousGlobal
+	})
+
+	router := gin.New()
+	require.NoError(t, router.SetTrustedProxies(nil))
+	router.POST("/register", RegistrationRateLimit(), func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
+	// Neither window is configured, so a broken Redis must not surface as an
+	// error on an endpoint that performs no registration limiting.
+	assert.Equal(t, http.StatusNoContent, performRegistrationRequest(router, "/register", "203.0.113.9:1000").Code)
+}
+
+func TestClientNetworkPrefixGroupsDelegatedRanges(t *testing.T) {
+	assert.Equal(t, "198.51.100.0/24", clientNetworkPrefix("198.51.100.77"))
+	assert.Equal(t, "2001:db8::/64", clientNetworkPrefix("2001:db8::1"))
+	assert.Equal(t, "not-an-ip", clientNetworkPrefix("not-an-ip"))
+}

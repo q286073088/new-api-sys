@@ -250,6 +250,13 @@ func Register(c *gin.Context) {
 			common.ApiErrorI18n(c, i18n.MsgUserEmailVerificationRequired)
 			return
 		}
+		// Re-check the address policy here instead of trusting the code-issuing
+		// endpoint: registration must enforce the policy itself, otherwise a code
+		// obtained before the policy changed still creates an account.
+		if _, err := service.ValidateAccountEmail(user.Email); err != nil {
+			writeSecurityOperationError(c, err)
+			return
+		}
 		if !common.VerifyCodeWithKey(user.Email, user.VerificationCode, common.EmailVerificationPurpose) {
 			common.ApiErrorI18n(c, i18n.MsgUserVerificationCodeError)
 			return
@@ -260,6 +267,13 @@ func Register(c *gin.Context) {
 				return
 			}
 			common.ApiErrorI18n(c, i18n.MsgDatabaseError)
+			return
+		}
+	} else if common.EmailDomainRestrictionEnabled || common.EmailAliasRestrictionEnabled {
+		// The policy is on but no verification code gates registration, so the
+		// address itself is the only control left.
+		if _, err := service.ValidateAccountEmail(user.Email); err != nil {
+			writeSecurityOperationError(c, err)
 			return
 		}
 	}
@@ -338,6 +352,9 @@ func Register(c *gin.Context) {
 		}
 	}
 
+	// The registration rate limiter charges its success-only window from this
+	// marker; setting it keeps "attempt" and "account created" separate.
+	c.Set(middleware.RegistrationSuccessKey, true)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
