@@ -31,6 +31,8 @@ import { EMAIL_VERIFICATION_COUNTDOWN } from '../constants'
 interface UseEmailVerificationOptions {
   turnstileToken?: string
   validateTurnstile?: () => boolean
+  onRequest?: () => void
+  onSettled?: () => void
 }
 
 /**
@@ -60,6 +62,7 @@ export function useEmailVerification(options?: UseEmailVerificationOptions) {
 
     setIsSending(true)
     try {
+      options?.onRequest?.()
       const res = await sendEmailVerification(email, options?.turnstileToken)
       if (res?.success) {
         startCountdown()
@@ -79,6 +82,7 @@ export function useEmailVerification(options?: UseEmailVerificationOptions) {
       )
       return false
     } finally {
+      options?.onSettled?.()
       setIsSending(false)
     }
   }

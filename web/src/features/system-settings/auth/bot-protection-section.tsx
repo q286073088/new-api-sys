@@ -71,13 +71,17 @@ export function BotProtectionSection({
   }, [defaultValues, form])
 
   const onSubmit = async (data: BotProtectionFormValues) => {
-    const updates = Object.entries(data).filter(
-      ([key, value]) =>
-        value !== defaultValues[key as keyof BotProtectionFormValues]
-    )
+    const keys: (keyof BotProtectionFormValues)[] = data.TurnstileCheckEnabled
+      ? ['TurnstileSiteKey', 'TurnstileSecretKey', 'TurnstileCheckEnabled']
+      : ['TurnstileCheckEnabled', 'TurnstileSiteKey', 'TurnstileSecretKey']
 
-    for (const [key, value] of updates) {
-      await updateOption.mutateAsync({ key, value: value ?? '' })
+    try {
+      for (const key of keys) {
+        if (data[key] === defaultValues[key]) continue
+        await updateOption.mutateAsync({ key, value: data[key] ?? '' })
+      }
+    } catch {
+      // The mutation reports the failure; do not enable incomplete settings.
     }
   }
 

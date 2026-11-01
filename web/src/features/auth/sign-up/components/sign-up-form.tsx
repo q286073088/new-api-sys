@@ -18,7 +18,14 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Loader2 } from 'lucide-react'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -69,6 +76,7 @@ export function SignUpForm({
   const [isWeChatDialogOpen, setIsWeChatDialogOpen] = useState(false)
   const [isWeChatSubmitting, setIsWeChatSubmitting] = useState(false)
   const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
+  const isPasswordRequestPending = useRef(false)
   const legalConsentErrorMessage = t('Please agree to the legal terms first')
 
   const { status } = useStatus()
@@ -79,6 +87,30 @@ export function SignUpForm({
     setTurnstileToken,
     validateTurnstile,
   } = useTurnstile()
+  const handleTurnstileVerify = useCallback(
+    (token: string) => {
+      if (!isPasswordRequestPending.current) setTurnstileToken(token)
+    },
+    [setTurnstileToken]
+  )
+  const clearTurnstileToken = useCallback(() => {
+    setTurnstileToken('')
+  }, [setTurnstileToken])
+
+  function handlePasswordRequestStarted() {
+    isPasswordRequestPending.current = true
+    clearTurnstileToken()
+  }
+
+  function handlePasswordRequestSettled() {
+    if (isTurnstileEnabled) {
+      clearTurnstileToken()
+      // Renew only after settlement, so a pending request cannot gain a new token.
+      setTurnstileWidgetKey((current) => current + 1)
+    }
+    isPasswordRequestPending.current = false
+  }
+
   const { redirectToLogin, handleLoginResult } = useAuthRedirect()
   const {
     isSending: isSendingCode,
@@ -88,6 +120,8 @@ export function SignUpForm({
   } = useEmailVerification({
     turnstileToken,
     validateTurnstile,
+    onRequest: handlePasswordRequestStarted,
+    onSettled: handlePasswordRequestSettled,
   })
 
   const form = useForm<z.infer<typeof registerFormSchema>>({
@@ -145,6 +179,8 @@ export function SignUpForm({
   }, [])
 
   async function onSubmit(data: z.infer<typeof registerFormSchema>) {
+    if (isPasswordRequestPending.current) return
+
     if (requiresLegalConsent && !agreedToLegal) {
       toast.error(legalConsentErrorMessage)
       return
@@ -164,15 +200,17 @@ export function SignUpForm({
 
     if (!validateTurnstile()) return
 
+    const submittedTurnstileToken = turnstileToken
     setIsLoading(true)
     try {
+      handlePasswordRequestStarted()
       const res = await register({
         username: data.username,
         password: data.password,
         email: data.email || undefined,
         verification_code: verificationCode || undefined,
         ...getReferralAttribution(),
-        turnstile: turnstileToken,
+        turnstile: submittedTurnstileToken,
       })
 
       if (res?.success) {
@@ -186,6 +224,7 @@ export function SignUpForm({
         AuthOperationError.from(error, t('Failed to create account'))
       )
     } finally {
+      handlePasswordRequestSettled()
       setIsLoading(false)
     }
   }
@@ -219,11 +258,9 @@ export function SignUpForm({
   }
 
   async function handleSendVerificationCode() {
+    if (isPasswordRequestPending.current) return
     if (!validateEmailPolicy(emailValue || '')) return
-    if (await sendCode(emailValue || '')) {
-      setTurnstileToken('')
-      setTurnstileWidgetKey((current) => current + 1)
-    }
+    await sendCode(emailValue || '')
   }
 
   const handleOpenWeChatDialog = () => {
@@ -416,7 +453,8 @@ export function SignUpForm({
             <Turnstile
               key={turnstileWidgetKey}
               siteKey={turnstileSiteKey}
-              onVerify={setTurnstileToken}
+              onVerify={handleTurnstileVerify}
+              onExpire={clearTurnstileToken}
             />
           </div>
         )}
@@ -434,6 +472,7 @@ export function SignUpForm({
           className='mt-2 w-full justify-center gap-2'
           disabled={
             isLoading ||
+            isSendingCode ||
             (requiresLegalConsent && !agreedToLegal) ||
             !turnstileReady
           }

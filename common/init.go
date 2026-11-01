@@ -138,14 +138,6 @@ func InitEnv() {
 	SearchRateLimitEnable = GetEnvOrDefaultBool("SEARCH_RATE_LIMIT_ENABLE", true)
 	SearchRateLimitNum = GetEnvOrDefault("SEARCH_RATE_LIMIT", 10)
 	SearchRateLimitDuration = int64(GetEnvOrDefault("SEARCH_RATE_LIMIT_DURATION", 60))
-
-	RegistrationNetworkRateLimitEnable = GetEnvOrDefaultBool("REGISTRATION_NETWORK_RATE_LIMIT_ENABLE", true)
-	RegistrationNetworkRateLimitNum = GetEnvOrDefault("REGISTRATION_NETWORK_RATE_LIMIT", 5)
-	RegistrationNetworkRateLimitDuration = int64(GetEnvOrDefault("REGISTRATION_NETWORK_RATE_LIMIT_DURATION", 3600))
-
-	RegistrationGlobalRateLimitEnable = GetEnvOrDefaultBool("REGISTRATION_GLOBAL_RATE_LIMIT_ENABLE", true)
-	RegistrationGlobalRateLimitNum = GetEnvOrDefault("REGISTRATION_GLOBAL_RATE_LIMIT", 60)
-	RegistrationGlobalRateLimitDuration = int64(GetEnvOrDefault("REGISTRATION_GLOBAL_RATE_LIMIT_DURATION", 3600))
 	initConstantEnv()
 }
 

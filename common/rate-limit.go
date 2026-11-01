@@ -165,35 +165,6 @@ func (l *InMemoryRateLimiter) Request(key string, maxRequestNum int, duration in
 	return allowed
 }
 
-// Count reports how many requests the key currently holds without recording a
-// new one. It prunes expired entries first, so callers can use it to check a
-// budget that is charged by a separate, success-only path.
-func (l *InMemoryRateLimiter) Count(key string, duration int64) int {
-	l.mutex.Lock()
-	defer l.mutex.Unlock()
-
-	entry, ok := l.store[key]
-	if !ok {
-		return 0
-	}
-	now := time.Now()
-	entry.requests.removeExpired(now.Unix(), duration)
-	entry.lastActive = now
-	l.lru.MoveToFront(entry.element)
-	return entry.requests.length
-}
-
-// Record appends one accepted event to the key's sliding window.
-func (l *InMemoryRateLimiter) Record(key string, duration int64) {
-	l.mutex.Lock()
-	defer l.mutex.Unlock()
-
-	now := time.Now()
-	entry := l.touchEntry(key, now)
-	entry.requests.removeExpired(now.Unix(), duration)
-	entry.requests.append(now.Unix())
-}
-
 // RateLimitReservation counts an active request towards admission until its
 // outcome is known. Failed requests release the slot without consuming quota.
 type RateLimitReservation struct {

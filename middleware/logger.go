@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -33,6 +34,14 @@ func SetUpLogger(server *gin.Engine) {
 		// Redact the log value only; the handler still needs the original query.
 		if strings.HasPrefix(path, "/api/oauth/") || strings.HasPrefix(path, "/oauth/") {
 			path, _, _ = strings.Cut(path, "?")
+		}
+		// Turnstile tokens arrive in the query for existing auth API clients.
+		// Redact only the log value; Siteverify still needs the original token.
+		if _, rawQuery, ok := strings.Cut(path, "?"); ok {
+			query, _ := url.ParseQuery(rawQuery)
+			if query.Has("turnstile") {
+				path, _, _ = strings.Cut(path, "?")
+			}
 		}
 		return fmt.Sprintf("[GIN] %s | %s | %s | %3d | %13v | %15s | %7s %s\n",
 			param.TimeStamp.Format("2006/01/02 - 15:04:05"),

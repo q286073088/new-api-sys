@@ -232,19 +232,6 @@ var (
 	SearchRateLimitEnable         = true
 	SearchRateLimitNum            = 10
 	SearchRateLimitDuration int64 = 60
-
-	// Registration limits run in addition to the per-IP critical limit so that
-	// rotating source addresses cannot turn the endpoint into an account factory.
-	// The network window applies per IPv4 /24 (IPv6 /64). Both windows are
-	// global keys inside one Redis instance, so nodes sharing that Redis share
-	// one budget while a node with its own Redis keeps a separate one.
-	RegistrationNetworkRateLimitEnable         = true
-	RegistrationNetworkRateLimitNum            = 5
-	RegistrationNetworkRateLimitDuration int64 = 3600
-
-	RegistrationGlobalRateLimitEnable         = true
-	RegistrationGlobalRateLimitNum            = 60
-	RegistrationGlobalRateLimitDuration int64 = 3600
 )
 
 var RateLimitKeyExpirationDuration = 20 * time.Minute

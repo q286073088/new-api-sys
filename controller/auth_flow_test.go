@@ -1358,73 +1358,115 @@ func TestOAuthLoginRequiresInitiatingBrowser(t *testing.T) {
 	assert.Zero(t, provider.exchangeCalls)
 }
 
-func TestRegistrationEnforcesEmailPolicyWithoutVerification(t *testing.T) {
-	db := setupManageUserTestDB(t)
-	oldRegister, oldPasswordRegister, oldEmailVerification := common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled
-	oldQuota := common.QuotaForNewUser
-	oldDomainRestriction, oldWhitelist := common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist
-	common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled, common.QuotaForNewUser = true, true, false, 0
-	common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist = true, []string{"qq.com"}
-	t.Cleanup(func() {
-		common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled, common.QuotaForNewUser = oldRegister, oldPasswordRegister, oldEmailVerification, oldQuota
-		common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist = oldDomainRestriction, oldWhitelist
-	})
+func TestRegistrationEmailPolicyRespectsVerificationSetting(t *testing.T) {
 	for _, tc := range []struct {
-		name, email string
-		success     bool
+		name, email           string
+		verification, success bool
 	}{
-		{"allowed-domain", "buyer@qq.com", true},
-		{"blocked-domain", "bulk@gmail.com", false},
+		{"password-without-email", "", false, true},
+		{"password-unverified-domain", "buyer@gmail.com", false, true},
+		{"verified-allowed-domain", "buyer@qq.com", true, true},
+		{"verified-restricted-domain", "buyer@gmail.com", true, false},
+		{"verified-restricted-alias", "buy+alias@qq.com", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			body, err := common.Marshal(map[string]any{"username": tc.name, "password": "registration-password", "email": tc.email})
+			db := setupManageUserTestDB(t)
+			oldRegister, oldPassword, oldVerification := common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled
+			oldQuota := common.QuotaForNewUser
+			oldDomain, oldAlias, oldWhitelist := common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled, common.EmailDomainWhitelist
+			common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled = true, true, tc.verification
+			common.QuotaForNewUser = 0
+			common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled, common.EmailDomainWhitelist = true, true, []string{"qq.com"}
+			t.Cleanup(func() {
+				common.RegisterEnabled, common.PasswordRegisterEnabled, common.EmailVerificationEnabled = oldRegister, oldPassword, oldVerification
+				common.QuotaForNewUser = oldQuota
+				common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled, common.EmailDomainWhitelist = oldDomain, oldAlias, oldWhitelist
+			})
+			// Simulate a valid code issued before an administrator changed the policy.
+			common.RegisterVerificationCodeWithKey(tc.email, "123456", common.EmailVerificationPurpose)
+			t.Cleanup(func() { common.DeleteKey(tc.email, common.EmailVerificationPurpose) })
+			body, err := common.Marshal(map[string]string{
+				"username": "policy-user", "password": "registration-password", "email": tc.email, "verification_code": "123456",
+			})
 			require.NoError(t, err)
 			recorder := httptest.NewRecorder()
 			ctx, _ := gin.CreateTestContext(recorder)
 			ctx.Request = httptest.NewRequest(http.MethodPost, "/api/user/register", strings.NewReader(string(body)))
 			Register(ctx)
 			var response struct {
-				Success bool `json:"success"`
+				Success bool   `json:"success"`
+				Code    string `json:"code"`
 			}
 			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 			require.Equal(t, tc.success, response.Success, recorder.Body.String())
 			var count int64
-			require.NoError(t, db.Model(&model.User{}).Where("username = ?", tc.name).Count(&count).Error)
+			require.NoError(t, db.Model(&model.User{}).Where("username = ?", "policy-user").Count(&count).Error)
 			if tc.success {
 				assert.EqualValues(t, 1, count)
-				return
+			} else {
+				assert.Zero(t, count)
+				assert.Equal(t, "EMAIL_ADDRESS_REJECTED", response.Code)
 			}
-			assert.Zero(t, count, "a rejected address must not create an account")
 		})
 	}
 }
 
-func TestOAuthRegistrationEnforcesEmailPolicy(t *testing.T) {
-	db := setupManageUserTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.UserOAuthBinding{}, &model.CustomOAuthProvider{}))
-	oldRegister := common.RegisterEnabled
-	oldQuota := common.QuotaForNewUser
-	oldDomainRestriction, oldWhitelist := common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist
-	common.RegisterEnabled, common.QuotaForNewUser = true, 0
-	common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist = true, []string{"qq.com"}
-	t.Cleanup(func() {
-		common.RegisterEnabled, common.QuotaForNewUser = oldRegister, oldQuota
-		common.EmailDomainRestrictionEnabled, common.EmailDomainWhitelist = oldDomainRestriction, oldWhitelist
-	})
+func TestOAuthRegistrationIgnoresPasswordEmailPolicy(t *testing.T) {
+	for _, providerName := range []string{"github", "linuxdo", "discord", "custom"} {
+		t.Run(providerName, func(t *testing.T) {
+			db := setupManageUserTestDB(t)
+			oldRegister, oldQuota := common.RegisterEnabled, common.QuotaForNewUser
+			oldDomain, oldAlias, oldWhitelist := common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled, common.EmailDomainWhitelist
+			common.RegisterEnabled, common.QuotaForNewUser = true, 0
+			common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled, common.EmailDomainWhitelist = true, true, []string{"qq.com"}
+			t.Cleanup(func() {
+				common.RegisterEnabled, common.QuotaForNewUser = oldRegister, oldQuota
+				common.EmailDomainRestrictionEnabled, common.EmailAliasRestrictionEnabled, common.EmailDomainWhitelist = oldDomain, oldAlias, oldWhitelist
+			})
+			provider := oauth.GetProvider(providerName)
+			if providerName == "custom" {
+				config := &model.CustomOAuthProvider{Name: "Custom", Slug: "captcha-policy-test", Enabled: true}
+				require.NoError(t, db.Create(config).Error)
+				provider = oauth.NewGenericOAuthProvider(config)
+			}
+			require.NotNil(t, provider)
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/"+providerName, nil)
+			for _, email := range []string{"Buyer+Alias@Gmail.com", ""} {
+				id := "with-email"
+				if email == "" {
+					id = "no-email"
+				}
+				user, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{
+					ProviderUserID: id, Username: "oauth-" + id, Email: email,
+				}, &oauth.OAuthToken{}, "")
+				require.NoError(t, err)
+				var saved model.User
+				require.NoError(t, db.First(&saved, user.Id).Error)
+				assert.Equal(t, model.NormalizeEmail(email), saved.Email)
+			}
+		})
+	}
+}
 
-	provider := oauth.GetProvider("github")
-	require.NotNil(t, provider)
-	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/oauth/github", nil)
-	_, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "policy-blocked", Username: "policy-blocked", Email: "Bulk@Gmail.com"}, &oauth.OAuthToken{}, "")
-	assert.ErrorIs(t, err, service.ErrAccountEmailRestricted)
-	var blocked int64
-	require.NoError(t, db.Model(&model.User{}).Where("username = ?", "policy-blocked").Count(&blocked).Error)
-	assert.Zero(t, blocked, "a blocked provider address must not create an account")
-
-	user, _, err := findOrCreateOAuthUser(ctx, provider, &oauth.OAuthUser{ProviderUserID: "policy-allowed", Username: "policy-allowed", Email: "Buyer@QQ.com"}, &oauth.OAuthToken{}, "")
-	require.NoError(t, err)
-	var saved model.User
-	require.NoError(t, db.First(&saved, user.Id).Error)
-	assert.Equal(t, "buyer@qq.com", saved.Email)
+func TestTurnstileOptionRequiresBothKeys(t *testing.T) {
+	oldSite, oldSecret := common.TurnstileSiteKey, common.TurnstileSecretKey
+	t.Cleanup(func() { common.TurnstileSiteKey, common.TurnstileSecretKey = oldSite, oldSecret })
+	for _, tc := range []struct{ name, site, secret string }{
+		{"no keys", "", ""}, {"missing secret", "site-key", ""}, {"missing site", "", "server-secret"},
+		{"blank secret", "site-key", "  "}, {"blank site", "  ", "server-secret"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			common.TurnstileSiteKey, common.TurnstileSecretKey = tc.site, tc.secret
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequest(http.MethodPut, "/api/option/", strings.NewReader(`{"key":"TurnstileCheckEnabled","value":"true"}`))
+			UpdateOption(ctx)
+			var response struct {
+				Success bool `json:"success"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			assert.False(t, response.Success, "incomplete configuration must not enable a challenge that no user can pass")
+		})
+	}
 }
