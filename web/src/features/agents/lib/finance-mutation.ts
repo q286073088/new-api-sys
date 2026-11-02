@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import axios from 'axios'
+
 import type {
   RequestVerificationOptions,
   SecurityProof,
@@ -70,4 +72,31 @@ export async function financeMutation(
       })
     ).data
   )
+}
+
+// Server-side business rejections have a definite result. Network/proxy errors
+// do not, so the original financial request must remain available for retry.
+export function isDefinitiveFinanceRejection(
+  error: unknown,
+  code?: string
+): boolean {
+  if (
+    error instanceof Error &&
+    error.cause &&
+    typeof error.cause === 'object' &&
+    'success' in error.cause &&
+    error.cause.success === false
+  ) {
+    return !code || ('code' in error.cause && error.cause.code === code)
+  }
+  if (
+    axios.isAxiosError(error) &&
+    error.response &&
+    error.response.status >= 400 &&
+    error.response.status < 500 &&
+    error.response.data?.success === false
+  ) {
+    return !code || error.response.data.code === code
+  }
+  return false
 }

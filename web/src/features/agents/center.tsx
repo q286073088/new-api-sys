@@ -30,12 +30,15 @@ import { ReferralShareLink } from '@/features/wallet/components/referral-share-c
 
 import { getAgentOverview } from './api'
 import { AccountSummary } from './components/account-summary'
+import { BalanceTransfer } from './components/balance-transfer'
+import { BalanceTransferTable } from './components/balance-transfer-table'
 import { BankCardDialog } from './components/bank-card-dialog'
 import { CommissionTable } from './components/commission-table'
 import { LedgerTable } from './components/ledger-table'
 import { WithdrawalApply } from './components/withdrawal-apply'
 import { WithdrawalTable } from './components/withdrawal-table'
 import { useAgentScope } from './hooks'
+import { useBalanceTransferRequests } from './lib/balance-transfer-request'
 import { netAvailableCents } from './lib/values'
 import { useWithdrawalRequests } from './lib/withdrawal-request'
 
@@ -48,6 +51,10 @@ export function AgentCenter() {
   })
   const [bankOpen, setBankOpen] = useState(false)
   const [applyOpen, setApplyOpen] = useState(false)
+  const [transferOpen, setTransferOpen] = useState(false)
+  const transferAttempt = useBalanceTransferRequests(
+    (state) => state.attempts[JSON.stringify(scope)]
+  )
   const attempt = useWithdrawalRequests(
     (state) => state.attempts[JSON.stringify(scope)]
   )
@@ -62,6 +69,18 @@ export function AgentCenter() {
     <SectionPageLayout>
       <SectionPageLayout.Title>{t('Agent center')}</SectionPageLayout.Title>
       <SectionPageLayout.Actions>
+        <Button
+          variant='outline'
+          disabled={
+            !transferAttempt &&
+            (!overview || netAvailableCents(overview.account) <= 0)
+          }
+          onClick={() => setTransferOpen(true)}
+        >
+          {transferAttempt
+            ? t('Retry same transfer')
+            : t('Transfer to API balance')}
+        </Button>
         <Button variant='outline' onClick={() => setBankOpen(true)}>
           {t('Bank card')}
         </Button>
@@ -106,6 +125,9 @@ export function AgentCenter() {
               <TabsTrigger value='commissions'>{t('Commissions')}</TabsTrigger>
               <TabsTrigger value='ledger'>{t('Account ledger')}</TabsTrigger>
               <TabsTrigger value='withdrawals'>{t('Withdrawals')}</TabsTrigger>
+              <TabsTrigger value='transfers'>
+                {t('Balance transfers')}
+              </TabsTrigger>
             </TabsList>
             <TabsContent value='commissions'>
               <CommissionTable />
@@ -113,10 +135,19 @@ export function AgentCenter() {
             <TabsContent value='ledger'>
               <LedgerTable />
             </TabsContent>
+            <TabsContent value='transfers'>
+              <BalanceTransferTable />
+            </TabsContent>
             <TabsContent value='withdrawals'>
               <WithdrawalTable />
             </TabsContent>
           </Tabs>
+          {transferOpen && overview && (
+            <BalanceTransfer
+              overview={overview}
+              onClose={() => setTransferOpen(false)}
+            />
+          )}
           {bankOpen && <BankCardDialog onClose={() => setBankOpen(false)} />}
           {applyOpen && overview && (
             <WithdrawalApply

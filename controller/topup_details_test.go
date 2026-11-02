@@ -23,6 +23,7 @@ func performTopupDetailsRequest(t *testing.T, method, path string) *httptest.Res
 	router := gin.New()
 	router.GET("/api/user/topup/details", GetTopUpDetails)
 	router.GET("/api/user/topup/details/export", ExportTopUpDetails)
+	router.GET("/api/user/topup/details/summary/:userId", GetTopUpDetailSummary)
 	router.GET("/api/user/topup/details/:id", GetTopUpDetail)
 	router.ServeHTTP(recorder, httptest.NewRequest(method, path, nil))
 	return recorder
@@ -367,5 +368,121 @@ func TestTopUpDetailsMixedCollations(t *testing.T) {
 			assert.Equal(t, unicodeTradeNo, gjson.Get(body, "data.trade_no").String())
 			assert.Equal(t, unicodePlatformTradeNo, gjson.Get(body, "data.platform_trade_no").String())
 		})
+	}
+}
+
+func TestTopUpDetailsUserFilterAndPaidSummary(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.OfficialPaymentOrder{}))
+	owner := model.User{Id: 12, Username: "cash-owner", AffCode: "receipt-owner"}
+	other := model.User{Id: 123, Username: "cash-owner-12", AffCode: "receipt-other"}
+	require.NoError(t, db.Create(&owner).Error)
+	require.NoError(t, db.Create(&other).Error)
+	paidCents, invoiceCents := int64(1234), int64(2345)
+	orders := []model.TopUp{
+		{TradeNo: "RECEIPT_SNAPSHOT", Money: 999, PaymentCurrency: "CNY", PaidAmountCents: &paidCents},
+		{TradeNo: "RECEIPT_INVOICE", Money: 888, PaymentMethod: model.PaymentMethodAdmin, PaymentProvider: model.PaymentProviderAdmin, InvoiceAmountCents: &invoiceCents},
+		{TradeNo: "RECEIPT_LEGACY", Money: 0.1, PaymentMethod: "wxpay"},
+		{TradeNo: "RECEIPT_DECIMAL", Money: 0.2, PaymentProvider: model.PaymentProviderEpay},
+		{TradeNo: "RECEIPT_GIFT", Money: 900, IsGift: true, PaidAmountCents: &paidCents},
+		{TradeNo: "RECEIPT_FAILED", Money: 900, Status: common.TopUpStatusFailed},
+		{TradeNo: "RECEIPT_PENDING", Money: 900, Status: common.TopUpStatusPending},
+		{TradeNo: "RECEIPT_FOREIGN", Money: 900, PaymentProvider: model.PaymentProviderStripe, PaymentMethod: model.PaymentMethodStripe, PaymentCurrency: "USD", PaidAmountCents: &paidCents},
+		{TradeNo: "RECEIPT_UNKNOWN", Money: 900, PaymentProvider: model.PaymentProviderCreem, PaymentMethod: model.PaymentMethodCreem},
+		{TradeNo: "RECEIPT_BALANCE", Money: 900, PaymentProvider: model.PaymentProviderBalance, PaymentMethod: model.PaymentMethodBalance, PaidAmountCents: &paidCents},
+		{TradeNo: "RECEIPT_NO_CASH_SNAPSHOT", Money: 900, PaymentProvider: model.PaymentProviderCreem, PaymentMethod: model.PaymentMethodCreem, PaymentCurrency: "CNY"},
+		{TradeNo: "RECEIPT_METHOD_IS_NOT_CURRENCY", Money: 900, PaymentProvider: model.PaymentProviderStripe, PaymentMethod: "wxpay"},
+		{TradeNo: "RECEIPT_END_BOUNDARY", Money: 10, CreateTime: 200},
+		{TradeNo: "UNRELATED", Money: 7},
+		{TradeNo: "RECEIPT_OTHER_OWNER", UserId: other.Id, Money: 99},
+	}
+	for i := range orders {
+		if orders[i].UserId == 0 {
+			orders[i].UserId = owner.Id
+		}
+		if orders[i].CreateTime == 0 {
+			orders[i].CreateTime = 110
+		}
+		if orders[i].Status == "" {
+			orders[i].Status = common.TopUpStatusSuccess
+		}
+		if orders[i].PaymentMethod == "" {
+			orders[i].PaymentMethod = "alipay"
+		}
+		orders[i].CompleteTime = 120
+	}
+	require.NoError(t, db.Create(&orders).Error)
+	base := "/api/user/topup/details?user_id=12&keyword=RECEIPT&from=100&to=200"
+	for _, tc := range []struct {
+		name, path        string
+		count, unverified int64
+		amount            float64
+	}{
+		{"first page", base + "&page_size=2", 12, 4, 36.09},
+		{"second page", base + "&page_size=2&p=2", 12, 4, 36.09},
+		{"empty page", base + "&page_size=2&p=99", 12, 4, 36.09},
+		{"successful user history", "/api/user/topup/details?user_id=12&status=success&page_size=1", 12, 4, 53.09},
+		{"exact other user", "/api/user/topup/details?user_id=123", 1, 0, 99},
+		{"failure filter", base + "&status=failed", 1, 0, 0},
+		{"payment method filter", base + "&payment_method=alipay", 5, 0, 12.54},
+		{"keyword filter", "/api/user/topup/details?user_id=12&keyword=SNAPSHOT&status=success", 2, 1, 12.34},
+		{"exclusive end", "/api/user/topup/details?user_id=12&to=110", 0, 0, 0},
+		{"missing user", "/api/user/topup/details?user_id=999", 0, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := performTopupDetailsRequest(t, http.MethodGet, tc.path)
+			require.Equal(t, http.StatusOK, response.Code)
+			body := response.Body.String()
+			require.True(t, gjson.Get(body, "success").Bool(), body)
+			assert.Equal(t, tc.count, gjson.Get(body, "data.total").Int())
+			assert.Equal(t, tc.unverified, gjson.Get(body, "data.unverified_paid_orders").Int())
+			totals := gjson.Get(body, "data.paid_totals").Array()
+			if tc.amount == 0 {
+				assert.Empty(t, totals)
+			} else {
+				require.Len(t, totals, 1)
+				assert.Equal(t, "CNY", totals[0].Get("currency").String())
+				assert.Equal(t, tc.amount, totals[0].Get("amount").Float())
+			}
+			if tc.name == "first page" || tc.name == "second page" {
+				require.Len(t, gjson.Get(body, "data.items").Array(), 2)
+			}
+		})
+	}
+	exported := performTopupDetailsRequest(t, http.MethodGet, "/api/user/topup/details/export?user_id=12&keyword=RECEIPT&from=100&to=200&page_size=1&p=2")
+	body := exported.Body.String()
+	require.True(t, gjson.Get(body, "success").Bool(), body)
+	items := gjson.Get(body, "data.items").Array()
+	require.Len(t, items, 12)
+	for _, item := range items {
+		assert.EqualValues(t, owner.Id, item.Get("user_id").Int())
+		if item.Get("trade_no").String() == "RECEIPT_SNAPSHOT" {
+			assert.Equal(t, 12.34, item.Get("paid_amount").Float())
+			assert.Equal(t, "CNY", item.Get("paid_currency").String())
+		}
+		if item.Get("is_gift").Bool() || item.Get("status").String() != common.TopUpStatusSuccess || item.Get("payment_provider").String() == model.PaymentProviderStripe {
+			assert.Equal(t, gjson.Null, item.Get("paid_amount").Type)
+		}
+	}
+	summaryResponse := performTopupDetailsRequest(t, http.MethodGet, "/api/user/topup/details/summary/12")
+	summaryBody := summaryResponse.Body.String()
+	require.True(t, gjson.Get(summaryBody, "success").Bool(), summaryBody)
+	assert.Equal(t, 53.09, gjson.Get(summaryBody, "data.total_paid_money").Float())
+	assert.Equal(t, 53.09, gjson.Get(summaryBody, "data.paid_totals.0.amount").Float())
+	assert.EqualValues(t, 12, gjson.Get(summaryBody, "data.success_count").Int())
+	assert.EqualValues(t, 4, gjson.Get(summaryBody, "data.unverified_paid_orders").Int())
+}
+
+func TestTopUpDetailsRejectsInvalidUserFilter(t *testing.T) {
+	for _, value := range []string{"", "0", "-1", "abc", "1.2", "9999999999999999999999", "12&user_id=123"} {
+		for _, path := range []string{"/api/user/topup/details", "/api/user/topup/details/export"} {
+			t.Run(path+"?user_id="+value, func(t *testing.T) {
+				response := performTopupDetailsRequest(t, http.MethodGet, path+"?user_id="+value)
+				require.Equal(t, http.StatusOK, response.Code)
+				body := response.Body.String()
+				assert.False(t, gjson.Get(body, "success").Bool(), body)
+				assert.False(t, gjson.Get(body, "data.items").Exists())
+			})
+		}
 	}
 }

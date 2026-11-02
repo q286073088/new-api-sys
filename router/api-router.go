@@ -116,6 +116,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/referrals/summary", controller.GetReferralSummary)
 				selfRoute.GET("/referrals/rewards", controller.GetReferralRewards)
 				selfRoute.GET("/invoice/summary", controller.GetInvoiceSummary)
+				selfRoute.GET("/invoice/orders", controller.GetInvoiceEligibleOrders)
+				selfRoute.GET("/invoice/:id/orders", controller.GetInvoiceOrders)
 				selfRoute.GET("/invoice", controller.GetUserInvoices)
 				selfRoute.POST("/invoice", middleware.CriticalRateLimit(), controller.CreateUserInvoice)
 				selfRoute.GET("/invoice/:id/file", controller.GetInvoiceFile)
@@ -187,6 +189,9 @@ func SetApiRouter(router *gin.Engine) {
 
 		agentSelf := apiRouter.Group("/user/agent", middleware.UserAuth(), middleware.DisableCache(), controller.AgentSessionOnly)
 		agentSelf.GET("/overview", controller.GetAgentOverview)
+		agentSelf.GET("/balance-transfer-quote", controller.GetAgentBalanceTransferQuote)
+		agentSelf.GET("/balance-transfers", controller.GetAgentBalanceTransfers)
+		agentSelf.POST("/balance-transfers", middleware.CriticalRateLimit(), controller.TransferAgentBalance)
 		agentSelf.GET("/commissions", controller.GetAgentCommissions)
 		agentSelf.GET("/ledger", controller.GetAgentLedger)
 		agentSelf.GET("/bank-card", controller.GetAgentBankCard)

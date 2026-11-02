@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import axios from 'axios'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -38,6 +37,7 @@ import { AuthOperationError } from '@/lib/secure-verification'
 
 import { applyWithdrawal } from '../api'
 import { useAgentScope } from '../hooks'
+import { isDefinitiveFinanceRejection } from '../lib/finance-mutation'
 import { useAgentFormat } from '../lib/format'
 import {
   decimalToUnits,
@@ -98,19 +98,7 @@ export function WithdrawalApply(props: {
       }
       // A definitive business rejection is safe to edit. Every other failure is
       // ambiguous (including proxy/server errors): preserve the UUID + amount.
-      if (
-        !input.retry &&
-        ((error instanceof Error &&
-          error.cause &&
-          typeof error.cause === 'object' &&
-          'success' in error.cause &&
-          error.cause.success === false) ||
-          (axios.isAxiosError(error) &&
-            error.response &&
-            error.response.status >= 400 &&
-            error.response.status < 500 &&
-            error.response.data?.success === false))
-      ) {
+      if (!input.retry && isDefinitiveFinanceRejection(error)) {
         useWithdrawalRequests.getState().clear(requestScope)
       }
       handleServerError(error)

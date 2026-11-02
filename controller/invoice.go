@@ -177,3 +177,42 @@ func AdminReviewInvoice(c *gin.Context) {
 	}
 	common.ApiSuccess(c, nil)
 }
+
+// GetInvoiceEligibleOrders lists only the caller's currently selectable orders.
+func GetInvoiceEligibleOrders(c *gin.Context) {
+	page := common.GetPageQuery(c)
+	items, total, err := model.EligibleInvoiceOrders(model.DB.WithContext(c.Request.Context()), c.GetInt("id"), page.GetStartIdx(), page.GetPageSize())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	page.SetTotal(total)
+	page.SetItems(items)
+	c.Header("Cache-Control", "private, no-store")
+	common.ApiSuccess(c, page)
+}
+
+// GetInvoiceOrders shares the file-download ownership/InvoiceRead permission rule.
+func GetInvoiceOrders(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		common.ApiErrorMsg(c, "invalid invoice id")
+		return
+	}
+	var application model.InvoiceApplication
+	query := model.DB.WithContext(c.Request.Context()).Where("id = ?", id)
+	if !middleware.Can(c, authz.InvoiceRead) {
+		query = query.Where("user_id = ?", c.GetInt("id"))
+	}
+	if err := query.First(&application).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	orders := make([]model.InvoiceOrder, 0)
+	if err := model.DB.WithContext(c.Request.Context()).Where("invoice_id = ?", id).Order("id").Find(&orders).Error; err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	common.ApiSuccess(c, gin.H{"orders": orders, "legacy": len(orders) == 0})
+}

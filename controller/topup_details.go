@@ -15,6 +15,16 @@ func topUpDetailFilter(c *gin.Context) (model.TopUpDetailFilter, error) {
 		Status:        c.Query("status"),
 		PaymentMethod: c.Query("payment_method"),
 	}
+	if values, present := c.Request.URL.Query()["user_id"]; present {
+		if len(values) != 1 {
+			return filter, errors.New("Invalid user ID")
+		}
+		userID, err := strconv.Atoi(values[0])
+		if err != nil || userID <= 0 {
+			return filter, errors.New("Invalid user ID")
+		}
+		filter.UserID = userID
+	}
 	var parseErr error
 	filter.From, parseErr = strconv.ParseInt(c.DefaultQuery("from", "0"), 10, 64)
 	if parseErr != nil {
@@ -52,9 +62,17 @@ func GetTopUpDetails(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	paidSummary, err := model.GetTopUpDetailsPaidSummary(filter)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	page.SetTotal(int(total))
 	page.SetItems(items)
-	common.ApiSuccess(c, page)
+	common.ApiSuccess(c, struct {
+		*common.PageInfo
+		model.TopUpPaidSummary
+	}{page, paidSummary})
 }
 
 func ExportTopUpDetails(c *gin.Context) {

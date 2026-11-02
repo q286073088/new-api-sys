@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -414,6 +415,128 @@ func TestAgentSnapshotAndConcurrentLifecycle(t *testing.T) {
 			assert.True(t, preview.AlreadyReversed)
 			require.NotNil(t, preview.OrderSnapshot)
 			assert.Equal(t, snapshot.PathSnapshot, preview.OrderSnapshot.PathSnapshot)
+		})
+	}
+}
+
+func agentTransferRequest(t *testing.T, cents int64, key string) AgentBalanceTransferRequest {
+	t.Helper()
+	quote, err := QuoteAgentBalanceTransfer(cents)
+	require.NoError(t, err)
+	return AgentBalanceTransferRequest{AmountCents: cents, Quota: quote.Quota, BasePrice: quote.BasePrice, QuotaPerUnit: quote.QuotaPerUnit, RequestKey: key}
+}
+
+func TestAgentBalanceTransferDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupAgentDatabase(t, dialect)
+			operation_setting.Price, common.QuotaPerUnit = 7.3, 500000
+			operation_setting.GetPaymentSetting().AmountDiscount = map[int]float64{100: 0.8}
+			user := User{Username: "cash-transfer", AffCode: "cash-transfer", Quota: 123, AffQuota: 456}
+			require.NoError(t, DB.Create(&user).Error)
+			level := AgentLevel{Name: "transfer-level", RateBPS: 3000, Enabled: true}
+			require.NoError(t, SaveAgentLevel(&level, 1))
+			require.NoError(t, SaveAgentMember(&AgentMember{UserID: user.Id, LevelID: level.ID, Enabled: true}, 1))
+			require.NoError(t, DB.Model(&AgentAccount{}).Where("user_id = ?", user.Id).Updates(map[string]any{"available_cents": 20000, "frozen_cents": 1000}).Error)
+			request := agentTransferRequest(t, 7300, "transfer-request-001")
+			assert.Equal(t, 5000000, request.Quota, "base price only, without recharge discounts")
+			assert.Equal(t, "7.3", request.BasePrice)
+			transfer, err := TransferAgentBalance(user.Id, request)
+			require.NoError(t, err)
+			assert.Equal(t, request.Quota, transfer.Quota)
+			operation_setting.Price = 8
+			repeated, err := TransferAgentBalance(user.Id, request)
+			require.NoError(t, err)
+			assert.Equal(t, transfer.ID, repeated.ID, "retries reuse the original completed conversion even after a price change")
+			changed := request
+			changed.AmountCents++
+			_, err = TransferAgentBalance(user.Id, changed)
+			require.Error(t, err)
+			changed = request
+			changed.RequestKey = "transfer-price-changed"
+			_, err = TransferAgentBalance(user.Id, changed)
+			require.ErrorContains(t, err, "基础比例已变更")
+			operation_setting.Price = 7.3
+			floor := agentTransferRequest(t, 1, "transfer-request-cent")
+			assert.Equal(t, 684, floor.Quota)
+			_, err = TransferAgentBalance(user.Id, floor)
+			require.NoError(t, err)
+			var account AgentAccount
+			require.NoError(t, DB.First(&account, user.Id).Error)
+			assert.EqualValues(t, 12699, account.AvailableCents)
+			assert.EqualValues(t, 1000, account.FrozenCents)
+			require.NoError(t, DB.First(&user, user.Id).Error)
+			assert.Equal(t, 5000807, user.Quota)
+			assert.Equal(t, 456, user.AffQuota)
+			for _, table := range []any{&TopUp{}, &ReferralReward{}, &AgentCommission{}} {
+				var count int64
+				require.NoError(t, DB.Model(table).Count(&count).Error)
+				assert.Zero(t, count, "a cash transfer must not become a new paid top-up or commission")
+			}
+			var entries []AgentLedger
+			require.NoError(t, DB.Where("kind = ?", "balance_transfer").Order("id").Find(&entries).Error)
+			require.Len(t, entries, 2)
+			assert.EqualValues(t, -7300, entries[0].AvailableDelta)
+			assert.EqualValues(t, -1, entries[1].AvailableDelta)
+			assert.Equal(t, transfer.ID, entries[0].ReferenceID)
+
+			// Quota-capacity failure rolls back cash, conversion and journal together.
+			require.NoError(t, DB.Model(&user).Update("quota", common.MaxWalletQuota).Error)
+			_, err = TransferAgentBalance(user.Id, agentTransferRequest(t, 100, "transfer-overflow-01"))
+			require.ErrorContains(t, err, "API 余额")
+			require.NoError(t, DB.First(&account, user.Id).Error)
+			assert.EqualValues(t, 12699, account.AvailableCents)
+			require.NoError(t, DB.Model(&user).Update("quota", 0).Error)
+			require.NoError(t, DB.Model(&account).Update("debt_cents", 100).Error)
+			_, err = TransferAgentBalance(user.Id, agentTransferRequest(t, 100, "transfer-negative-01"))
+			require.ErrorContains(t, err, "可用余额不足")
+			require.NoError(t, DB.Model(&account).Updates(map[string]any{"debt_cents": 0, "available_cents": 20000}).Error)
+
+			// Different requests contend for one balance; frozen funds are unavailable.
+			requests := []AgentBalanceTransferRequest{
+				agentTransferRequest(t, 12000, "transfer-concurrent-a"),
+				agentTransferRequest(t, 12000, "transfer-concurrent-b"),
+			}
+			results := make(chan error, len(requests))
+			var wg sync.WaitGroup
+			for _, input := range requests {
+				wg.Go(func() { _, transferErr := TransferAgentBalance(user.Id, input); results <- transferErr })
+			}
+			wg.Wait()
+			close(results)
+			success := 0
+			for result := range results {
+				if result == nil {
+					success++
+				} else {
+					assert.ErrorContains(t, result, "可用余额不足")
+				}
+			}
+			assert.Equal(t, 1, success)
+			require.NoError(t, DB.First(&account, user.Id).Error)
+			assert.EqualValues(t, 8000, account.AvailableCents)
+			assert.EqualValues(t, 1000, account.FrozenCents)
+			// Concurrent retries have exactly one conversion and quota credit.
+			retry := agentTransferRequest(t, 7300, "transfer-concurrent-retry")
+			retryErrors := make(chan error, 2)
+			for range 2 {
+				wg.Go(func() { _, transferErr := TransferAgentBalance(user.Id, retry); retryErrors <- transferErr })
+			}
+			wg.Wait()
+			close(retryErrors)
+			for result := range retryErrors {
+				require.NoError(t, result)
+			}
+			require.NoError(t, DB.First(&account, user.Id).Error)
+			assert.EqualValues(t, 700, account.AvailableCents)
+			require.NoError(t, DB.First(&user, user.Id).Error)
+			assert.Equal(t, 13219178, user.Quota)
+			var count int64
+			require.NoError(t, DB.Model(&AgentBalanceTransfer{}).Count(&count).Error)
+			assert.EqualValues(t, 4, count)
+			duplicate := *transfer
+			duplicate.ID = 0
+			assert.Error(t, DB.Create(&duplicate).Error, "request uniqueness survives database constraints")
 		})
 	}
 }

@@ -152,3 +152,18 @@ export interface AgentPathNode {
   rate_bps: number
   active: boolean
 }
+
+export interface AgentBalanceTransferQuote {
+  amount_cents: number
+  quota: number
+  base_price: string
+  quota_per_unit: string
+}
+export interface AgentBalanceTransfer extends AgentBalanceTransferQuote {
+  id: number
+  user_id: number
+  created_at: number
+}
+export interface BalanceTransferRequest extends AgentBalanceTransferQuote {
+  request_key: string
+}

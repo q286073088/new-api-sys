@@ -17,7 +17,9 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { InvoiceApplication } from '@/features/invoices/api'
+import { formatInvoiceAmount } from '@/features/invoices/format'
 import { InvoiceDownloadButton } from '@/features/invoices/invoice-download-button'
+import { InvoiceOrdersDialog } from '@/features/invoices/order-dialog'
 import { usePermission } from '@/hooks/use-permission'
 import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -27,10 +29,8 @@ import { getAdminInvoices, reviewInvoice } from './api'
 import { invoiceCompanyFields, invoiceStatuses } from './constants'
 import { InvoiceReviewExportButton } from './export-button'
 
-const money = (cents: number) => (cents / 100).toFixed(2)
-
 export function InvoiceReview() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const canExport = usePermission('invoice', 'export')
   const canReview = usePermission('invoice', 'review')
   const userId = useAuthStore((state) => state.auth.user?.id)
@@ -97,10 +97,10 @@ export function InvoiceReview() {
     }
   }
   return (
-    <SectionPageLayout fixedContent>
+    <SectionPageLayout>
       <SectionPageLayout.Title>{t('Invoice review')}</SectionPageLayout.Title>
       <SectionPageLayout.Content>
-        <div className='space-y-3 overflow-auto'>
+        <div className='min-h-0 space-y-3'>
           <div className='flex flex-wrap items-center justify-between gap-3'>
             <Tabs
               value={status}
@@ -149,9 +149,11 @@ export function InvoiceReview() {
               <Card key={item.id} size='sm'>
                 <CardContent className='space-y-3'>
                   <div className='flex flex-wrap items-center justify-between gap-2'>
-                    <div className='text-sm font-medium'>
-                      #{item.id} · {t('User ID')} {item.user_id} · ¥
-                      {money(item.amount_cents)}
+                    <div className='flex flex-wrap items-center gap-2 text-sm font-medium'>
+                      <span>
+                        #{item.id} · {t('User ID')} {item.user_id} ·
+                      </span>
+                      <InvoiceOrdersDialog invoice={item} />
                     </div>
                     <StatusBadge
                       label={t(invoiceStatuses[item.status].label)}
@@ -172,8 +174,11 @@ export function InvoiceReview() {
                     </span>
                     {item.type === 'special' && (
                       <span>
-                        {t('Additional tax (5%)')}: ¥
-                        {money(item.extra_tax_cents)}
+                        {t('Additional tax (5%)')}:{' '}
+                        {formatInvoiceAmount(
+                          item.extra_tax_cents,
+                          i18n.language
+                        )}
                       </span>
                     )}
                   </div>

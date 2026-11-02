@@ -62,7 +62,28 @@ function renderInvoices(items: InvoiceApplication[]) {
     },
   })
   vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
-    const status = config?.params.status as string | undefined
+    if (url === '/api/user/invoice/1/orders') {
+      return {
+        data: {
+          success: true,
+          data: {
+            legacy: false,
+            orders: [
+              {
+                topup_id: 1,
+                trade_no: 'REVIEW-ORDER-001',
+                amount_cents: 125051,
+                payment_method: 'alipay',
+                payment_provider: 'epay',
+                created_at: 100,
+                completed_at: 110,
+              },
+            ],
+          },
+        },
+      }
+    }
+    const status = config?.params?.status as string | undefined
     const filtered = status
       ? items.filter((item) => item.status === status)
       : items
@@ -246,4 +267,25 @@ test('exports the complete invoice snapshot beyond the list page limit in one re
       .mocked(api.get)
       .mock.calls.filter(([url]) => url === '/api/user/invoice/admin/export')
   ).toHaveLength(1)
+})
+
+test('opens associated paid orders when the reviewer activates the invoice amount', async () => {
+  const user = userEvent.setup()
+  const post = vi.spyOn(api, 'post')
+  renderInvoices([invoice])
+  const amount = await screen.findByRole('button', {
+    name: 'View orders for invoice #1',
+  })
+  expect(
+    vi
+      .mocked(api.get)
+      .mock.calls.filter(([url]) => url === '/api/user/invoice/1/orders')
+  ).toHaveLength(0)
+  amount.focus()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByText('REVIEW-ORDER-001')).toBeVisible()
+  expect(
+    screen.getByRole('dialog', { name: 'Associated orders' })
+  ).toBeVisible()
+  expect(post).not.toHaveBeenCalled()
 })

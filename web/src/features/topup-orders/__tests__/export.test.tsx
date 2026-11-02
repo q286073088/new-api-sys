@@ -41,6 +41,8 @@ const order: TopupOrder = {
   amount: 12,
   credited_quota: 1250500,
   money: 12.01,
+  paid_amount: 12.01,
+  paid_currency: 'CNY',
   trade_no: '0001234567890123456789',
   platform_trade_no: '2026092322001474791408312146',
   payment_method: 'alipay_official',
@@ -119,6 +121,9 @@ test('exports one complete order snapshot using the active search, status and in
       target: { value: 'finance-client' },
     }
   )
+  fireEvent.change(screen.getByLabelText('User ID'), {
+    target: { value: '42' },
+  })
   fireEvent.change(screen.getByLabelText('Status'), {
     target: { value: 'success' },
   })
@@ -131,7 +136,7 @@ test('exports one complete order snapshot using the active search, status and in
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled()
   )
-  await user.click(screen.getByRole('button', { name: 'Next' }))
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeEnabled()
   )
@@ -144,6 +149,7 @@ test('exports one complete order snapshot using the active search, status and in
     .map(([, config]) => config?.params)
   expect(requests).toEqual([
     {
+      user_id: 42,
       keyword: 'finance-client',
       status: 'success',
       from: new Date('2026-06-01T00:00').getTime() / 1000,
@@ -159,7 +165,7 @@ test('exports one complete order snapshot using the active search, status and in
   expect(lines[1]).toContain('"\t2026092322001474791408312146"')
   expect(lines[101]).toContain('"101","42","finance-client"')
   expect(lines[101]).toContain('"\t0001234567890123456789100","",')
-  expect(csv).toContain('"$12.01"')
+  expect(csv).toContain('"CNY 12.01"')
   expect(csv).toContain('"alipay_official","alipay_official","Success","No"')
 })
 

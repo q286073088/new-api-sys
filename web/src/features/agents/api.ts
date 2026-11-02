@@ -24,6 +24,9 @@ import {
   type FinanceVerification,
 } from './lib/finance-mutation'
 import type {
+  AgentBalanceTransfer,
+  AgentBalanceTransferQuote,
+  BalanceTransferRequest,
   AgentCommission,
   AgentLedger,
   AgentLevel,
@@ -151,3 +154,18 @@ export async function getAgentLevelOptions(): Promise<AgentLevel[]> {
 
 export const saveAgentSettings = (value: string, verify: FinanceVerification) =>
   financeMutation('PUT', '/api/option/', { key: 'AgentSetting', value }, verify)
+
+export const getBalanceTransferQuote = (amount_cents: number) =>
+  get<AgentBalanceTransferQuote>('/api/user/agent/balance-transfer-quote', {
+    amount_cents,
+  })
+export const getBalanceTransfers = (params: AgentListParams) =>
+  get<AgentPage<AgentBalanceTransfer>>(
+    '/api/user/agent/balance-transfers',
+    params
+  )
+export const transferBalance = (
+  payload: BalanceTransferRequest,
+  verify: FinanceVerification
+) =>
+  financeMutation('POST', '/api/user/agent/balance-transfers', payload, verify)

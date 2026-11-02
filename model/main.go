@@ -344,6 +344,7 @@ func migrateDB() error {
 		&EmailNotification{},
 		&InvoiceApplication{},
 		&InvoiceFile{},
+		&InvoiceOrder{}, &InvoiceOrderClaim{}, &InvoiceOrderCutover{},
 		&UserSession{},
 		&AuthFlow{},
 		&ExternalIdentityClaim{},
@@ -359,7 +360,7 @@ func migrateDB() error {
 		&OfficialPaymentConfigVersion{},
 		&OfficialPaymentOrder{},
 		&ReferralReward{},
-		&AgentLevel{}, &AgentMember{}, &AgentAccount{}, &AgentLedger{}, &AgentCommission{}, &AgentOrderSnapshot{}, &AgentBankCard{}, &AgentWithdrawal{}, &AgentCommissionReversal{}, &AgentOperation{},
+		&AgentLevel{}, &AgentMember{}, &AgentAccount{}, &AgentLedger{}, &AgentCommission{}, &AgentOrderSnapshot{}, &AgentBankCard{}, &AgentWithdrawal{}, &AgentBalanceTransfer{}, &AgentCommissionReversal{}, &AgentOperation{},
 		&QuotaData{},
 		&Task{},
 		&TaskPlugin{},
@@ -385,6 +386,9 @@ func migrateDB() error {
 		&AuthzState{},
 	)
 	if err != nil {
+		return err
+	}
+	if err := InitializeInvoiceOrderCutover(DB); err != nil {
 		return err
 	}
 	if err := InitializeUserAuthVersions(); err != nil {

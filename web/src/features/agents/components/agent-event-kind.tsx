@@ -21,6 +21,8 @@ import { useTranslation } from 'react-i18next'
 export function AgentEventKind(props: { kind: string }) {
   const { t } = useTranslation()
   switch (props.kind) {
+    case 'balance_transfer':
+      return t('Transferred to API balance')
     case 'commission':
       return t('Commission settled')
     case 'commission_reversal':

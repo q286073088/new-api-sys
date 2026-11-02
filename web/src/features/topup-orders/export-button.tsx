@@ -21,10 +21,7 @@ import { useTranslation } from 'react-i18next'
 import { CsvExportButton } from '@/components/csv-export-button'
 import { toIntlLocale } from '@/i18n/languages'
 import type { CsvColumn } from '@/lib/csv-export'
-import {
-  formatLocalCurrencyAmount,
-  formatQuotaWithCurrency,
-} from '@/lib/currency'
+import { formatQuotaWithCurrency } from '@/lib/currency'
 import { formatTimestampToDate } from '@/lib/format'
 
 import {
@@ -32,6 +29,7 @@ import {
   type TopupOrder,
   type TopupOrderFilters,
 } from './api'
+import { formatPaidAmount } from './paid-amount'
 
 export function TopupOrdersExportButton(props: {
   filters: TopupOrderFilters
@@ -71,12 +69,7 @@ export function TopupOrdersExportButton(props: {
     {
       header: t('Payment amount'),
       value: (order) =>
-        formatLocalCurrencyAmount(order.money, {
-          digitsLarge: 2,
-          digitsSmall: 2,
-          abbreviate: false,
-          locale,
-        }),
+        formatPaidAmount(order.paid_amount, order.paid_currency, locale),
     },
     {
       header: t('Credited amount'),

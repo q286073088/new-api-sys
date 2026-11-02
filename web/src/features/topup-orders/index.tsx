@@ -17,32 +17,30 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
+import { getCoreRowModel, useReactTable } from '@tanstack/react-table'
 import { Search } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import {
+  DataTablePagination,
   StaticDataTable,
   type StaticDataTableColumn,
 } from '@/components/data-table'
+import { Dialog } from '@/components/dialog'
+import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
+import { LoadingState } from '@/components/loading-state'
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NativeSelect } from '@/components/ui/native-select'
 import { useDebounce } from '@/hooks/use-debounce'
 import { usePermission } from '@/hooks/use-permission'
-import { formatLocalCurrencyAmount } from '@/lib/currency'
+import { toIntlLocale } from '@/i18n/languages'
 import dayjs from '@/lib/dayjs'
 import { formatQuota, formatTimestampToDate } from '@/lib/format'
 
@@ -53,6 +51,9 @@ import {
   type TopupOrder,
 } from './api'
 import { TopupOrdersExportButton } from './export-button'
+import { formatPaidAmount } from './paid-amount'
+import { PaidTotals } from './paid-totals'
+import { UserRechargeHistory } from './recharge-history'
 
 const orderStatuses: Record<
   TopupOrder['status'],
@@ -106,109 +107,121 @@ function OrderDetailDialog({
   orderId: number | null
   onClose: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const [showHistory, setShowHistory] = useState(false)
   const detail = useTopupOrder(orderId)
   const summary = useTopupOrderSummary(detail.data?.user_id ?? null)
   const order = detail.data
   const totals = summary.data
   return (
-    <Dialog open={orderId !== null} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className='max-h-[85vh] overflow-y-auto sm:max-w-3xl'>
-        <DialogHeader>
-          <DialogTitle>{t('Order details')}</DialogTitle>
-          <DialogDescription>
-            {t('Order information and the user lifetime recharge summary.')}
-          </DialogDescription>
-        </DialogHeader>
-        {detail.isError && <ErrorState onRetry={() => void detail.refetch()} />}
-        {!detail.isError && !order && (
-          <div className='text-muted-foreground py-10 text-center text-sm'>
-            {t('Loading...')}
+    <Dialog
+      open={orderId !== null}
+      onOpenChange={(open) => !open && onClose()}
+      title={t('Order details')}
+      description={t(
+        'Order information and the user lifetime recharge summary.'
+      )}
+      contentClassName='max-h-[85vh] sm:max-w-3xl'
+    >
+      {detail.isError && <ErrorState onRetry={() => void detail.refetch()} />}
+      {!detail.isError && !order && <LoadingState className='min-h-24' />}
+      {!detail.isError && order && (
+        <div className='space-y-5'>
+          <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
+            <DetailField label={t('User')}>
+              {order.username || `#${order.user_id}`}
+            </DetailField>
+            <DetailField label={t('User ID')}>{order.user_id}</DetailField>
+            <DetailField label={t('Trade No.')}>{order.trade_no}</DetailField>
+            <DetailField label={t('Payment transaction ID')}>
+              <PaymentTransactionId value={order.platform_trade_no} />
+            </DetailField>
+            <DetailField label={t('Created at')}>
+              {formatTimestampToDate(order.create_time)}
+            </DetailField>
+            <DetailField label={t('Completed at')}>
+              {formatTimestampToDate(order.complete_time)}
+            </DetailField>
+            <DetailField label={t('Status')}>
+              <StatusBadge
+                label={t(orderStatuses[order.status].label)}
+                variant={orderStatuses[order.status].variant}
+                copyable={false}
+              />
+            </DetailField>
+            <DetailField label={t('Payment channel')}>
+              {paymentChannel(order)}
+            </DetailField>
+            <DetailField label={t('Payment method')}>
+              {order.payment_method || '-'}
+            </DetailField>
+            <DetailField label={t('Payment amount')}>
+              {formatPaidAmount(order.paid_amount, order.paid_currency, locale)}
+            </DetailField>
+            <DetailField label={t('Credited amount')}>
+              {formatQuota(order.credited_quota)}
+            </DetailField>
+            <DetailField label={t('Gift')}>
+              {order.is_gift ? t('Yes') : t('No')}
+            </DetailField>
           </div>
-        )}
-        {!detail.isError && order && (
-          <div className='space-y-5'>
-            <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-3'>
-              <DetailField label={t('User')}>
-                {order.username || `#${order.user_id}`}
-              </DetailField>
-              <DetailField label={t('User ID')}>{order.user_id}</DetailField>
-              <DetailField label={t('Trade No.')}>{order.trade_no}</DetailField>
-              <DetailField label={t('Payment transaction ID')}>
-                <PaymentTransactionId value={order.platform_trade_no} />
-              </DetailField>
-              <DetailField label={t('Created at')}>
-                {formatTimestampToDate(order.create_time)}
-              </DetailField>
-              <DetailField label={t('Completed at')}>
-                {formatTimestampToDate(order.complete_time)}
-              </DetailField>
-              <DetailField label={t('Status')}>
-                <StatusBadge
-                  label={t(orderStatuses[order.status].label)}
-                  variant={orderStatuses[order.status].variant}
-                  copyable={false}
-                />
-              </DetailField>
-              <DetailField label={t('Payment channel')}>
-                {paymentChannel(order)}
-              </DetailField>
-              <DetailField label={t('Payment method')}>
-                {order.payment_method || '-'}
-              </DetailField>
-              <DetailField label={t('Payment amount')}>
-                {formatLocalCurrencyAmount(order.money || 0, {
-                  digitsLarge: 2,
-                  digitsSmall: 2,
-                  abbreviate: false,
-                })}
-              </DetailField>
-              <DetailField label={t('Credited amount')}>
-                {formatQuota(order.credited_quota)}
-              </DetailField>
-              <DetailField label={t('Gift')}>
-                {order.is_gift ? t('Yes') : t('No')}
-              </DetailField>
-            </div>
-            <div className='border-t pt-4'>
-              <h4 className='mb-3 text-sm font-semibold'>
+          <div className='border-t pt-4'>
+            <div className='mb-3 flex flex-wrap items-center justify-between gap-2'>
+              <h4 className='text-sm font-semibold'>
                 {t('Lifetime recharge summary')}
               </h4>
-              {summary.isError && (
-                <ErrorState onRetry={() => void summary.refetch()} />
-              )}
-              {!summary.isError && !totals && (
-                <div className='text-muted-foreground py-6 text-center text-sm'>
-                  {t('Loading...')}
-                </div>
-              )}
-              {!summary.isError && totals && (
-                <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
-                  <DetailField label={t('Paid recharge amount')}>
-                    {formatLocalCurrencyAmount(totals.total_paid_money, {
-                      digitsLarge: 2,
-                      digitsSmall: 2,
-                      abbreviate: false,
-                    })}
-                  </DetailField>
-                  <DetailField label={t('Total credited amount')}>
-                    {formatQuota(totals.total_credited_quota)}
-                  </DetailField>
-                  <DetailField label={t('Gift amount')}>
-                    {formatQuota(totals.gift_quota)}
-                  </DetailField>
-                  <DetailField label={t('Successful orders')}>
-                    {totals.success_count}
-                  </DetailField>
-                  <DetailField label={t('Gift orders')}>
-                    {totals.gift_count}
-                  </DetailField>
-                </div>
-              )}
+              <Button
+                size='sm'
+                variant='outline'
+                aria-expanded={showHistory}
+                aria-controls='topup-user-recharge-history'
+                onClick={() => setShowHistory((current) => !current)}
+              >
+                {t('Recharge details')}
+              </Button>
             </div>
+            {summary.isError && (
+              <ErrorState onRetry={() => void summary.refetch()} />
+            )}
+            {!summary.isError && !totals && (
+              <LoadingState className='min-h-24' />
+            )}
+            {!summary.isError && totals && (
+              <div className='grid gap-4 sm:grid-cols-2 lg:grid-cols-4'>
+                <DetailField label={t('Paid recharge amount')}>
+                  <PaidTotals
+                    totals={totals.paid_totals ?? []}
+                    unverifiedOrders={totals.unverified_paid_orders ?? 0}
+                  />
+                </DetailField>
+                <DetailField label={t('Total credited amount')}>
+                  {formatQuota(totals.total_credited_quota)}
+                </DetailField>
+                <DetailField label={t('Gift amount')}>
+                  {formatQuota(totals.gift_quota)}
+                </DetailField>
+                <DetailField label={t('Successful orders')}>
+                  {totals.success_count}
+                </DetailField>
+                <DetailField label={t('Gift orders')}>
+                  {totals.gift_count}
+                </DetailField>
+              </div>
+            )}
           </div>
-        )}
-      </DialogContent>
+          {showHistory && (
+            <section
+              id='topup-user-recharge-history'
+              aria-label={t('Recharge details')}
+              className='space-y-3 border-t pt-4'
+            >
+              <h4 className='text-sm font-semibold'>{t('Recharge details')}</h4>
+              <UserRechargeHistory key={order.user_id} userId={order.user_id} />
+            </section>
+          )}
+        </div>
+      )}
     </Dialog>
   )
 }
@@ -223,16 +236,26 @@ function defaultOrderDateRange() {
 
 export function TopupOrders() {
   const canExport = usePermission('order', 'export')
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const queryClient = useQueryClient()
   const [keyword, setKeyword] = useState('')
+  const [userId, setUserId] = useState('')
   const [status, setStatus] = useState('')
   const [dateRange, setDateRange] = useState(defaultOrderDateRange)
   const { from, to } = dateRange
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 20 })
   const [orderId, setOrderId] = useState<number | null>(null)
   const debouncedKeyword = useDebounce(keyword.trim(), 300)
+  const userIdValue = userId.trim()
+  const parsedUserId = Number(userIdValue)
+  const invalidUserId =
+    userIdValue !== '' &&
+    (!/^\d+$/.test(userIdValue) ||
+      !Number.isSafeInteger(parsedUserId) ||
+      parsedUserId <= 0)
   const filters = {
+    user_id: userIdValue && !invalidUserId ? parsedUserId : undefined,
     keyword: debouncedKeyword || undefined,
     status: status || undefined,
     from: from ? Math.floor(new Date(from).getTime() / 1000) : undefined,
@@ -243,9 +266,19 @@ export function TopupOrders() {
   const query = useTopupOrders(
     pagination.pageIndex + 1,
     pagination.pageSize,
-    filters
+    filters,
+    !invalidUserId
   )
   const orders = query.data?.items ?? []
+  const table = useReactTable({
+    data: orders,
+    columns: [],
+    getCoreRowModel: getCoreRowModel(),
+    manualPagination: true,
+    rowCount: query.data?.total ?? 0,
+    state: { pagination },
+    onPaginationChange: setPagination,
+  })
 
   const columns: StaticDataTableColumn<TopupOrder>[] = [
     { id: 'id', header: t('ID'), cell: (order) => order.id },
@@ -291,11 +324,7 @@ export function TopupOrders() {
       id: 'money',
       header: t('Payment amount'),
       cell: (order) =>
-        formatLocalCurrencyAmount(order.money || 0, {
-          digitsLarge: 2,
-          digitsSmall: 2,
-          abbreviate: false,
-        }),
+        formatPaidAmount(order.paid_amount, order.paid_currency, locale),
     },
     {
       id: 'payment_method',
@@ -344,6 +373,31 @@ export function TopupOrders() {
                     setPagination((current) => ({ ...current, pageIndex: 0 }))
                   }}
                 />
+              </div>
+              <div className='w-32 space-y-1'>
+                <Label htmlFor='topup-order-user-id'>{t('User ID')}</Label>
+                <Input
+                  id='topup-order-user-id'
+                  inputMode='numeric'
+                  value={userId}
+                  aria-invalid={invalidUserId}
+                  aria-describedby={
+                    invalidUserId ? 'topup-order-user-id-error' : undefined
+                  }
+                  onChange={(event) => {
+                    setUserId(event.target.value)
+                    setPagination((current) => ({ ...current, pageIndex: 0 }))
+                  }}
+                />
+                {invalidUserId && (
+                  <p
+                    id='topup-order-user-id-error'
+                    role='alert'
+                    className='text-destructive text-xs'
+                  >
+                    {t('Invalid user ID')}
+                  </p>
+                )}
               </div>
               <div className='w-36 space-y-1'>
                 <Label htmlFor='topup-order-status'>{t('Status')}</Label>
@@ -397,6 +451,7 @@ export function TopupOrders() {
                 variant='outline'
                 onClick={() => {
                   setKeyword('')
+                  setUserId('')
                   setStatus('')
                   setDateRange(defaultOrderDateRange())
                   setPagination({ pageIndex: 0, pageSize: pagination.pageSize })
@@ -411,6 +466,7 @@ export function TopupOrders() {
                 <TopupOrdersExportButton
                   filters={filters}
                   disabled={
+                    invalidUserId ||
                     query.isFetching ||
                     query.isError ||
                     !query.data?.total ||
@@ -419,19 +475,20 @@ export function TopupOrders() {
                 />
               )}
             </div>
-            {query.isError ? (
+            {invalidUserId && (
+              <EmptyState className='min-h-24' title={t('Invalid user ID')} />
+            )}
+            {!invalidUserId && query.isError && (
               <ErrorState onRetry={() => void query.refetch()} />
-            ) : (
+            )}
+            {!invalidUserId && !query.isError && (
               <>
-                {query.isLoading && (
-                  <div className='text-muted-foreground flex h-24 items-center justify-center text-sm'>
-                    {t('Loading...')}
-                  </div>
-                )}
+                {query.isLoading && <LoadingState className='min-h-24' />}
                 {!query.isLoading && orders.length === 0 && (
-                  <div className='text-muted-foreground flex h-24 items-center justify-center text-sm'>
-                    {t('No recharge orders match the current filters.')}
-                  </div>
+                  <EmptyState
+                    className='min-h-24'
+                    title={t('No recharge orders match the current filters.')}
+                  />
                 )}
                 {!query.isLoading && orders.length > 0 && (
                   <StaticDataTable
@@ -440,45 +497,32 @@ export function TopupOrders() {
                     columns={columns}
                   />
                 )}
-                <div className='flex items-center justify-end gap-3'>
-                  <span className='text-muted-foreground text-sm'>
-                    {t('Total:')} {query.data?.total ?? 0} ·
-                    {pagination.pageIndex + 1}
-                  </span>
-                  <Button
-                    variant='outline'
-                    disabled={pagination.pageIndex === 0 || query.isFetching}
-                    onClick={() =>
-                      setPagination((current) => ({
-                        ...current,
-                        pageIndex: current.pageIndex - 1,
-                      }))
-                    }
-                  >
-                    {t('Previous')}
-                  </Button>
-                  <Button
-                    variant='outline'
-                    disabled={
-                      (pagination.pageIndex + 1) * pagination.pageSize >=
-                        (query.data?.total ?? 0) || query.isFetching
-                    }
-                    onClick={() =>
-                      setPagination((current) => ({
-                        ...current,
-                        pageIndex: current.pageIndex + 1,
-                      }))
-                    }
-                  >
-                    {t('Next')}
-                  </Button>
+                <div className='flex flex-wrap items-center justify-between gap-x-6 gap-y-3'>
+                  {query.data && (
+                    <div className='flex flex-wrap items-center gap-2 text-sm'>
+                      <span>{t('Successful recharge total')}</span>
+                      <PaidTotals
+                        totals={query.data.paid_totals ?? []}
+                        unverifiedOrders={
+                          query.data.unverified_paid_orders ?? 0
+                        }
+                      />
+                    </div>
+                  )}
+                  <div className='min-w-56 flex-1'>
+                    <DataTablePagination table={table} compact />
+                  </div>
                 </div>
               </>
             )}
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>
-      <OrderDetailDialog orderId={orderId} onClose={() => setOrderId(null)} />
+      <OrderDetailDialog
+        key={orderId ?? 'closed'}
+        orderId={orderId}
+        onClose={() => setOrderId(null)}
+      />
     </>
   )
 }

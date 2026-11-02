@@ -468,8 +468,8 @@ func TestReferralReleasedSchemaMigration(t *testing.T) {
 			require.NoError(t, migrateDB())
 			require.NoError(t, migrateDB())
 			recorder := &migrationSQLRecorder{}
-			require.NoError(t, DB.Session(&gorm.Session{Logger: recorder}).AutoMigrate(&TopUp{}, &ReferralReward{}, &AgentLevel{}, &AgentMember{}, &AgentAccount{}, &AgentLedger{}, &AgentCommission{}, &AgentOrderSnapshot{}, &AgentBankCard{}, &AgentWithdrawal{}, &AgentCommissionReversal{}, &AgentOperation{}))
-			assert.Empty(t, recorder.schemaMutations(), "restarting must not repeat DDL for referral tables")
+			require.NoError(t, DB.Session(&gorm.Session{Logger: recorder}).AutoMigrate(&TopUp{}, &ReferralReward{}, &AgentLevel{}, &AgentMember{}, &AgentAccount{}, &AgentLedger{}, &AgentCommission{}, &AgentOrderSnapshot{}, &AgentBankCard{}, &AgentWithdrawal{}, &AgentBalanceTransfer{}, &AgentCommissionReversal{}, &AgentOperation{}, &InvoiceApplication{}, &InvoiceFile{}, &InvoiceOrder{}, &InvoiceOrderClaim{}, &InvoiceOrderCutover{}))
+			assert.Empty(t, recorder.schemaMutations(), "restarting must not repeat DDL for referral, agent or invoice tables")
 			var order TopUp
 			require.NoError(t, DB.First(&order, oldOrder.Id).Error)
 			assert.Nil(t, order.ReferralBaseQuota)

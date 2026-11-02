@@ -2,20 +2,36 @@ package model
 
 import (
 	"context"
+	"math"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
 type TopUpDetail struct {
 	TopUp
-	Username        string `json:"username"`
-	DisplayName     string `json:"display_name"`
-	CreditedQuota   int64  `json:"credited_quota"`
-	PlatformTradeNo string `json:"platform_trade_no"`
+	Username        string   `json:"username"`
+	DisplayName     string   `json:"display_name"`
+	CreditedQuota   int64    `json:"credited_quota"`
+	PlatformTradeNo string   `json:"platform_trade_no"`
+	PaidAmount      *float64 `json:"paid_amount"`
+	PaidCurrency    string   `json:"paid_currency"`
+}
+
+type TopUpPaidTotal struct {
+	Currency string  `json:"currency"`
+	Amount   float64 `json:"amount"`
+}
+
+type TopUpPaidSummary struct {
+	PaidTotals           []TopUpPaidTotal `json:"paid_totals"`
+	UnverifiedPaidOrders int64            `json:"unverified_paid_orders"`
 }
 
 type TopUpUserSummary struct {
+	TopUpPaidSummary
 	OrderCount         int64   `json:"order_count"`
 	SuccessCount       int64   `json:"success_count"`
 	GiftCount          int64   `json:"gift_count"`
@@ -27,6 +43,7 @@ type TopUpUserSummary struct {
 }
 
 type TopUpDetailFilter struct {
+	UserID        int
 	Keyword       string
 	Status        string
 	PaymentMethod string
@@ -55,6 +72,9 @@ func topUpDetailQuery(filter TopUpDetailFilter) (*gorm.DB, error) {
 		Select("top_ups.*, users.username AS username, users.display_name AS display_name, COALESCE(official_payment.platform_trade_no, '') AS platform_trade_no").
 		Joins("LEFT JOIN users ON users.id = top_ups.user_id").
 		Joins("LEFT JOIN official_payment_orders AS official_payment ON official_payment.trade_no = " + tradeNo + " AND official_payment.provider = " + provider + " AND official_payment.user_id = top_ups.user_id")
+	if filter.UserID > 0 {
+		query = query.Where("top_ups.user_id = ?", filter.UserID)
+	}
 	if filter.Keyword != "" {
 		pattern, err := sanitizeLikePattern(filter.Keyword)
 		if err != nil {
@@ -95,7 +115,7 @@ func GetTopUpDetails(filter TopUpDetailFilter, page *common.PageInfo) ([]TopUpDe
 		return nil, 0, err
 	}
 	for i := range items {
-		items[i].CreditedQuota = creditedQuotaOrZero(&items[i].TopUp)
+		items[i].setAmounts()
 	}
 	return items, total, nil
 }
@@ -112,7 +132,7 @@ func GetTopUpDetailsForExport(ctx context.Context, filter TopUpDetailFilter) ([]
 		return nil, err
 	}
 	for i := range items {
-		items[i].CreditedQuota = creditedQuotaOrZero(&items[i].TopUp)
+		items[i].setAmounts()
 	}
 	return items, nil
 }
@@ -132,8 +152,97 @@ func GetTopUpDetail(id int) (*TopUpDetail, error) {
 	if item.Id == 0 {
 		return nil, ErrTopUpNotFound
 	}
-	item.CreditedQuota = creditedQuotaOrZero(&item.TopUp)
+	item.setAmounts()
 	return &item, nil
+}
+
+// topUpPaidAmount reuses the invoice cash semantics: exact CNY snapshots take
+// precedence over the legacy Epay amount. Other providers may store a list
+// price or quota purchase price in Money, so a currency alone cannot prove
+// their actual receipt amount. Those orders remain visible but are excluded
+// from paid totals until an exact cash snapshot is available.
+func topUpPaidAmount(order *TopUp) (decimal.Decimal, string, bool) {
+	provider := order.PaymentProvider
+	if provider == "" {
+		provider = order.PaymentMethod
+	}
+	if order.Status != common.TopUpStatusSuccess || order.IsGift || provider == PaymentProviderBalance {
+		return decimal.Zero, "", false
+	}
+	currency := strings.ToUpper(strings.TrimSpace(order.PaymentCurrency))
+	if currency != "" && currency != "CNY" {
+		return decimal.Zero, "", false
+	}
+	cents := order.PaidAmountCents
+	if cents == nil {
+		cents = order.InvoiceAmountCents
+	}
+	if cents != nil {
+		if *cents < 0 || *cents > MaxInvoiceAmountCents {
+			return decimal.Zero, "", false
+		}
+		return decimal.NewFromInt(*cents).Div(decimal.NewFromInt(100)), "CNY", true
+	}
+	legacyEpay := order.PaymentProvider == "" && (order.PaymentMethod == "alipay" || order.PaymentMethod == "wxpay" || order.PaymentMethod == "qqpay")
+	if order.PaymentProvider != PaymentProviderEpay && !legacyEpay {
+		return decimal.Zero, "", false
+	}
+	if math.IsNaN(order.Money) || math.IsInf(order.Money, 0) || order.Money < 0 {
+		return decimal.Zero, "", false
+	}
+	amount := decimal.NewFromFloat(order.Money).Round(2)
+	if amount.GreaterThan(decimal.NewFromInt(MaxInvoiceAmountCents).Div(decimal.NewFromInt(100))) {
+		return decimal.Zero, "", false
+	}
+	return amount, "CNY", true
+}
+
+func (detail *TopUpDetail) setAmounts() {
+	detail.CreditedQuota = creditedQuotaOrZero(&detail.TopUp)
+	if amount, currency, ok := topUpPaidAmount(&detail.TopUp); ok {
+		value, _ := amount.Float64()
+		detail.PaidAmount = &value
+		detail.PaidCurrency = currency
+	}
+}
+
+func topUpPaidSummary(orders []TopUp) TopUpPaidSummary {
+	summary := TopUpPaidSummary{PaidTotals: make([]TopUpPaidTotal, 0)}
+	total := decimal.Zero
+	verified := false
+	for _, order := range orders {
+		if order.Status != common.TopUpStatusSuccess || order.IsGift || order.PaymentProvider == PaymentProviderBalance || order.PaymentProvider == "" && order.PaymentMethod == PaymentMethodBalance {
+			continue
+		}
+		amount, _, ok := topUpPaidAmount(&order)
+		if !ok {
+			summary.UnverifiedPaidOrders++
+			continue
+		}
+		total = total.Add(amount)
+		verified = true
+	}
+	if verified {
+		amount, _ := total.Float64()
+		summary.PaidTotals = append(summary.PaidTotals, TopUpPaidTotal{Currency: "CNY", Amount: amount})
+	}
+	return summary
+}
+
+// GetTopUpDetailsPaidSummary applies the list/export filters before aggregating
+// every matching successful receipt, independently of the requested page.
+func GetTopUpDetailsPaidSummary(filter TopUpDetailFilter) (TopUpPaidSummary, error) {
+	query, err := topUpDetailQuery(filter)
+	if err != nil {
+		return TopUpPaidSummary{}, err
+	}
+	var orders []TopUp
+	if err := query.Select("top_ups.money", "top_ups.payment_provider", "top_ups.payment_method", "top_ups.payment_currency", "top_ups.paid_amount_cents", "top_ups.invoice_amount_cents", "top_ups.status", "top_ups.is_gift").
+		Where("top_ups.status = ? AND (top_ups.is_gift = ? OR top_ups.is_gift IS NULL)", common.TopUpStatusSuccess, false).
+		Find(&orders).Error; err != nil {
+		return TopUpPaidSummary{}, err
+	}
+	return topUpPaidSummary(orders), nil
 }
 
 // creditedQuotaOrZero is the display value for audit views; an order whose
@@ -152,10 +261,16 @@ func creditedQuotaOrZero(topUp *TopUp) int64 {
 func GetTopUpUserSummary(userID int) (TopUpUserSummary, error) {
 	var summary TopUpUserSummary
 	var orders []TopUp
-	if err := billableTopUpDetailScope(DB.Select("id", "amount", "money", "payment_method", "payment_provider", "credited_quota_snapshot", "is_gift", "complete_time")).
+	if err := billableTopUpDetailScope(DB.Select("id", "amount", "money", "payment_method", "payment_provider", "credited_quota_snapshot", "is_gift", "complete_time", "status", "payment_currency", "paid_amount_cents", "invoice_amount_cents")).
 		Where("user_id = ? AND status = ?", userID, common.TopUpStatusSuccess).
 		Order("complete_time ASC").Find(&orders).Error; err != nil {
 		return summary, err
+	}
+	summary.TopUpPaidSummary = topUpPaidSummary(orders)
+	for _, total := range summary.PaidTotals {
+		if total.Currency == "CNY" {
+			summary.TotalPaidMoney = total.Amount
+		}
 	}
 	for _, order := range orders {
 		summary.SuccessCount++
@@ -163,7 +278,6 @@ func GetTopUpUserSummary(userID int) (TopUpUserSummary, error) {
 			continue
 		}
 		summary.TotalCreditedQuota += creditedQuotaOrZero(&order)
-		summary.TotalPaidMoney += order.Money
 		if summary.FirstSuccessAt == 0 {
 			summary.FirstSuccessAt = order.CompleteTime
 		}

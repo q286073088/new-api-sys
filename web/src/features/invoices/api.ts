@@ -48,20 +48,52 @@ export async function getInvoices(page: number, pageSize: number) {
   }
 }
 
-export async function createInvoice(
-  payload: Omit<
-    InvoiceApplication,
-    | 'id'
-    | 'user_id'
-    | 'status'
-    | 'file_name'
-    | 'admin_note'
-    | 'created_at'
-    | 'reviewed_at'
-    | 'tax_rate'
-    | 'extra_tax_cents'
-  >
+export type InvoiceOrder = {
+  topup_id: number
+  trade_no: string
+  amount_cents: number
+  payment_method: string
+  payment_provider: string
+  created_at: number
+  completed_at: number
+}
+
+export type InvoiceRequest = Pick<
+  InvoiceApplication,
+  | 'type'
+  | 'title'
+  | 'tax_number'
+  | 'address'
+  | 'phone'
+  | 'bank_name'
+  | 'bank_account'
+  | 'email'
+> & { order_ids: number[] }
+
+export async function getEligibleInvoiceOrders(
+  page: number,
+  pageSize: number,
+  signal?: AbortSignal
 ) {
+  const response = await api.get('/api/user/invoice/orders', {
+    params: { p: page, page_size: pageSize },
+    signal,
+  })
+  return requireServerSuccess(response.data).data as {
+    items: InvoiceOrder[]
+    total: number
+  }
+}
+
+export async function getInvoiceOrders(id: number, signal?: AbortSignal) {
+  const response = await api.get(`/api/user/invoice/${id}/orders`, { signal })
+  return requireServerSuccess(response.data).data as {
+    orders: InvoiceOrder[]
+    legacy: boolean
+  }
+}
+
+export async function createInvoice(payload: InvoiceRequest) {
   const response = await api.post('/api/user/invoice', payload)
   return requireServerSuccess(response.data).data as InvoiceApplication
 }

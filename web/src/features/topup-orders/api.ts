@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 
 import { api } from '@/lib/api'
 import { createServerError } from '@/lib/server-error-message'
@@ -31,6 +31,8 @@ export type TopupOrder = {
   amount: number
   credited_quota: number
   money: number
+  paid_amount: number | null
+  paid_currency: string
   trade_no: string
   platform_trade_no: string
   payment_method: string
@@ -42,7 +44,17 @@ export type TopupOrder = {
   invoice_amount_cents?: number | null
 }
 
-export type TopupOrderSummary = {
+export type TopupPaidTotal = {
+  currency: string
+  amount: number
+}
+
+export type TopupPaidSummary = {
+  paid_totals: TopupPaidTotal[]
+  unverified_paid_orders: number
+}
+
+export type TopupOrderSummary = TopupPaidSummary & {
   order_count: number
   success_count: number
   gift_count: number
@@ -53,7 +65,7 @@ export type TopupOrderSummary = {
   last_success_at: number
 }
 
-export type TopupOrderPage = {
+export type TopupOrderPage = TopupPaidSummary & {
   page: number
   page_size: number
   total: number
@@ -61,6 +73,7 @@ export type TopupOrderPage = {
 }
 
 export type TopupOrderFilters = {
+  user_id?: number
   keyword?: string
   status?: string
   payment_method?: string
@@ -106,12 +119,13 @@ export function getTopupOrdersExport(
 export function useTopupOrders(
   page: number,
   pageSize: number,
-  filters: TopupOrderFilters
+  filters: TopupOrderFilters,
+  enabled = true
 ) {
   return useQuery({
     queryKey: ['topup-orders', page, pageSize, filters],
-    queryFn: () => getTopupOrders(page, pageSize, filters),
-    placeholderData: keepPreviousData,
+    queryFn: ({ signal }) => getTopupOrders(page, pageSize, filters, signal),
+    enabled,
   })
 }
 
