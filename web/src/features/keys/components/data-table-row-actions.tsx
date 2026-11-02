@@ -90,7 +90,7 @@ export function DataTableRowActions<TData>({
     loadingKeys,
   } = useApiKeys()
   const isEnabled = apiKey.status === API_KEY_STATUS.ENABLED
-  const { chatPresets, serverAddress, systemName } = useChatPresets()
+  const { chatPresets, serverAddress } = useChatPresets()
   const [isTogglingStatus, setIsTogglingStatus] = useState(false)
   const isRealKeyLoading = Boolean(loadingKeys[apiKey.id])
 
@@ -120,7 +120,6 @@ export function DataTableRowActions<TData>({
         template: preset.url,
         apiKey: realKey,
         serverAddress,
-        systemName,
       })
 
       if (!resolvedUrl) {
@@ -136,7 +135,7 @@ export function DataTableRowActions<TData>({
         window.location.href = resolvedUrl
       }
     },
-    [resolveRealKey, apiKey.id, serverAddress, systemName, t]
+    [resolveRealKey, apiKey.id, serverAddress, t]
   )
 
   const handleToggleStatus = async (

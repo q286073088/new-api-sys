@@ -31,18 +31,9 @@ var ErrPasskeyRPIDUnavailable = errors.New("This Passkey domain is not available
 // mutable settings pointer with a WebAuthn ceremony.
 func PasskeySettingsSnapshot() PasskeySettings {
 	common.OptionMapRWMutex.RLock()
-	settings, serverAddress, systemName := defaultPasskeySettings, ServerAddress, common.SystemName
+	settings, serverAddress := defaultPasskeySettings, ServerAddress
 	common.OptionMapRWMutex.RUnlock()
-	settings = settings.WithDefaults(serverAddress)
-	if strings.TrimSpace(settings.RPDisplayName) == "" {
-		settings.RPDisplayName = strings.TrimSpace(systemName)
-		// The WebAuthn ceremony requires a non-empty display name; keep the
-		// same fallback as the HTML shell when the site has no name yet.
-		if settings.RPDisplayName == "" {
-			settings.RPDisplayName = "New API"
-		}
-	}
-	return settings
+	return settings.WithDefaults(serverAddress)
 }
 
 // EffectiveRPID preserves the existing default and port handling for settings
@@ -144,7 +135,7 @@ func (s PasskeySettings) RelyingPartyIDs() []string {
 
 var defaultPasskeySettings = PasskeySettings{
 	Enabled:              false,
-	RPDisplayName:        "",
+	RPDisplayName:        common.SystemName,
 	RPID:                 "",
 	Origins:              "",
 	AllowInsecureOrigin:  false,

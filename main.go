@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -40,6 +41,7 @@ import (
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
+	htmltokenizer "golang.org/x/net/html"
 
 	_ "net/http/pprof"
 )
@@ -265,14 +267,35 @@ func main() {
 	common.SysLog("server exited")
 }
 
-// renderIndexPage bakes the configured brand into the HTML shell once, after the
-// options have been loaded from the database. A renamed site takes effect on the
-// next restart, which keeps the existing /index.html one-week cache policy.
+const defaultBrandDescription = "Unified AI API gateway and admin dashboard."
+
+var legacyBrandMetadataNames = map[string]struct{}{
+	"title":               {},
+	"description":         {},
+	"og:type":             {},
+	"og:site_name":        {},
+	"og:title":            {},
+	"og:description":      {},
+	"og:url":              {},
+	"og:image":            {},
+	"twitter:card":        {},
+	"twitter:title":       {},
+	"twitter:description": {},
+	"twitter:image":       {},
+}
+
+func isValidPreviewURL(parsed *url.URL) bool {
+	return parsed != nil && parsed.Hostname() != "" && parsed.User == nil &&
+		(strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https"))
+}
+
+// renderIndexPage renders the shell with the configured brand at startup. A
+// renamed site takes effect after the next restart, which preserves the
+// existing /index.html one-week cache policy.
 func renderIndexPage(page []byte) []byte {
 	common.OptionMapRWMutex.RLock()
 	name := strings.TrimSpace(common.SystemName)
 	logo := strings.TrimSpace(common.Logo)
-	about := strings.Join(strings.Fields(common.OptionMap["About"]), " ")
 	// Read the configured option instead of the package default, which is a
 	// localhost placeholder on a fresh install and must not become og:url.
 	serverAddress := strings.TrimRight(strings.TrimSpace(common.OptionMap["ServerAddress"]), "/")
@@ -282,25 +305,12 @@ func renderIndexPage(page []byte) []byte {
 		name = "New API"
 	}
 	pageName := html.EscapeString(name)
-
-	// Admin-configured About text is a better description than a fixed slogan.
-	// HTML payloads and URLs cannot be used as a meta description.
-	lowerAbout := strings.ToLower(about)
-	if about == "" || strings.Contains(about, "<") ||
-		strings.HasPrefix(lowerAbout, "http://") || strings.HasPrefix(lowerAbout, "https://") ||
-		strings.HasPrefix(about, "//") {
-		about = name + " — Unified AI API gateway and admin dashboard."
-	}
-	if runes := []rune(about); len(runes) > 200 {
-		about = string(runes[:200])
-	}
-	brandDescription := html.EscapeString(about)
+	brandDescription := html.EscapeString(defaultBrandDescription)
 
 	// Preview metadata needs an absolute site URL; an admin may also enter a
 	// bare host for other features, which must not become a broken og:url.
 	var siteURL string
-	if parsed, err := url.Parse(serverAddress); err == nil && parsed.Host != "" && parsed.User == nil &&
-		(strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https")) {
+	if parsed, err := url.Parse(serverAddress); err == nil && isValidPreviewURL(parsed) {
 		parsed.RawQuery, parsed.Fragment = "", ""
 		siteURL = strings.TrimRight(parsed.String(), "/")
 	}
@@ -308,14 +318,15 @@ func renderIndexPage(page []byte) []byte {
 	// Chat clients only fetch absolute image URLs, so resolve the configured
 	// logo against the site address. Data URIs are not usable as previews.
 	var pageLogo string
-	lowerLogo := strings.ToLower(logo)
-	if strings.HasPrefix(lowerLogo, "http://") || strings.HasPrefix(lowerLogo, "https://") {
-		pageLogo = logo
-	} else if logo != "" && !strings.HasPrefix(lowerLogo, "data:") && siteURL != "" {
+	if parsed, err := url.Parse(logo); err == nil && isValidPreviewURL(parsed) {
+		pageLogo = parsed.String()
+	} else if logo != "" && siteURL != "" {
 		if base, err := url.Parse(siteURL + "/"); err == nil {
 			if ref, err := url.Parse(logo); err == nil {
-				if resolved := base.ResolveReference(ref); strings.EqualFold(resolved.Scheme, "http") || strings.EqualFold(resolved.Scheme, "https") {
-					pageLogo = resolved.String()
+				if ref.Scheme == "" && ref.Host == "" {
+					if resolved := base.ResolveReference(ref); isValidPreviewURL(resolved) {
+						pageLogo = resolved.String()
+					}
 				}
 			}
 		}
@@ -353,10 +364,96 @@ func renderIndexPage(page []byte) []byte {
 		}
 	}
 
-	// Fallback for shells built before the brand marker existed.
-	rendered = strings.ReplaceAll(rendered, "<title>New API</title>", "<title>"+pageName+"</title>")
-	rendered = strings.ReplaceAll(rendered, `<meta name="title" content="New API" />`, `<meta name="title" content="`+pageName+`" />`)
-	return []byte(rendered)
+	// Fallback for shells built before the brand marker existed. Remove the
+	// legacy metadata before inserting the complete block so preview clients do
+	// not see duplicate title or description tags.
+	legacy := strings.ReplaceAll(rendered, startMarker, "")
+	legacy = strings.ReplaceAll(legacy, endMarker, "")
+	if strings.Contains(strings.ToLower(legacy), "</head>") {
+		legacy = stripLegacyBrandMetadata(legacy)
+		headEnd := strings.Index(strings.ToLower(legacy), "</head>")
+		return []byte(legacy[:headEnd] + meta.String() + "\n" + legacy[headEnd:])
+	}
+
+	// Keep the fallback useful for minimal test shells and partially generated
+	// pages that do not contain a head element.
+	legacy = strings.ReplaceAll(legacy, "<title>New API</title>", "<title>"+pageName+"</title>")
+	legacy = strings.ReplaceAll(legacy, `<meta name="title" content="New API" />`, `<meta name="title" content="`+pageName+`" />`)
+	return []byte(legacy)
+}
+
+func stripLegacyBrandMetadata(page string) string {
+	tokenizer := htmltokenizer.NewTokenizer(strings.NewReader(page))
+	var stripped strings.Builder
+	stripped.Grow(len(page))
+
+	inHead := false
+	skipTitle := false
+	for {
+		tokenType := tokenizer.Next()
+		if tokenType == htmltokenizer.ErrorToken {
+			if tokenizer.Err() == io.EOF {
+				break
+			}
+			stripped.Write(tokenizer.Raw())
+			break
+		}
+
+		// Raw must be copied before inspecting the token because TagName and
+		// TagAttr may reuse the tokenizer's internal buffer.
+		raw := append([]byte(nil), tokenizer.Raw()...)
+
+		if skipTitle {
+			if tokenType == htmltokenizer.EndTagToken {
+				name, _ := tokenizer.TagName()
+				if string(name) == "title" {
+					skipTitle = false
+				}
+			}
+			continue
+		}
+
+		switch tokenType {
+		case htmltokenizer.StartTagToken, htmltokenizer.SelfClosingTagToken:
+			name, hasAttr := tokenizer.TagName()
+			switch string(name) {
+			case "head":
+				inHead = tokenType == htmltokenizer.StartTagToken
+			case "title":
+				if inHead && tokenType == htmltokenizer.StartTagToken {
+					skipTitle = true
+					continue
+				}
+			case "meta":
+				if inHead && hasAttr && isLegacyBrandMeta(tokenizer) {
+					continue
+				}
+			}
+		case htmltokenizer.EndTagToken:
+			name, _ := tokenizer.TagName()
+			if string(name) == "head" {
+				inHead = false
+			}
+		}
+
+		stripped.Write(raw)
+	}
+
+	return stripped.String()
+}
+
+func isLegacyBrandMeta(tokenizer *htmltokenizer.Tokenizer) bool {
+	for {
+		key, value, moreAttr := tokenizer.TagAttr()
+		if string(key) == "name" || string(key) == "property" {
+			if _, ok := legacyBrandMetadataNames[strings.ToLower(string(value))]; ok {
+				return true
+			}
+		}
+		if !moreAttr {
+			return false
+		}
+	}
 }
 
 func InjectUmamiAnalytics() {

@@ -340,26 +340,6 @@ func TestPasskeyDomainRemovalWithoutAffectedCredentialsNeedsNoOverride(t *testin
 	assert.Equal(t, upper, settings.LegacyRPIDs)
 }
 
-func TestPasskeySnapshotUsesConfiguredNameAndNonEmptyFallback(t *testing.T) {
-	settings := system_setting.GetPasskeySettings()
-	originalSettings, originalName := *settings, common.SystemName
-	t.Cleanup(func() {
-		*settings = originalSettings
-		common.SystemName = originalName
-	})
-	settings.RPDisplayName = ""
-	for _, tc := range []struct{ name, want string }{
-		{"Acme", "Acme"},
-		{"  ", "New API"},
-		{"", "New API"},
-	} {
-		t.Run(tc.want+"/"+tc.name, func(t *testing.T) {
-			common.SystemName = tc.name
-			assert.Equal(t, tc.want, system_setting.PasskeySettingsSnapshot().RPDisplayName)
-		})
-	}
-}
-
 func TestPasskeySnapshotDoesNotMaterializeDefaults(t *testing.T) {
 	setupSecurityEnrollmentTest(t)
 	setupPasskeyDomainOptions(t)

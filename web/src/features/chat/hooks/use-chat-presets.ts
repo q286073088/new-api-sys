@@ -20,7 +20,6 @@ import { useMemo } from 'react'
 
 import type { SystemStatus } from '@/features/auth/types'
 import { useStatus } from '@/hooks/use-status'
-import { useSystemConfig } from '@/hooks/use-system-config'
 
 import {
   type ChatPreset,
@@ -68,10 +67,8 @@ function extractChats(status: SystemStatus | null): RawChatConfig {
 export function useChatPresets(): {
   chatPresets: ChatPreset[]
   serverAddress: string
-  systemName: string
 } {
   const { status } = useStatus()
-  const { systemName } = useSystemConfig()
 
   const serverAddress = useMemo(() => extractServerAddress(status), [status])
 
@@ -80,5 +77,8 @@ export function useChatPresets(): {
     return parseChatConfig(raw)
   }, [status])
 
-  return { chatPresets, serverAddress, systemName }
+  return {
+    chatPresets,
+    serverAddress,
+  }
 }

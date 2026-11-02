@@ -17,7 +17,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { API_KEY_STATUS } from '@/features/keys/constants'
-import { DEFAULT_SYSTEM_NAME } from '@/lib/constants'
 
 export type ChatLinkType = 'web' | 'custom-protocol' | 'fluent'
 
@@ -39,7 +38,6 @@ export type ResolveChatUrlParams = {
   template: string
   apiKey?: string
   serverAddress: string
-  systemName?: string
 }
 
 export type ActiveApiKey = {
@@ -156,11 +154,9 @@ export function resolveChatUrl({
   template,
   apiKey,
   serverAddress,
-  systemName,
 }: ResolveChatUrlParams): string {
   let url = template
   const safeServerAddress = serverAddress || ''
-  const safeSystemName = systemName?.trim() || DEFAULT_SYSTEM_NAME
 
   const safeApiKey = normalizeApiKey(apiKey || '')
 
@@ -196,7 +192,7 @@ export function resolveChatUrl({
 
   if (url.includes('{aqbotConfig}')) {
     const query = [
-      `name=${encodeURIComponent(safeSystemName)}`,
+      `name=${encodeURIComponent('New API')}`,
       `baseurl=${encodeURIComponent(safeServerAddress)}`,
       `apikey=${encodeURIComponent(safeApiKey)}`,
       'type=openai',
