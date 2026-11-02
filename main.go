@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -35,7 +36,6 @@ import (
 	"github.com/QuantumNous/new-api/service/authz"
 	_ "github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
-	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
@@ -210,12 +210,12 @@ func main() {
 	middleware.SetUpLogger(server)
 	InjectUmamiAnalytics()
 	InjectGoogleAnalytics()
+	indexPage = renderIndexPage(indexPage)
 
 	// 设置路由
 	router.SetRouter(server, router.WebAssets{
-		BuildFS:         buildFS,
-		IndexPage:       indexPage,
-		RenderIndexPage: renderIndexPage,
+		BuildFS:   buildFS,
+		IndexPage: indexPage,
 	})
 	controller.RegisterQualityTests(server)
 	// Start scheduled jobs after all handlers, including quality tests, are registered.
@@ -265,21 +265,62 @@ func main() {
 	common.SysLog("server exited")
 }
 
-// renderIndexPage rewrites the HTML shell with the configured brand so link
-// previews and crawlers do not show the upstream project name. It runs per
-// request because administrators can rename the site without a rebuild.
+// renderIndexPage bakes the configured brand into the HTML shell once, after the
+// options have been loaded from the database. A renamed site takes effect on the
+// next restart, which keeps the existing /index.html one-week cache policy.
 func renderIndexPage(page []byte) []byte {
 	common.OptionMapRWMutex.RLock()
 	name := strings.TrimSpace(common.SystemName)
 	logo := strings.TrimSpace(common.Logo)
-	serverAddress := strings.TrimSpace(system_setting.ServerAddress)
+	about := strings.Join(strings.Fields(common.OptionMap["About"]), " ")
+	// Read the configured option instead of the package default, which is a
+	// localhost placeholder on a fresh install and must not become og:url.
+	serverAddress := strings.TrimRight(strings.TrimSpace(common.OptionMap["ServerAddress"]), "/")
 	common.OptionMapRWMutex.RUnlock()
+
 	if name == "" {
 		name = "New API"
 	}
 	pageName := html.EscapeString(name)
 
-	brandDescription := html.EscapeString(name + " — Unified AI API gateway and admin dashboard.")
+	// Admin-configured About text is a better description than a fixed slogan.
+	// HTML payloads and URLs cannot be used as a meta description.
+	lowerAbout := strings.ToLower(about)
+	if about == "" || strings.Contains(about, "<") ||
+		strings.HasPrefix(lowerAbout, "http://") || strings.HasPrefix(lowerAbout, "https://") ||
+		strings.HasPrefix(about, "//") {
+		about = name + " — Unified AI API gateway and admin dashboard."
+	}
+	if runes := []rune(about); len(runes) > 200 {
+		about = string(runes[:200])
+	}
+	brandDescription := html.EscapeString(about)
+
+	// Preview metadata needs an absolute site URL; an admin may also enter a
+	// bare host for other features, which must not become a broken og:url.
+	var siteURL string
+	if parsed, err := url.Parse(serverAddress); err == nil && parsed.Host != "" && parsed.User == nil &&
+		(strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https")) {
+		parsed.RawQuery, parsed.Fragment = "", ""
+		siteURL = strings.TrimRight(parsed.String(), "/")
+	}
+
+	// Chat clients only fetch absolute image URLs, so resolve the configured
+	// logo against the site address. Data URIs are not usable as previews.
+	var pageLogo string
+	lowerLogo := strings.ToLower(logo)
+	if strings.HasPrefix(lowerLogo, "http://") || strings.HasPrefix(lowerLogo, "https://") {
+		pageLogo = logo
+	} else if logo != "" && !strings.HasPrefix(lowerLogo, "data:") && siteURL != "" {
+		if base, err := url.Parse(siteURL + "/"); err == nil {
+			if ref, err := url.Parse(logo); err == nil {
+				if resolved := base.ResolveReference(ref); strings.EqualFold(resolved.Scheme, "http") || strings.EqualFold(resolved.Scheme, "https") {
+					pageLogo = resolved.String()
+				}
+			}
+		}
+	}
+	pageLogo = html.EscapeString(pageLogo)
 
 	var meta strings.Builder
 	meta.WriteString("<!--brand-meta-->\n")
@@ -290,27 +331,26 @@ func renderIndexPage(page []byte) []byte {
 	meta.WriteString(`<meta property="og:site_name" content="` + pageName + `" />` + "\n")
 	meta.WriteString(`<meta property="og:title" content="` + pageName + `" />` + "\n")
 	meta.WriteString(`<meta property="og:description" content="` + brandDescription + `" />` + "\n")
-	meta.WriteString(`<meta name="twitter:card" content="summary" />` + "\n")
-	meta.WriteString(`<meta name="twitter:title" content="` + pageName + `" />` + "\n")
-	meta.WriteString(`<meta name="twitter:description" content="` + brandDescription + `" />` + "\n")
-
-	if strings.HasPrefix(logo, "/") && serverAddress != "" {
-		logo = strings.TrimRight(serverAddress, "/") + logo
+	if siteURL != "" {
+		meta.WriteString(`<meta property="og:url" content="` + html.EscapeString(siteURL) + `/" />` + "\n")
 	}
-	if strings.HasPrefix(logo, "http://") || strings.HasPrefix(logo, "https://") {
-		pageLogo := html.EscapeString(logo)
+	if pageLogo != "" {
 		meta.WriteString(`<meta property="og:image" content="` + pageLogo + `" />` + "\n")
 		meta.WriteString(`<meta name="twitter:image" content="` + pageLogo + `" />` + "\n")
 	}
+	meta.WriteString(`<meta name="twitter:card" content="summary" />` + "\n")
+	meta.WriteString(`<meta name="twitter:title" content="` + pageName + `" />` + "\n")
+	meta.WriteString(`<meta name="twitter:description" content="` + brandDescription + `" />` + "\n")
 	meta.WriteString("<!--/brand-meta-->")
 
 	const startMarker = "<!--brand-meta-->"
 	const endMarker = "<!--/brand-meta-->"
 	rendered := string(page)
-	start := strings.Index(rendered, startMarker)
-	end := strings.Index(rendered, endMarker)
-	if start >= 0 && end > start {
-		return []byte(rendered[:start] + meta.String() + rendered[end+len(endMarker):])
+	before, rest, found := strings.Cut(rendered, startMarker)
+	if found {
+		if _, after, closed := strings.Cut(rest, endMarker); closed {
+			return []byte(before + meta.String() + after)
+		}
 	}
 
 	// Fallback for shells built before the brand marker existed.

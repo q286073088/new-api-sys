@@ -904,27 +904,25 @@ func TestWebFallbackDoesNotCacheMissingAPIOrAssets(t *testing.T) {
 	assert.Equal(t, "no-cache", page.Header().Get("Cache-Control"))
 }
 
-func TestWebFallbackRendersIndexShellForEveryPageRoute(t *testing.T) {
+func TestWebFallbackServesShellWithPageRouteCaching(t *testing.T) {
 	outer := gin.New()
-	renders := 0
-	SetWebRouter(outer, WebAssets{
-		IndexPage: []byte("shell"),
-		RenderIndexPage: func(page []byte) []byte {
-			renders++
-			return append(page, []byte("-brand")...)
-		},
-	}, func(c *gin.Context) { c.Next() })
+	SetWebRouter(outer, WebAssets{IndexPage: []byte("shell")}, func(c *gin.Context) { c.Next() })
 
-	for _, path := range []string{"/", "/index.html", "/security"} {
+	cacheControl := map[string]string{
+		"/":           "no-cache",
+		"/index.html": "max-age=604800",
+		"/security":   "no-cache",
+	}
+	for path, want := range cacheControl {
 		t.Run(path, func(t *testing.T) {
 			response := performPluginRequest(outer, http.MethodGet, path)
 			assert.Equal(t, http.StatusOK, response.Code)
-			assert.Equal(t, "shell-brand", response.Body.String())
-			assert.Equal(t, "no-cache", response.Header().Get("Cache-Control"))
+			assert.Equal(t, "shell", response.Body.String())
+			assert.Equal(t, want, response.Header().Get("Cache-Control"))
 		})
 	}
-	assert.Equal(t, 3, renders)
 }
+
 func TestSecurityRoutesDisableCachingBeforeAuthentication(t *testing.T) {
 	outer := gin.New()
 	SetApiRouter(outer)

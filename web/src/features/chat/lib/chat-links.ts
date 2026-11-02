@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { API_KEY_STATUS } from '@/features/keys/constants'
+import { DEFAULT_SYSTEM_NAME } from '@/lib/constants'
 
 export type ChatLinkType = 'web' | 'custom-protocol' | 'fluent'
 
@@ -159,7 +160,7 @@ export function resolveChatUrl({
 }: ResolveChatUrlParams): string {
   let url = template
   const safeServerAddress = serverAddress || ''
-  const safeSystemName = systemName?.trim() || 'New API'
+  const safeSystemName = systemName?.trim() || DEFAULT_SYSTEM_NAME
 
   const safeApiKey = normalizeApiKey(apiKey || '')
 

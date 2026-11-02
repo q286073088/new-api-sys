@@ -17,9 +17,6 @@ import (
 type WebAssets struct {
 	BuildFS   embed.FS
 	IndexPage []byte
-	// RenderIndexPage optionally rewrites the HTML shell per request so crawlers
-	// and link-preview bots see the configured brand before the SPA runs.
-	RenderIndexPage func([]byte) []byte
 }
 
 func SetWebRouter(router *gin.Engine, assets WebAssets, pluginDispatcher gin.HandlerFunc) {
@@ -38,12 +35,12 @@ func SetWebRouter(router *gin.Engine, assets WebAssets, pluginDispatcher gin.Han
 				controller.RelayNotFound(c)
 				return
 			}
-			c.Header("Cache-Control", "no-cache")
-			page := assets.IndexPage
-			if assets.RenderIndexPage != nil {
-				page = assets.RenderIndexPage(page)
+			// SPA routes must revalidate, but /index.html keeps the one-week cache
+			// policy set by middleware.Cache(), matching the pre-branding behavior.
+			if c.Request.URL.Path != "/index.html" {
+				c.Header("Cache-Control", "no-cache")
 			}
-			c.Data(http.StatusOK, "text/html; charset=utf-8", page)
+			c.Data(http.StatusOK, "text/html; charset=utf-8", assets.IndexPage)
 		},
 	)
 }

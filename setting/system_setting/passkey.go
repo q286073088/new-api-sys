@@ -35,7 +35,12 @@ func PasskeySettingsSnapshot() PasskeySettings {
 	common.OptionMapRWMutex.RUnlock()
 	settings = settings.WithDefaults(serverAddress)
 	if strings.TrimSpace(settings.RPDisplayName) == "" {
-		settings.RPDisplayName = systemName
+		settings.RPDisplayName = strings.TrimSpace(systemName)
+		// The WebAuthn ceremony requires a non-empty display name; keep the
+		// same fallback as the HTML shell when the site has no name yet.
+		if settings.RPDisplayName == "" {
+			settings.RPDisplayName = "New API"
+		}
 	}
 	return settings
 }
