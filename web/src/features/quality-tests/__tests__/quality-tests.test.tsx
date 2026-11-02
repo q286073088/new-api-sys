@@ -49,9 +49,18 @@ const options: QualityTokenOption[] = [
     name: 'Administrator',
     key: 'masked',
     groups: [
-      { name: 'codex', models: ['gpt-5.6-sol'] },
-      { name: 'discount', models: ['deepseek-v4-flash'] },
+      {
+        name: 'codex',
+        models: ['gpt-5.6-sol', 'judge-arithmetic', 'judge-language'],
+      },
+      { name: 'discount', models: ['deepseek-v4-flash', 'judge-discount'] },
     ],
+  },
+  {
+    id: 10,
+    name: 'Alternate',
+    key: 'other-masked',
+    groups: [{ name: 'codex', models: ['gpt-5.6-sol', 'judge-alternate'] }],
   },
 ]
 const task: QualityTest = {
@@ -63,6 +72,8 @@ const task: QualityTest = {
   name: 'Arithmetic',
   prompt: '6*7?',
   expected_answer: '42',
+  judge_model: 'judge-arithmetic',
+  judge_instructions: 'Check arithmetic equivalence',
   interval_minutes: 30,
   enabled: false,
   public: true,
@@ -96,6 +107,10 @@ test('editing preserves interval and switches and submits the selected local key
       <QualityTaskForm task={task} options={options} onClose={close} />
     </QueryClientProvider>
   )
+  expect(screen.getByLabelText('Judge model')).toHaveValue('judge-arithmetic')
+  expect(screen.getByLabelText('Judge instructions')).toHaveValue(
+    'Check arithmetic equivalence'
+  )
   expect(screen.getByLabelText('Test interval (minutes)')).toHaveValue(30)
   expect(
     screen.getByRole('switch', { name: 'Enable scheduled tests' })
@@ -107,6 +122,15 @@ test('editing preserves interval and switches and submits the selected local key
     target: { value: 'discount' },
   })
   expect(screen.getByLabelText('Model')).toHaveValue('')
+  expect(screen.getByLabelText('Judge model')).toHaveValue('')
+  expect(
+    within(screen.getByLabelText('Judge model')).queryByRole('option', {
+      name: 'judge-arithmetic',
+    })
+  ).toBeNull()
+  fireEvent.change(screen.getByLabelText('Judge model'), {
+    target: { value: 'judge-discount' },
+  })
   fireEvent.change(screen.getByLabelText('Model'), {
     target: { value: 'deepseek-v4-flash' },
   })
@@ -116,6 +140,8 @@ test('editing preserves interval and switches and submits the selected local key
     token_id: 9,
     group: 'discount',
     model: 'deepseek-v4-flash',
+    judge_model: 'judge-discount',
+    judge_instructions: 'Check arithmetic equivalence',
     interval_minutes: 30,
     enabled: false,
     public: true,
@@ -145,6 +171,446 @@ test('enabling a paused test reports that its first run starts now', async () =>
   )
   put.mockRestore()
   success.mockRestore()
+})
+
+test('new tasks save independent judge choices using the task target', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        model: 'judge-arithmetic',
+        instructions: 'Global comparison default',
+      },
+    },
+  })
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const queryClient = client()
+  const close = vi.fn()
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <QualityTaskForm options={options} onClose={close} />
+    </QueryClientProvider>
+  )
+  await screen.findByLabelText('Judge instructions')
+  expect(screen.getByLabelText('Judge instructions')).toHaveValue(
+    'Global comparison default'
+  )
+  expect(screen.getByLabelText('Judge model')).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('Name'), {
+    target: { value: 'Arithmetic' },
+  })
+  fireEvent.change(screen.getByLabelText('Administrator API key'), {
+    target: { value: '9' },
+  })
+  fireEvent.change(screen.getByLabelText('Group'), {
+    target: { value: 'codex' },
+  })
+  fireEvent.change(screen.getByLabelText('Model'), {
+    target: { value: 'gpt-5.6-sol' },
+  })
+  fireEvent.change(screen.getByLabelText('API format'), {
+    target: { value: 'responses' },
+  })
+  fireEvent.change(screen.getByLabelText('Test question'), {
+    target: { value: '6*7?' },
+  })
+  fireEvent.change(screen.getByLabelText('Reference answer'), {
+    target: { value: '42' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(screen.getByLabelText('Judge model')).toHaveAttribute(
+      'aria-invalid',
+      'true'
+    )
+  )
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Judge model'), {
+    target: { value: 'judge-arithmetic' },
+  })
+  fireEvent.change(screen.getByLabelText('Judge instructions'), {
+    target: { value: '  ' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(screen.getByLabelText('Judge instructions')).toHaveAttribute(
+      'aria-invalid',
+      'true'
+    )
+  )
+  expect(
+    screen.getByText(
+      'Provide a judge model and instructions (up to 20000 bytes)'
+    )
+  ).toBeVisible()
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Judge instructions'), {
+    target: { value: 'Check arithmetic equivalence' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(close).toHaveBeenCalledOnce())
+  expect(post).toHaveBeenLastCalledWith(
+    '/api/quality-tests',
+    expect.objectContaining({
+      token_id: 9,
+      group: 'codex',
+      endpoint: 'responses',
+      model: 'gpt-5.6-sol',
+      judge_model: 'judge-arithmetic',
+      judge_instructions: 'Check arithmetic equivalence',
+    })
+  )
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <QualityTaskForm key='language' options={options} onClose={close} />
+    </QueryClientProvider>
+  )
+  await screen.findByLabelText('Judge instructions')
+  fireEvent.change(screen.getByLabelText('Name'), {
+    target: { value: 'Language' },
+  })
+  fireEvent.change(screen.getByLabelText('Administrator API key'), {
+    target: { value: '9' },
+  })
+  fireEvent.change(screen.getByLabelText('Group'), {
+    target: { value: 'codex' },
+  })
+  fireEvent.change(screen.getByLabelText('Model'), {
+    target: { value: 'gpt-5.6-sol' },
+  })
+  fireEvent.change(screen.getByLabelText('Judge model'), {
+    target: { value: 'judge-language' },
+  })
+  fireEvent.change(screen.getByLabelText('Judge instructions'), {
+    target: { value: 'Accept equivalent translations' },
+  })
+  fireEvent.change(screen.getByLabelText('Test question'), {
+    target: { value: 'Translate hello' },
+  })
+  fireEvent.change(screen.getByLabelText('Reference answer'), {
+    target: { value: 'bonjour' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(2))
+  expect(post).toHaveBeenLastCalledWith(
+    '/api/quality-tests',
+    expect.objectContaining({
+      token_id: 9,
+      group: 'codex',
+      endpoint: 'chat',
+      model: 'gpt-5.6-sol',
+      judge_model: 'judge-language',
+      judge_instructions: 'Accept equivalent translations',
+    })
+  )
+  expect(
+    get.mock.calls.every(([url]) => url === '/api/quality-tests/judge')
+  ).toBe(true)
+})
+
+test('changing the task API key clears the group and both model choices', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={client()}>
+      <QualityTaskForm task={task} options={options} onClose={vi.fn()} />
+    </QueryClientProvider>
+  )
+  await user.selectOptions(screen.getByLabelText('Model'), 'judge-language')
+  expect(screen.getByLabelText('Judge model')).toHaveValue('judge-arithmetic')
+  await user.selectOptions(screen.getByLabelText('Administrator API key'), '10')
+  expect(screen.getByLabelText('Group')).toHaveValue('')
+  expect(screen.getByLabelText('Model')).toHaveValue('')
+  expect(screen.getByLabelText('Judge model')).toHaveValue('')
+  expect(screen.getByLabelText('Judge instructions')).toHaveValue(
+    'Check arithmetic equivalence'
+  )
+  await user.selectOptions(screen.getByLabelText('Group'), 'codex')
+  expect(
+    within(screen.getByLabelText('Judge model'))
+      .getAllByRole('option')
+      .map((option) => option.textContent)
+  ).toEqual(['Select a model', 'gpt-5.6-sol', 'judge-alternate'])
+  await user.selectOptions(screen.getByLabelText('Model'), 'gpt-5.6-sol')
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(screen.getByLabelText('Judge model')).toHaveAttribute(
+      'aria-invalid',
+      'true'
+    )
+  )
+  expect(put).not.toHaveBeenCalled()
+})
+
+test.each([
+  {
+    name: 'omitted legacy fields',
+    fields: { judge_model: undefined, judge_instructions: undefined },
+    model: 'judge-arithmetic',
+    expected: 'judge-arithmetic',
+  },
+  {
+    name: 'empty legacy fields with unauthorized global model',
+    fields: { judge_model: '', judge_instructions: '' },
+    model: 'judge-alternate',
+    expected: '',
+  },
+])(
+  'editing $name preloads global instructions and only an authorized model',
+  async ({ fields, model, expected }) => {
+    const get = vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          ...task,
+          model,
+          instructions: 'Legacy comparison instructions',
+        },
+      },
+    })
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    render(
+      <QueryClientProvider client={client()}>
+        <QualityTaskForm
+          task={{ ...task, ...fields }}
+          options={options}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    expect(await screen.findByLabelText('Judge instructions')).toHaveValue(
+      'Legacy comparison instructions'
+    )
+    expect(screen.getByLabelText('Judge model')).toHaveValue(expected)
+    expect(get).toHaveBeenCalledWith(
+      '/api/quality-tests/judge',
+      expect.anything()
+    )
+    if (!expected) {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+      await waitFor(() =>
+        expect(screen.getByLabelText('Judge model')).toHaveAttribute(
+          'aria-invalid',
+          'true'
+        )
+      )
+      expect(put).not.toHaveBeenCalled()
+      fireEvent.change(screen.getByLabelText('Judge model'), {
+        target: { value: 'judge-language' },
+      })
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(put).toHaveBeenCalledOnce())
+    expect(put).toHaveBeenCalledWith(
+      '/api/quality-tests/1',
+      expect.objectContaining({
+        judge_model: expected || 'judge-language',
+        judge_instructions: 'Legacy comparison instructions',
+      })
+    )
+  }
+)
+
+test.each([
+  { mode: 'empty defaults', legacy: false },
+  { mode: 'unavailable defaults', legacy: false },
+  { mode: 'empty defaults', legacy: true },
+  { mode: 'unavailable defaults', legacy: true },
+])(
+  'tasks use the existing English criteria with $mode (legacy: $legacy)',
+  async ({ mode, legacy }) => {
+    const get = vi.spyOn(api, 'get')
+    if (mode === 'empty defaults') {
+      get.mockResolvedValue({
+        data: { success: true, data: { instructions: '  ' } },
+      })
+    } else {
+      get.mockRejectedValue(new Error('Global judge unavailable'))
+    }
+    render(
+      <QueryClientProvider client={client()}>
+        <QualityTaskForm
+          task={
+            legacy
+              ? { ...task, judge_model: '', judge_instructions: '' }
+              : undefined
+          }
+          options={options}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    expect(await screen.findByLabelText('Judge instructions')).toHaveValue(
+      'Compare the answer with the reference answer in the context of the question. Accept semantically equivalent correct answers. Explain the decision briefly.'
+    )
+    expect(screen.getByLabelText('Judge model')).toHaveValue('')
+  }
+)
+
+test('configured tasks save their own judge while the global judge is unavailable', async () => {
+  const get = vi
+    .spyOn(api, 'get')
+    .mockRejectedValue(new Error('Global judge unavailable'))
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  render(
+    <QueryClientProvider client={client()}>
+      <QualityTaskForm task={task} options={options} onClose={vi.fn()} />
+    </QueryClientProvider>
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  expect(put).toHaveBeenCalledWith(
+    '/api/quality-tests/1',
+    expect.objectContaining({
+      judge_model: 'judge-arithmetic',
+      judge_instructions: 'Check arithmetic equivalence',
+    })
+  )
+  expect(get).not.toHaveBeenCalled()
+})
+
+test.each(['judge_model', 'judge_instructions'] as const)(
+  'an incomplete task judge requires %s without reading global defaults',
+  async (field) => {
+    const get = vi
+      .spyOn(api, 'get')
+      .mockRejectedValue(new Error('Global judge unavailable'))
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    render(
+      <QueryClientProvider client={client()}>
+        <QualityTaskForm
+          task={{ ...task, [field]: '' }}
+          options={options}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const label = field === 'judge_model' ? 'Judge model' : 'Judge instructions'
+    await waitFor(() =>
+      expect(screen.getByLabelText(label)).toHaveAttribute(
+        'aria-invalid',
+        'true'
+      )
+    )
+    expect(get).not.toHaveBeenCalled()
+    expect(put).not.toHaveBeenCalled()
+  }
+)
+
+test.each([
+  [
+    'model',
+    '判'.repeat(86),
+    'Check the answer',
+    'Judge model',
+    'Judge model must not exceed 255 bytes',
+  ],
+  [
+    'instructions',
+    'judge-arithmetic',
+    '准'.repeat(6667),
+    'Judge instructions',
+    'Provide a judge model and instructions (up to 20000 bytes)',
+  ],
+])(
+  'judge %s exceeding its UTF-8 byte limit cannot be saved',
+  async (_, model, instructions, label, message) => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    render(
+      <QueryClientProvider client={client()}>
+        <QualityTaskForm
+          task={{
+            ...task,
+            judge_model: model,
+            judge_instructions: instructions,
+          }}
+          options={[
+            {
+              ...options[0],
+              groups: [{ name: 'codex', models: ['gpt-5.6-sol', model] }],
+            },
+          ]}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText(message)).toBeVisible()
+    expect(screen.getByLabelText(label)).toHaveAttribute('aria-invalid', 'true')
+    expect(put).not.toHaveBeenCalled()
+  }
+)
+
+test('judge values at both UTF-8 byte limits save successfully', async () => {
+  const model = '判'.repeat(85)
+  const instructions = `${'准'.repeat(6666)}ab`
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  render(
+    <QueryClientProvider client={client()}>
+      <QualityTaskForm
+        task={{ ...task, judge_model: model, judge_instructions: instructions }}
+        options={[
+          {
+            ...options[0],
+            groups: [{ name: 'codex', models: ['gpt-5.6-sol', model] }],
+          },
+        ]}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  expect(put).toHaveBeenCalledWith(
+    '/api/quality-tests/1',
+    expect.objectContaining({
+      judge_model: model,
+      judge_instructions: instructions,
+    })
+  )
+})
+
+test('an unauthorized saved judge requires selecting an available model', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  render(
+    <QueryClientProvider client={client()}>
+      <QualityTaskForm
+        task={{ ...task, judge_model: 'judge-alternate' }}
+        options={options}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(screen.getByLabelText('Judge model')).toHaveAttribute(
+      'aria-invalid',
+      'true'
+    )
+  )
+  expect(put).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Judge model'), {
+    target: { value: 'judge-arithmetic' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
 })
 
 test('public board displays real counts, separate latest status, slot history and safe text answers', async () => {
@@ -603,6 +1069,35 @@ function mirrorApi(
   return { state, get, put }
 }
 
+test('global judge defaults load only in a local editor and do not poll or overwrite edits', async () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+  const { get } = mirrorApi({ remote_url: '', share_enabled: false })
+  render(
+    <QueryClientProvider client={client()}>
+      <QualityTestSettings />
+    </QueryClientProvider>
+  )
+  await screen.findByText('Local history record')
+  expect(screen.queryByText('Shared judge configuration')).toBeNull()
+  expect(get.mock.calls.some(([url]) => url.endsWith('/judge'))).toBe(false)
+  fireEvent.click(screen.getByRole('button', { name: 'Add quality test' }))
+  expect(await screen.findByLabelText('Judge instructions')).toHaveValue(
+    'Compare'
+  )
+  fireEvent.change(screen.getByLabelText('Judge instructions'), {
+    target: { value: 'Unsaved task-specific criteria' },
+  })
+  get.mockClear()
+  vi.useFakeTimers()
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000)
+  })
+  expect(get.mock.calls.some(([url]) => url.endsWith('/judge'))).toBe(false)
+  expect(screen.getByLabelText('Judge instructions')).toHaveValue(
+    'Unsaved task-specific criteria'
+  )
+})
+
 test('remote administrators can inspect results but have no local writes, judge or review controls', async () => {
   useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
   const { get } = mirrorApi()
@@ -789,7 +1284,8 @@ test('switching sources preserves the local sharing preference before and after 
   expect(
     await screen.findByRole('button', { name: 'Add quality test' })
   ).toBeEnabled()
-  expect(await screen.findByLabelText('Judge instructions')).toBeVisible()
+  expect(screen.queryByLabelText('Judge instructions')).toBeNull()
+  expect(screen.queryByText('Shared judge configuration')).toBeNull()
   expect(
     queryClient
       .getQueryCache()

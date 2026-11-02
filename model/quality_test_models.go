@@ -81,21 +81,23 @@ type QualityJudge struct {
 }
 
 type QualityTest struct {
-	LatestStatus    string `json:"latest_status" gorm:"-:all"`
-	LatestAt        int64  `json:"latest_at" gorm:"-:all"`
-	ID              int64  `json:"id" gorm:"primaryKey"`
-	Name            string `json:"name" gorm:"size:200"`
-	QualityTarget   `gorm:"embedded"`
-	Prompt          string         `json:"prompt" gorm:"type:text"`
-	ExpectedAnswer  string         `json:"expected_answer" gorm:"type:text"`
-	IntervalMinutes int            `json:"interval_minutes"`
-	Enabled         bool           `json:"enabled"`
-	Public          bool           `json:"public"`
-	NextRunAt       int64          `json:"next_run_at" gorm:"index"`
-	RequestedAt     int64          `json:"requested_at"`
-	CreatedAt       int64          `json:"created_at"`
-	UpdatedAt       int64          `json:"updated_at"`
-	DeletedAt       gorm.DeletedAt `json:"-" gorm:"index"`
+	LatestStatus      string `json:"latest_status" gorm:"-:all"`
+	LatestAt          int64  `json:"latest_at" gorm:"-:all"`
+	ID                int64  `json:"id" gorm:"primaryKey"`
+	Name              string `json:"name" gorm:"size:200"`
+	QualityTarget     `gorm:"embedded"`
+	Prompt            string         `json:"prompt" gorm:"type:text"`
+	ExpectedAnswer    string         `json:"expected_answer" gorm:"type:text"`
+	JudgeModel        string         `json:"judge_model" gorm:"size:255"`
+	JudgeInstructions string         `json:"judge_instructions" gorm:"type:text"`
+	IntervalMinutes   int            `json:"interval_minutes"`
+	Enabled           bool           `json:"enabled"`
+	Public            bool           `json:"public"`
+	NextRunAt         int64          `json:"next_run_at" gorm:"index"`
+	RequestedAt       int64          `json:"requested_at"`
+	CreatedAt         int64          `json:"created_at"`
+	UpdatedAt         int64          `json:"updated_at"`
+	DeletedAt         gorm.DeletedAt `json:"-" gorm:"index"`
 }
 
 type QualityResult struct {
@@ -139,9 +141,26 @@ type QualitySnapshot struct {
 }
 
 func GetQualityJudge() (QualityJudge, error) {
+	return getQualityJudge(DB, nil)
+}
+
+func (test QualityTest) GetJudge() (QualityJudge, error) {
+	return getQualityJudge(DB, &test)
+}
+
+func getQualityJudge(db *gorm.DB, test *QualityTest) (QualityJudge, error) {
+	if test != nil && (test.JudgeModel != "" || test.JudgeInstructions != "") {
+		if strings.TrimSpace(test.JudgeModel) == "" || len(test.JudgeModel) > 255 || strings.TrimSpace(test.JudgeInstructions) == "" || len(test.JudgeInstructions) > 20000 {
+			return QualityJudge{}, errors.New("Provide a judge model and instructions (up to 20000 bytes)")
+		}
+		judge := QualityJudge{QualityTarget: test.QualityTarget, Instructions: test.JudgeInstructions}
+		judge.Model = test.JudgeModel
+		return judge, nil
+	}
+	// Tasks created before per-task judging retain their original judge target.
 	judge := QualityJudge{Instructions: "Compare the answer with the reference answer in the context of the question. Accept semantically equivalent correct answers. Explain the decision briefly.", QualityTarget: QualityTarget{Endpoint: "chat"}}
 	var option Option
-	err := DB.Where(&Option{Key: QualityJudgeOption}).First(&option).Error
+	err := db.Where(&Option{Key: QualityJudgeOption}).First(&option).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return judge, nil
 	}
@@ -154,7 +173,7 @@ func GetQualityJudge() (QualityJudge, error) {
 
 // ClaimQualityTest serializes edits/manual requests with scheduled execution.
 // The system task's renewable lease additionally fences the worker batch.
-func ClaimQualityTest(id int64, judge QualityJudge, now int64, batchTaskID, runnerID string) (*QualityResult, error) {
+func ClaimQualityTest(id int64, now int64, batchTaskID, runnerID string) (*QualityResult, error) {
 	var result *QualityResult
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		source, err := getQualitySource(tx)
@@ -181,6 +200,10 @@ func ClaimQualityTest(id int64, judge QualityJudge, now int64, batchTaskID, runn
 		}
 		if running > 0 {
 			return nil
+		}
+		judge, err := getQualityJudge(tx, &test)
+		if err != nil {
+			return err
 		}
 		manual := test.RequestedAt != 0
 		changes := map[string]any{"requested_at": 0}
@@ -247,7 +270,7 @@ func SaveQualityTest(test *QualityTest) error {
 		} else if !old.Enabled || old.IntervalMinutes != test.IntervalMinutes {
 			next = now + int64(test.IntervalMinutes)*60
 		}
-		updates := map[string]any{"name": test.Name, "token_id": test.TokenID, "owner_id": test.OwnerID, "model": test.Model, "group_name": test.Group, "endpoint": test.Endpoint, "prompt": test.Prompt, "expected_answer": test.ExpectedAnswer, "interval_minutes": test.IntervalMinutes, "enabled": test.Enabled, "public": test.Public, "next_run_at": next, "updated_at": now}
+		updates := map[string]any{"name": test.Name, "token_id": test.TokenID, "owner_id": test.OwnerID, "model": test.Model, "group_name": test.Group, "endpoint": test.Endpoint, "prompt": test.Prompt, "expected_answer": test.ExpectedAnswer, "judge_model": test.JudgeModel, "judge_instructions": test.JudgeInstructions, "interval_minutes": test.IntervalMinutes, "enabled": test.Enabled, "public": test.Public, "next_run_at": next, "updated_at": now}
 		if test.Enabled && !old.Enabled {
 			// Enabling a paused test also runs it once immediately.
 			updates["requested_at"] = now

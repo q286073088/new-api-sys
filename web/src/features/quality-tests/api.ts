@@ -38,6 +38,8 @@ export type QualityTest = QualityTarget & {
   name: string
   prompt: string
   expected_answer: string
+  judge_model?: string
+  judge_instructions?: string
   interval_minutes: number
   enabled: boolean
   public: boolean

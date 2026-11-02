@@ -39,6 +39,7 @@ func SaveQualityTest(c *gin.Context) {
 	}
 	test.OwnerID = c.GetInt("id")
 	test.Name = strings.TrimSpace(test.Name)
+	test.JudgeModel = strings.TrimSpace(test.JudgeModel)
 	if test.Name == "" || len(test.Name) > 200 || strings.TrimSpace(test.Prompt) == "" || len(test.Prompt) > 20000 || strings.TrimSpace(test.ExpectedAnswer) == "" || len(test.ExpectedAnswer) > 20000 || test.IntervalMinutes < 1 || test.IntervalMinutes > 10080 {
 		qualityError(c, 400, "Provide a name, question, reference answer and an interval between 1 and 10080 minutes")
 		return
@@ -47,10 +48,10 @@ func SaveQualityTest(c *gin.Context) {
 		qualityError(c, 400, err.Error())
 		return
 	}
-	if test.Enabled {
-		judge, err := model.GetQualityJudge()
+	if test.Enabled || test.JudgeModel != "" || test.JudgeInstructions != "" {
+		judge, err := test.GetJudge()
 		if err != nil {
-			common.ApiError(c, err)
+			qualityError(c, 400, err.Error())
 			return
 		}
 		if _, err := service.ValidateQualityTarget(judge.QualityTarget); err != nil {
@@ -99,7 +100,12 @@ func RunQualityTest(c *gin.Context) {
 		qualityError(c, 400, "Invalid test ID")
 		return
 	}
-	judge, err := model.GetQualityJudge()
+	var test model.QualityTest
+	if err := model.DB.First(&test, id).Error; err != nil {
+		qualityError(c, 404, "Test not found")
+		return
+	}
+	judge, err := test.GetJudge()
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -541,7 +547,7 @@ func UpdateQualityTestFlags(c *gin.Context) {
 			qualityError(c, 400, err.Error())
 			return
 		}
-		judge, err := model.GetQualityJudge()
+		judge, err := test.GetJudge()
 		if err != nil {
 			common.ApiError(c, err)
 			return

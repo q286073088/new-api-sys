@@ -68,7 +68,7 @@ import {
   type QualityTest,
   type QualityTokenOption,
 } from './api'
-import { QualityJudgePanel, QualityTaskForm } from './forms'
+import { QualityTaskForm } from './forms'
 import { QualitySourceForm, QualitySourceStatus } from './source'
 
 const statusLabels: Record<QualityStatus | '', string> = {
@@ -465,9 +465,6 @@ function QualityData({
           onRetry={() => void refresh()}
         />
       )}
-      {admin && canWrite && !remote && options.data && (
-        <QualityJudgePanel options={options.data} />
-      )}
       {summaryData && (
         <div className='grid gap-3 sm:grid-cols-2 xl:grid-cols-4'>
           <Card>
@@ -846,7 +843,7 @@ function QualityData({
               {t('Test one question against one model and group.')}
             </DialogDescription>
           </DialogHeader>
-          {editor !== null && options.data && (
+          {!remote && editor !== null && options.data && (
             <QualityTaskForm
               key={editor === 'new' ? 'new' : editor.id}
               task={editor === 'new' ? undefined : editor}

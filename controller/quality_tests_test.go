@@ -59,7 +59,7 @@ func qualityFixture(t *testing.T, external bool) (*gorm.DB, model.QualityTarget)
 	model.DB, model.LOG_DB = db, db
 	t.Setenv("LOG_SQL_DSN", "")
 	require.NoError(t, model.InitLogDB())
-	schema := []any{&model.User{}, &model.Token{}, &model.Channel{}, &model.Ability{}, &model.Option{}, &model.SystemTask{}, &model.SystemTaskLock{}, &model.QualityTest{}, &model.QualityResult{}, &model.Log{}, &model.UserSubscription{}}
+	schema := []any{&model.User{}, &model.Token{}, &model.Channel{}, &model.Ability{}, &model.Option{}, &model.SystemTask{}, &model.SystemTaskLock{}, &model.QualityTest{}, &model.QualityResult{}, &model.Log{}, &model.UserSubscription{}, &model.SubscriptionPlan{}, &model.SubscriptionPreConsumeRecord{}}
 	require.NoError(t, db.AutoMigrate(schema...))
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
@@ -408,9 +408,9 @@ func TestQualityRemoteFetchValidationAndConcurrentReaders(t *testing.T) {
 func TestQualityRemoteModeSuppressesLocalExecution(t *testing.T) {
 	db, target := qualityFixture(t, true)
 	task, runner := qualityLease(t)
-	test := model.QualityTest{Name: "local schedule", QualityTarget: target, Prompt: "Q", ExpectedAnswer: "A", Enabled: true, IntervalMinutes: 30}
+	test := model.QualityTest{Name: "local schedule", QualityTarget: target, JudgeModel: target.Model, JudgeInstructions: "Evaluate", Prompt: "Q", ExpectedAnswer: "A", Enabled: true, IntervalMinutes: 30}
 	require.NoError(t, model.SaveQualityTest(&test))
-	result, err := model.ClaimQualityTest(test.ID, model.QualityJudge{QualityTarget: target, Instructions: "Evaluate"}, time.Now().Unix(), task.TaskID, runner)
+	result, err := model.ClaimQualityTest(test.ID, time.Now().Unix(), task.TaskID, runner)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	queued := test
@@ -424,7 +424,7 @@ func TestQualityRemoteModeSuppressesLocalExecution(t *testing.T) {
 	require.NoError(t, model.SaveQualitySource(&model.QualitySource{RemoteURL: "https://source.example"}))
 	assert.False(t, handler.Enabled())
 	assert.ErrorIs(t, model.RequestQualityTest(queued.ID), model.ErrQualityRemoteReadOnly)
-	skipped, err := model.ClaimQualityTest(queued.ID, model.QualityJudge{}, time.Now().Unix(), task.TaskID, runner)
+	skipped, err := model.ClaimQualityTest(queued.ID, time.Now().Unix(), task.TaskID, runner)
 	require.NoError(t, err)
 	assert.Nil(t, skipped)
 	assert.NoError(t, handler.runDue(context.Background(), task.TaskID, runner))
@@ -445,7 +445,7 @@ func TestQualityRemoteModeSuppressesLocalExecution(t *testing.T) {
 	require.NoError(t, model.SaveQualitySource(&model.QualitySource{}))
 	assert.True(t, handler.Enabled())
 	require.NoError(t, model.RequestQualityTest(test.ID))
-	resumed, err := model.ClaimQualityTest(test.ID, model.QualityJudge{QualityTarget: target, Instructions: "Evaluate"}, time.Now().Unix(), task.TaskID, runner)
+	resumed, err := model.ClaimQualityTest(test.ID, time.Now().Unix(), task.TaskID, runner)
 	require.NoError(t, err)
 	require.NotNil(t, resumed)
 	handler.execute(context.Background(), resumed)
@@ -453,7 +453,7 @@ func TestQualityRemoteModeSuppressesLocalExecution(t *testing.T) {
 	assert.Equal(t, "passed", resumed.Status)
 
 	require.NoError(t, model.RequestQualityTest(test.ID))
-	interrupted, err := model.ClaimQualityTest(test.ID, model.QualityJudge{QualityTarget: target, Instructions: "Evaluate"}, time.Now().Unix(), task.TaskID, runner)
+	interrupted, err := model.ClaimQualityTest(test.ID, time.Now().Unix(), task.TaskID, runner)
 	require.NoError(t, err)
 	require.NotNil(t, interrupted)
 	handler.relay = http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -491,9 +491,9 @@ func TestQualityExecutionAndJudgement(t *testing.T) {
 			db, target := qualityFixture(t, false)
 			target.Endpoint = tc.endpoint
 			task, runner := qualityLease(t)
-			test := model.QualityTest{Name: "Arithmetic", QualityTarget: target, Prompt: "6*7?", ExpectedAnswer: "42", IntervalMinutes: 30, RequestedAt: time.Now().Unix()}
+			test := model.QualityTest{Name: "Arithmetic", QualityTarget: target, JudgeModel: target.Model, JudgeInstructions: "Evaluate arithmetic", Prompt: "6*7?", ExpectedAnswer: "42", IntervalMinutes: 30, RequestedAt: time.Now().Unix()}
 			require.NoError(t, db.Create(&test).Error)
-			result, err := model.ClaimQualityTest(test.ID, model.QualityJudge{QualityTarget: target, Instructions: "Evaluate arithmetic"}, time.Now().Unix(), task.TaskID, runner)
+			result, err := model.ClaimQualityTest(test.ID, time.Now().Unix(), task.TaskID, runner)
 			require.NoError(t, err)
 			require.NotNil(t, result)
 			calls := 0
@@ -687,14 +687,14 @@ func TestQualitySchedulingSnapshotsAndLeases(t *testing.T) {
 	db, target := qualityFixture(t, false)
 	task, runner := qualityLease(t)
 	now := time.Now().Unix()
-	test := model.QualityTest{Name: "schedule", QualityTarget: target, Prompt: "Q", ExpectedAnswer: "A", IntervalMinutes: 30, Enabled: true}
+	test := model.QualityTest{Name: "schedule", QualityTarget: target, JudgeModel: target.Model, JudgeInstructions: "old judge", Prompt: "Q", ExpectedAnswer: "A", IntervalMinutes: 30, Enabled: true}
 	require.NoError(t, model.SaveQualityTest(&test))
 	var persisted model.QualityTest
 	require.NoError(t, db.First(&persisted, test.ID).Error)
 	// A newly created enabled test is requested for an immediate first run.
 	assert.InDelta(t, now, persisted.RequestedAt, 2)
 	assert.InDelta(t, now+1800, persisted.NextRunAt, 2)
-	result, err := model.ClaimQualityTest(test.ID, model.QualityJudge{Instructions: "old judge"}, now, task.TaskID, runner)
+	result, err := model.ClaimQualityTest(test.ID, now, task.TaskID, runner)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Error(t, model.RequestQualityTest(test.ID))
@@ -712,7 +712,7 @@ func TestQualitySchedulingSnapshotsAndLeases(t *testing.T) {
 	var stored model.QualityResult
 	require.NoError(t, db.First(&stored, result.ID).Error)
 	assert.Equal(t, "running", stored.Status)
-	_, err = model.ClaimQualityTest(test.ID, model.QualityJudge{}, now, task.TaskID, runner)
+	_, err = model.ClaimQualityTest(test.ID, now, task.TaskID, runner)
 	require.ErrorIs(t, err, model.ErrSystemTaskLockLost)
 	require.NoError(t, model.ExpireStaleSystemTaskLocks(now))
 	disabled := false
@@ -727,7 +727,7 @@ func TestQualitySchedulingSnapshotsAndLeases(t *testing.T) {
 	assert.NoError(t, model.RequestQualityTest(test.ID), "recovery permits a new manual run")
 	// A resumed stale worker must not fail this new batch.
 	newTask, newestRunner := qualityLease(t)
-	newestResult, err := model.ClaimQualityTest(test.ID, model.QualityJudge{}, now, newTask.TaskID, newestRunner)
+	newestResult, err := model.ClaimQualityTest(test.ID, now, newTask.TaskID, newestRunner)
 	require.NoError(t, err)
 	require.NotNil(t, newestResult)
 	h.Run(context.Background(), task, runner)
@@ -740,31 +740,212 @@ func TestQualitySchedulingSnapshotsAndLeases(t *testing.T) {
 	paused := model.QualityTest{Name: "paused", QualityTarget: target, Prompt: "Q", ExpectedAnswer: "A", IntervalMinutes: 30, Enabled: true}
 	require.NoError(t, model.SaveQualityTest(&paused))
 	require.NoError(t, model.UpdateQualityTestFlags(paused.ID, &disabled, nil))
-	pausedResult, err := model.ClaimQualityTest(paused.ID, model.QualityJudge{}, now, newTask.TaskID, newestRunner)
+	pausedResult, err := model.ClaimQualityTest(paused.ID, now, newTask.TaskID, newestRunner)
 	require.NoError(t, err)
 	assert.Nil(t, pausedResult, "a paused test must not run its cancelled first run")
 	enabled := true
 	require.NoError(t, model.UpdateQualityTestFlags(paused.ID, &enabled, nil))
 	paused.Enabled = false
 	require.NoError(t, model.SaveQualityTest(&paused))
-	pausedResult, err = model.ClaimQualityTest(paused.ID, model.QualityJudge{}, now, newTask.TaskID, newestRunner)
+	pausedResult, err = model.ClaimQualityTest(paused.ID, now, newTask.TaskID, newestRunner)
 	require.NoError(t, err)
 	assert.Nil(t, pausedResult)
 }
 
+func TestQualityPerTaskJudge(t *testing.T) {
+	db, target := qualityFixture(t, true)
+	var channel model.Channel
+	require.NoError(t, db.Where("name = ?", "quality-model").First(&channel).Error)
+	for _, name := range []string{"judge-one", "judge-two"} {
+		for _, group := range []string{"default", "vip"} {
+			require.NoError(t, db.Create(&model.Ability{Group: group, Model: name, ChannelId: channel.Id, Enabled: true}).Error)
+		}
+	}
+	// Independent tasks must not require a valid global judge configuration.
+	require.NoError(t, db.Create(&model.Option{Key: model.QualityJudgeOption, Value: "invalid JSON"}).Error)
+	save := func(c *gin.Context) {
+		c.Set("id", target.OwnerID)
+		SaveQualityTest(c)
+	}
+	base := model.QualityTest{Name: "per-task", QualityTarget: target, Prompt: "6*7?", ExpectedAnswer: "42", IntervalMinutes: 30, Public: true, JudgeModel: "judge-one", JudgeInstructions: "Check arithmetic carefully"}
+	for _, tc := range []struct{ name, model, instructions string }{
+		{"missing model", "", "Check arithmetic"},
+		{"missing instructions", "judge-one", " "},
+		{"long instructions", "judge-one", strings.Repeat("x", 20001)},
+		{"unavailable model", "unavailable", "Check arithmetic"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			test := base
+			test.JudgeModel, test.JudgeInstructions = tc.model, tc.instructions
+			rec := qualityAPI(t, save, "/tests", true, test, "")
+			assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+		})
+	}
+	var token model.Token
+	require.NoError(t, db.First(&token, target.TokenID).Error)
+	var saved []model.QualityTest
+	for _, tc := range []struct{ trigger, endpoint, group, model, instructions string }{
+		{"created", "chat", "vip", "judge-one", "Only accept correct arithmetic. 用中文解释。"},
+		{"manual", "responses", "default", "judge-two", "Accept equivalent mathematical expressions"},
+		{"scheduled", "chat", "default", "judge-two", "Check each calculation step"},
+		{"enabled", "responses", "vip", "judge-one", "Check the final numeric result"},
+	} {
+		t.Run(tc.trigger, func(t *testing.T) {
+			test := base
+			test.Name, test.Endpoint, test.Group = tc.trigger, tc.endpoint, tc.group
+			test.JudgeModel, test.JudgeInstructions = tc.model, tc.instructions
+			test.Enabled = tc.trigger == "created" || tc.trigger == "scheduled"
+			rec := qualityAPI(t, save, "/tests", true, test, "")
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.True(t, gjson.GetBytes(rec.Body.Bytes(), "success").Bool(), rec.Body.String())
+			test.ID = gjson.GetBytes(rec.Body.Bytes(), "data.id").Int()
+			require.Positive(t, test.ID)
+			switch tc.trigger {
+			case "manual":
+				rec = qualityAPI(t, RunQualityTest, "/run", true, nil, fmt.Sprint(test.ID))
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+				require.True(t, gjson.GetBytes(rec.Body.Bytes(), "success").Bool(), rec.Body.String())
+			case "scheduled":
+				require.NoError(t, db.Model(&test).Updates(map[string]any{"requested_at": 0, "next_run_at": time.Now().Unix() - 1}).Error)
+			case "enabled":
+				rec = qualityAPI(t, UpdateQualityTestFlags, "/flags", true, gin.H{"enabled": true}, fmt.Sprint(test.ID))
+				require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			}
+			var calls atomic.Int32
+			h := qualityTestHandler{relay: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				metadata, ok := common.GetQualityRequest(r.Context())
+				assert.True(t, ok)
+				assert.Equal(t, test.Group, metadata.Group)
+				assert.Equal(t, "Bearer sk-"+token.Key, r.Header.Get("Authorization"))
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				requestedModel := test.Model
+				answer := "The answer is 42"
+				if metadata.Stage == "judge" {
+					requestedModel = test.JudgeModel
+					instructions := gjson.GetBytes(body, "messages.0.content").String()
+					if test.Endpoint == "responses" {
+						instructions = gjson.GetBytes(body, "instructions").String()
+					}
+					assert.Contains(t, instructions, test.JudgeInstructions)
+					answer = "{\"verdict\":\"correct\",\"reason\":\"Equivalent answer\"}"
+				}
+				assert.Equal(t, requestedModel, gjson.GetBytes(body, "model").String())
+				w.Header().Set("Content-Type", "application/json")
+				if test.Endpoint == "responses" {
+					assert.Equal(t, "/v1/responses", r.URL.Path)
+					_, _ = fmt.Fprintf(w, "{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":%s}]}]}", common.GetJsonString(answer))
+					return
+				}
+				assert.Equal(t, "/v1/chat/completions", r.URL.Path)
+				_, _ = fmt.Fprintf(w, "{\"choices\":[{\"message\":{\"content\":%s}}]}", common.GetJsonString(answer))
+			})}
+			task, _, err := service.EnqueueSystemTask(model.QualityTaskType, nil)
+			require.NoError(t, err)
+			runner := "quality-per-task-runner"
+			claimed, ok, err := model.ClaimSystemTask(task.ID, model.QualityTaskType, runner, time.Now().Unix()+600)
+			require.NoError(t, err)
+			require.True(t, ok)
+			h.Run(context.Background(), claimed, runner)
+			var result model.QualityResult
+			require.NoError(t, db.Where("test_id = ?", test.ID).First(&result).Error)
+			assert.Equal(t, "passed", result.Status, result.Error)
+			assert.EqualValues(t, 2, calls.Load(), "test and judge each run once")
+			var snapshot model.QualitySnapshot
+			require.NoError(t, common.UnmarshalJsonStr(result.Snapshot, &snapshot))
+			expectedTarget := test.QualityTarget
+			expectedTarget.Model = test.JudgeModel
+			assert.Equal(t, expectedTarget, snapshot.Judge.QualityTarget)
+			assert.Equal(t, test.JudgeInstructions, snapshot.Judge.Instructions)
+			saved = append(saved, test)
+		})
+	}
+	require.Len(t, saved, 4)
+	// Editing one task changes its next snapshot without changing other tasks
+	// or a snapshot that an execution has already claimed.
+	edited := saved[0]
+	edited.JudgeModel, edited.JudgeInstructions = "judge-two", "Updated task-specific criteria"
+	rec := qualityAPI(t, save, "/tests", true, edited, fmt.Sprint(edited.ID))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.NoError(t, model.RequestQualityTest(edited.ID))
+	task, runner := qualityLease(t)
+	result, err := model.ClaimQualityTest(edited.ID, time.Now().Unix(), task.TaskID, runner)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	edited.JudgeInstructions = "Criteria for the next execution"
+	require.NoError(t, model.SaveQualityTest(&edited))
+	var snapshot model.QualitySnapshot
+	require.NoError(t, common.UnmarshalJsonStr(result.Snapshot, &snapshot))
+	assert.Equal(t, "judge-two", snapshot.Judge.Model)
+	assert.Equal(t, "Updated task-specific criteria", snapshot.Judge.Instructions)
+	var unchanged model.QualityTest
+	require.NoError(t, db.First(&unchanged, saved[1].ID).Error)
+	assert.Equal(t, saved[1].JudgeInstructions, unchanged.JudgeInstructions)
+	rec = qualityAPI(t, ListQualityTests, "/tests", true, nil, "")
+	assert.Contains(t, rec.Body.String(), "Criteria for the next execution")
+	rec = qualityAPI(t, ListQualityTests, "/tests", false, nil, "")
+	assert.NotContains(t, rec.Body.String(), "judge_model")
+	assert.NotContains(t, rec.Body.String(), "judge_instructions")
+	assert.NotContains(t, rec.Body.String(), "token_id")
+	// The shared task key must allow the selected judge model as well.
+	require.NoError(t, db.Model(&token).Updates(map[string]any{"model_limits_enabled": true, "model_limits": target.Model}).Error)
+	for name, operation := range map[string]gin.HandlerFunc{"run": RunQualityTest, "enable": UpdateQualityTestFlags} {
+		rec = qualityAPI(t, operation, "/"+name, true, gin.H{"enabled": true}, fmt.Sprint(saved[1].ID))
+		assert.Equal(t, http.StatusBadRequest, rec.Code, name)
+	}
+	base.Enabled = false
+	rec = qualityAPI(t, save, "/tests", true, base, "")
+	assert.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	require.NoError(t, db.Model(&token).Update("model_limits_enabled", false).Error)
+	// Existing tasks keep the complete legacy target, even when its endpoint
+	// and group differ from the test's own settings.
+	legacyTarget := target
+	legacyTarget.Model, legacyTarget.Endpoint, legacyTarget.Group = "judge-two", "responses", "default"
+	legacyJudge := model.QualityJudge{QualityTarget: legacyTarget, Instructions: "Legacy criteria"}
+	data, err := common.Marshal(legacyJudge)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&model.Option{}).Where(&model.Option{Key: model.QualityJudgeOption}).Update("value", string(data)).Error)
+	legacy := base
+	legacy.Name, legacy.JudgeModel, legacy.JudgeInstructions = "legacy", "", ""
+	require.NoError(t, model.SaveQualityTest(&legacy))
+	rec = qualityAPI(t, RunQualityTest, "/run", true, nil, fmt.Sprint(legacy.ID))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	result, err = model.ClaimQualityTest(legacy.ID, time.Now().Unix(), task.TaskID, runner)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	require.NoError(t, common.UnmarshalJsonStr(result.Snapshot, &snapshot))
+	assert.Equal(t, legacyJudge, snapshot.Judge)
+}
+
 func TestQualityDatabase(t *testing.T) {
 	db, target := qualityFixture(t, true)
-	// These tables are new in this change; rerunning migrations preserves rows,
-	// indexes, false flags and large escaped execution snapshots on each dialect.
-	test := model.QualityTest{Name: "migration", QualityTarget: target, Prompt: strings.Repeat("\n", 20000), ExpectedAnswer: strings.Repeat("\t", 20000), IntervalMinutes: 30, Public: true}
+	versionSQL := "SELECT version()"
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		versionSQL = "SELECT sqlite_version()"
+	}
+	var version string
+	require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
+	t.Logf("database: %s %s", db.Dialector.Name(), version)
+	// Fresh schemas and repeated upgrades preserve rows, indexes and snapshots.
+	require.NoError(t, db.AutoMigrate(&model.QualityTest{}, &model.QualityResult{}))
+	test := model.QualityTest{Name: "migration", QualityTarget: target, JudgeModel: target.Model, JudgeInstructions: strings.Repeat("\r", 19999) + "X", Prompt: strings.Repeat("\n", 20000), ExpectedAnswer: strings.Repeat("\t", 20000), IntervalMinutes: 30, Public: true}
 	require.NoError(t, model.SaveQualityTest(&test))
 	task, runner := qualityLease(t)
 	require.NoError(t, model.RequestQualityTest(test.ID))
-	result, err := model.ClaimQualityTest(test.ID, model.QualityJudge{Instructions: strings.Repeat("\r", 20000)}, time.Now().Unix(), task.TaskID, runner)
+	result, err := model.ClaimQualityTest(test.ID, time.Now().Unix(), task.TaskID, runner)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.Greater(t, len(result.Snapshot), 65535)
-	// Simulate a database created before manual reviews existed.
+	var configured model.QualityTest
+	require.NoError(t, db.First(&configured, test.ID).Error)
+	assert.Equal(t, test.JudgeModel, configured.JudgeModel)
+	assert.Equal(t, test.JudgeInstructions, configured.JudgeInstructions)
+	// Simulate the prior schema without per-task judge settings.
+	for _, column := range []string{"judge_model", "judge_instructions"} {
+		require.NoError(t, db.Migrator().DropColumn(&model.QualityTest{}, column))
+	}
+	// Also preserve the existing manual review migration regression.
 	reviewColumns := []string{"auto_status", "review_note", "reviewed_by", "reviewed_at"}
 	for _, column := range reviewColumns {
 		require.NoError(t, db.Migrator().DropColumn(&model.QualityResult{}, column))
@@ -772,6 +953,12 @@ func TestQualityDatabase(t *testing.T) {
 	for range 2 {
 		require.NoError(t, db.AutoMigrate(&model.QualityTest{}, &model.QualityResult{}))
 	}
+	// Production upgrades start in a new process. Reconnect so PostgreSQL does
+	// not reuse a prepared SELECT * from before the simulated schema change.
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxIdleConns(0)
+	sqlDB.SetMaxIdleConns(2)
 	for _, column := range reviewColumns {
 		assert.True(t, db.Migrator().HasColumn(&model.QualityResult{}, column), column)
 	}
@@ -779,6 +966,19 @@ func TestQualityDatabase(t *testing.T) {
 	require.NoError(t, db.First(&stored, result.ID).Error)
 	assert.Equal(t, result.Snapshot, stored.Snapshot)
 	assert.Empty(t, stored.AutoStatus, "existing results start without a manual review")
+	var upgraded model.QualityTest
+	require.NoError(t, db.First(&upgraded, test.ID).Error)
+	assert.Equal(t, test.Prompt, upgraded.Prompt)
+	assert.Equal(t, test.ExpectedAnswer, upgraded.ExpectedAnswer)
+	assert.Empty(t, upgraded.JudgeModel)
+	assert.Empty(t, upgraded.JudgeInstructions)
+	upgraded.JudgeModel = target.Model
+	upgraded.JudgeInstructions = strings.Repeat("按参考答案判题。", 500)
+	require.NoError(t, model.SaveQualityTest(&upgraded))
+	configured = model.QualityTest{}
+	require.NoError(t, db.First(&configured, test.ID).Error)
+	assert.Equal(t, upgraded.JudgeModel, configured.JudgeModel)
+	assert.Equal(t, upgraded.JudgeInstructions, configured.JudgeInstructions)
 	require.True(t, db.Migrator().HasIndex(&model.QualityResult{}, "idx_quality_history"))
 	assert.False(t, test.Enabled)
 	result.Status = "passed"
@@ -828,9 +1028,9 @@ func TestQualityNormalRelayBilling(t *testing.T) {
 	engine.Use(middleware.RequestId(), middleware.BodyStorageCleanup())
 	engine.POST("/v1/chat/completions", middleware.TokenAuth(), middleware.Distribute(), func(c *gin.Context) { Relay(c, types.RelayFormatOpenAI) })
 	task, runner := qualityLease(t)
-	test := model.QualityTest{Name: "billing", QualityTarget: target, Prompt: "6*7?", ExpectedAnswer: "42", IntervalMinutes: 30, RequestedAt: time.Now().Unix()}
+	test := model.QualityTest{Name: "billing", QualityTarget: target, JudgeModel: target.Model, JudgeInstructions: "Judge arithmetic", Prompt: "6*7?", ExpectedAnswer: "42", IntervalMinutes: 30, RequestedAt: time.Now().Unix()}
 	require.NoError(t, db.Create(&test).Error)
-	result, err := model.ClaimQualityTest(test.ID, model.QualityJudge{QualityTarget: target, Instructions: "Judge arithmetic"}, time.Now().Unix(), task.TaskID, runner)
+	result, err := model.ClaimQualityTest(test.ID, time.Now().Unix(), task.TaskID, runner)
 	require.NoError(t, err)
 	h := qualityTestHandler{relay: engine}
 	h.execute(context.Background(), result)

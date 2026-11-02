@@ -73,10 +73,6 @@ func (h *qualityTestHandler) runDue(ctx context.Context, batchTaskID, runnerID s
 		}
 		return err
 	}
-	judge, err := model.GetQualityJudge()
-	if err != nil {
-		return err
-	}
 	var tests []model.QualityTest
 	now := time.Now().Unix()
 	if err := model.DB.Where("requested_at > ? OR (enabled = ? AND (next_run_at = 0 OR next_run_at <= ?))", 0, true, now).Order("next_run_at, id").Limit(100).Find(&tests).Error; err != nil {
@@ -91,7 +87,7 @@ func (h *qualityTestHandler) runDue(ctx context.Context, batchTaskID, runnerID s
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		result, err := model.ClaimQualityTest(test.ID, judge, time.Now().Unix(), batchTaskID, runnerID)
+		result, err := model.ClaimQualityTest(test.ID, time.Now().Unix(), batchTaskID, runnerID)
 		if err != nil {
 			<-slots
 			return err
