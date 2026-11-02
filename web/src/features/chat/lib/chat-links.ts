@@ -38,6 +38,7 @@ export type ResolveChatUrlParams = {
   template: string
   apiKey?: string
   serverAddress: string
+  systemName?: string
 }
 
 export type ActiveApiKey = {
@@ -154,9 +155,11 @@ export function resolveChatUrl({
   template,
   apiKey,
   serverAddress,
+  systemName,
 }: ResolveChatUrlParams): string {
   let url = template
   const safeServerAddress = serverAddress || ''
+  const safeSystemName = systemName?.trim() || 'New API'
 
   const safeApiKey = normalizeApiKey(apiKey || '')
 
@@ -192,7 +195,7 @@ export function resolveChatUrl({
 
   if (url.includes('{aqbotConfig}')) {
     const query = [
-      `name=${encodeURIComponent('New API')}`,
+      `name=${encodeURIComponent(safeSystemName)}`,
       `baseurl=${encodeURIComponent(safeServerAddress)}`,
       `apikey=${encodeURIComponent(safeApiKey)}`,
       'type=openai',

@@ -17,6 +17,9 @@ import (
 type WebAssets struct {
 	BuildFS   embed.FS
 	IndexPage []byte
+	// RenderIndexPage optionally rewrites the HTML shell per request so crawlers
+	// and link-preview bots see the configured brand before the SPA runs.
+	RenderIndexPage func([]byte) []byte
 }
 
 func SetWebRouter(router *gin.Engine, assets WebAssets, pluginDispatcher gin.HandlerFunc) {
@@ -36,7 +39,11 @@ func SetWebRouter(router *gin.Engine, assets WebAssets, pluginDispatcher gin.Han
 				return
 			}
 			c.Header("Cache-Control", "no-cache")
-			c.Data(http.StatusOK, "text/html; charset=utf-8", assets.IndexPage)
+			page := assets.IndexPage
+			if assets.RenderIndexPage != nil {
+				page = assets.RenderIndexPage(page)
+			}
+			c.Data(http.StatusOK, "text/html; charset=utf-8", page)
 		},
 	)
 }

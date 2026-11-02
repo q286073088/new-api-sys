@@ -160,7 +160,7 @@ function DropdownPresetItem({
  */
 export function ChatPresetsItem({ item }: { item: NavChatPresets }) {
   const { t } = useTranslation()
-  const { chatPresets, serverAddress } = useChatPresets()
+  const { chatPresets, serverAddress, systemName } = useChatPresets()
   const { state, isMobile, setOpenMobile } = useSidebar()
   const href = useLocation({ select: (location) => location.href })
   const [loadingPresetId, setLoadingPresetId] = useState<string | null>(null)
@@ -207,6 +207,7 @@ export function ChatPresetsItem({ item }: { item: NavChatPresets }) {
         template: preset.url,
         apiKey: needsKey ? activeKey : undefined,
         serverAddress,
+        systemName,
       })
 
       if (!url) {
@@ -219,7 +220,7 @@ export function ChatPresetsItem({ item }: { item: NavChatPresets }) {
       window.open(url, '_blank', 'noopener')
       setOpenMobile(false)
     },
-    [serverAddress, setOpenMobile, t]
+    [serverAddress, setOpenMobile, systemName, t]
   )
 
   const normalizedHref = normalizeHref(href)

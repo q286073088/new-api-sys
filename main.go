@@ -6,6 +6,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"html"
 	"log"
 	"net"
 	"net/http"
@@ -34,6 +35,7 @@ import (
 	"github.com/QuantumNous/new-api/service/authz"
 	_ "github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
@@ -211,8 +213,9 @@ func main() {
 
 	// 设置路由
 	router.SetRouter(server, router.WebAssets{
-		BuildFS:   buildFS,
-		IndexPage: indexPage,
+		BuildFS:         buildFS,
+		IndexPage:       indexPage,
+		RenderIndexPage: renderIndexPage,
 	})
 	controller.RegisterQualityTests(server)
 	// Start scheduled jobs after all handlers, including quality tests, are registered.
@@ -260,6 +263,60 @@ func main() {
 		model.SaveQuotaDataCache()
 	}
 	common.SysLog("server exited")
+}
+
+// renderIndexPage rewrites the HTML shell with the configured brand so link
+// previews and crawlers do not show the upstream project name. It runs per
+// request because administrators can rename the site without a rebuild.
+func renderIndexPage(page []byte) []byte {
+	common.OptionMapRWMutex.RLock()
+	name := strings.TrimSpace(common.SystemName)
+	logo := strings.TrimSpace(common.Logo)
+	serverAddress := strings.TrimSpace(system_setting.ServerAddress)
+	common.OptionMapRWMutex.RUnlock()
+	if name == "" {
+		name = "New API"
+	}
+	pageName := html.EscapeString(name)
+
+	brandDescription := html.EscapeString(name + " — Unified AI API gateway and admin dashboard.")
+
+	var meta strings.Builder
+	meta.WriteString("<!--brand-meta-->\n")
+	meta.WriteString("<title>" + pageName + "</title>\n")
+	meta.WriteString(`<meta name="title" content="` + pageName + `" />` + "\n")
+	meta.WriteString(`<meta name="description" content="` + brandDescription + `" />` + "\n")
+	meta.WriteString(`<meta property="og:type" content="website" />` + "\n")
+	meta.WriteString(`<meta property="og:site_name" content="` + pageName + `" />` + "\n")
+	meta.WriteString(`<meta property="og:title" content="` + pageName + `" />` + "\n")
+	meta.WriteString(`<meta property="og:description" content="` + brandDescription + `" />` + "\n")
+	meta.WriteString(`<meta name="twitter:card" content="summary" />` + "\n")
+	meta.WriteString(`<meta name="twitter:title" content="` + pageName + `" />` + "\n")
+	meta.WriteString(`<meta name="twitter:description" content="` + brandDescription + `" />` + "\n")
+
+	if strings.HasPrefix(logo, "/") && serverAddress != "" {
+		logo = strings.TrimRight(serverAddress, "/") + logo
+	}
+	if strings.HasPrefix(logo, "http://") || strings.HasPrefix(logo, "https://") {
+		pageLogo := html.EscapeString(logo)
+		meta.WriteString(`<meta property="og:image" content="` + pageLogo + `" />` + "\n")
+		meta.WriteString(`<meta name="twitter:image" content="` + pageLogo + `" />` + "\n")
+	}
+	meta.WriteString("<!--/brand-meta-->")
+
+	const startMarker = "<!--brand-meta-->"
+	const endMarker = "<!--/brand-meta-->"
+	rendered := string(page)
+	start := strings.Index(rendered, startMarker)
+	end := strings.Index(rendered, endMarker)
+	if start >= 0 && end > start {
+		return []byte(rendered[:start] + meta.String() + rendered[end+len(endMarker):])
+	}
+
+	// Fallback for shells built before the brand marker existed.
+	rendered = strings.ReplaceAll(rendered, "<title>New API</title>", "<title>"+pageName+"</title>")
+	rendered = strings.ReplaceAll(rendered, `<meta name="title" content="New API" />`, `<meta name="title" content="`+pageName+`" />`)
+	return []byte(rendered)
 }
 
 func InjectUmamiAnalytics() {
