@@ -1,8 +1,10 @@
 package controller
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -194,13 +196,22 @@ func writePasskeyDomainSettingsError(c *gin.Context, err error) {
 
 func UpdateOption(c *gin.Context) {
 	var option OptionUpdateRequest
-	err := common.DecodeJson(c.Request.Body, &option)
+	body, err := io.ReadAll(c.Request.Body)
+	if err == nil {
+		err = common.Unmarshal(body, &option)
+	}
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "无效的参数",
 		})
 		return
+	}
+	if option.Key == setting.AgentSettingKey {
+		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		if !agentFinanceRequest(c) {
+			return
+		}
 	}
 	if strings.HasPrefix(option.Key, "BusinessReportNotification") {
 		common.ApiErrorMsg(c, "Use the report notification settings endpoint")
@@ -242,6 +253,16 @@ func UpdateOption(c *gin.Context) {
 				common.ApiErrorMsg(c, "客服二维码 data 地址必须是图片")
 				return
 			}
+		}
+	case setting.AgentSettingKey:
+		settings, err := setting.ParseAgentSetting(option.Value.(string))
+		if err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
+		if settings.Enabled && !operation_setting.IsPaymentComplianceConfirmed() {
+			common.ApiErrorI18n(c, i18n.MsgPaymentComplianceRequired)
+			return
 		}
 	case setting.ReferralSettingKey:
 		settings, err := setting.ParseReferralSetting(option.Value.(string))

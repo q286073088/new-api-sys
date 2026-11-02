@@ -26,6 +26,7 @@ export type VerificationMethod =
   | 'session'
 export type SecurityProofScope =
   | 'authorization.change'
+  | 'agent.finance'
   | 'channel.key.read'
   | 'passkey.register'
   | 'passkey.delete'
@@ -45,6 +46,10 @@ export type VerificationOperation =
       scope: 'authorization.change'
       context: { method: string; path: string; body: string }
     }
+  | {
+      scope: 'agent.finance'
+      context: { method: 'POST' | 'PUT'; path: string; body_hash: string }
+    }
   | { scope: 'channel.key.read'; context: { channel_id: number } }
   | {
       scope: 'account.binding.bind'
@@ -58,6 +63,7 @@ export type VerificationOperation =
         | 'account.binding.bind'
         | 'account.binding.unbind'
         | 'authorization.change'
+        | 'agent.finance'
       >
       context?: Record<string, never>
     }

@@ -49,6 +49,9 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int, options .
 
 	var adjustment UserQuotaAdjustment
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockAgentFinance(tx); err != nil {
+			return err
+		}
 		var user User
 		if err := lockForUpdate(tx).First(&user, userID).Error; err != nil {
 			return err
@@ -87,6 +90,7 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int, options .
 			}
 			if !isGift {
 				topUp.InvoiceAmountCents = &credit.PaidAmountCents
+				topUp.snapshotAgentPayment(&TopUpPayment{Currency: "CNY", PaidAmount: credit.PaidAmountCents})
 				topUp.Money = float64(credit.PaidAmountCents) / 100
 			}
 			if isGift {
@@ -98,6 +102,9 @@ func AdjustUserQuota(userID, operatorRole int, mode string, value int, options .
 			}
 			if isGift {
 				if err := creditTopUpQuota(tx, user.Id, value, nil); err != nil {
+					return err
+				}
+				if err := snapshotAgentCommissions(tx, &topUp); err != nil {
 					return err
 				}
 			} else if err := creditTopUpWithReferral(tx, &topUp, value, nil); err != nil {

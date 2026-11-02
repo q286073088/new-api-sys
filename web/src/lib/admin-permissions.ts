@@ -24,6 +24,9 @@ export type AdminPermissionMatrix = Record<string, Record<string, boolean>>
 export type AdminCapabilities = AdminPermissionMatrix
 
 export const ADMIN_PERMISSION_RESOURCES = {
+  AGENT: 'agent',
+  WITHDRAWAL: 'withdrawal',
+  AGENT_REVERSAL: 'agent_reversal',
   USER: 'user',
   ORDER: 'order',
   INVOICE: 'invoice',
@@ -46,6 +49,7 @@ export const ADMIN_PERMISSION_RESOURCES = {
 export const ADMIN_PERMISSION_ACTIONS = {
   EXPORT: 'export',
   DELETE: 'delete',
+  PAY: 'pay',
   REVIEW: 'review',
   GRANT: 'grant',
   RESET: 'reset',
@@ -190,7 +194,15 @@ export function canVisitAdminPage(
   if (path.startsWith('/models/metadata')) {
     return hasPermission(user, 'model', 'read')
   }
+  if (path === '/agents' || path.startsWith('/agents/')) {
+    return (
+      hasPermission(user, 'agent', 'read') ||
+      hasPermission(user, 'agent', 'write') ||
+      hasPermission(user, 'agent_reversal', 'write')
+    )
+  }
   const routes: Record<string, string> = {
+    '/withdrawals': 'withdrawal',
     '/channels': 'channel',
     '/users': 'user',
     '/topup-orders': 'order',

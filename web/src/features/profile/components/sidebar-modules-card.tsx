@@ -137,6 +137,11 @@ export function SidebarModulesCard() {
           description: t('Manage your security settings and account access'),
         },
         {
+          key: 'agent',
+          title: t('Agent center'),
+          description: t('Agent balances, commissions and bank withdrawals'),
+        },
+        {
           key: 'referral',
           title: t('Referral Rewards'),
           description: t('View referral earnings and rebate history'),

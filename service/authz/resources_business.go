@@ -13,9 +13,16 @@ const (
 	ActionQuota    = "quota"
 	ActionSecurity = "security"
 	ActionComplete = "complete"
+	ActionPay      = "pay"
 )
 
 var (
+	AgentRead            = Permission{"agent", ActionRead}
+	AgentWrite           = Permission{"agent", ActionWrite}
+	WithdrawalRead       = Permission{"withdrawal", ActionRead}
+	WithdrawalReview     = Permission{"withdrawal", ActionReview}
+	WithdrawalPay        = Permission{"withdrawal", ActionPay}
+	AgentReversalWrite   = Permission{"agent_reversal", ActionWrite}
 	UserRead             = Permission{"user", ActionRead}
 	UserWrite            = Permission{"user", ActionWrite}
 	UserDelete           = Permission{"user", ActionDelete}
@@ -67,6 +74,9 @@ func init() {
 		key, label string
 		actions    []string
 	}{
+		{"agent", "Agent Management", []string{ActionRead, ActionWrite}},
+		{"withdrawal", "Withdrawal Finance", []string{ActionRead, ActionReview, ActionPay}},
+		{"agent_reversal", "Commission Reversals", []string{ActionWrite}},
 		{"user", "User Management", []string{ActionRead, ActionWrite, ActionDelete, ActionStatus, ActionEmail, ActionQuota, ActionSecurity}},
 		{"order", "Order Details", []string{ActionRead, ActionExport, ActionComplete}},
 		{"invoice", "Invoice Review", []string{ActionRead, ActionReview, ActionExport}},
@@ -88,13 +98,13 @@ func init() {
 		ActionGrant: "Grant subscriptions", ActionReset: "Reset subscriptions", ActionRevoke: "Revoke subscriptions",
 		ActionGenerate: "Generate redemption codes", ActionStatus: "Enable or disable users",
 		ActionEmail: "Send user emails", ActionQuota: "Adjust user balance", ActionSecurity: "Reset account security",
-		ActionComplete: "Complete unpaid orders",
+		ActionComplete: "Complete unpaid orders", ActionPay: "Register bank payment",
 	}
 	for _, resource := range resources {
 		definition := ResourceDefinition{Resource: resource.key, LabelKey: resource.label}
 		for _, action := range resource.actions {
 			entry := ActionDefinition{Action: action, LabelKey: labels[action], DefaultRoles: []string{BuiltInRoleAdmin}}
-			if action == ActionExport || (resource.key == "invoice" && action == ActionReview) {
+			if (resource.key == "withdrawal" && action != ActionRead) || action == ActionExport || (resource.key == "invoice" && action == ActionReview) {
 				entry.Requires = []Permission{{resource.key, ActionRead}}
 			}
 			definition.Actions = append(definition.Actions, entry)

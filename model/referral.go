@@ -42,6 +42,7 @@ type ReferralReward struct {
 // TopUpPayment uses the provider's original integer monetary units. A ratio
 // avoids currency-specific decimal places (for example JPY versus USD).
 type TopUpPayment struct {
+	Currency   string
 	PaidAmount int64
 	ListAmount int64
 }
@@ -99,6 +100,7 @@ func (topUp *TopUp) snapshotReferralBase() error {
 }
 
 func (topUp *TopUp) applyReferralPayment(payment *TopUpPayment) error {
+	topUp.snapshotAgentPayment(payment)
 	if err := topUp.snapshotReferralBase(); err != nil {
 		return err
 	}
@@ -119,6 +121,9 @@ func (topUp *TopUp) applyReferralPayment(payment *TopUpPayment) error {
 }
 
 func creditTopUpWithReferral(tx *gorm.DB, topUp *TopUp, creditedQuota int, updates map[string]any) error {
+	if err := lockAgentFinance(tx); err != nil {
+		return err
+	}
 	if err := creditTopUpQuota(tx, topUp.UserId, creditedQuota, updates); err != nil {
 		return err
 	}
@@ -136,7 +141,7 @@ func creditTopUpWithReferral(tx *gorm.DB, topUp *TopUp, creditedQuota int, updat
 	}
 	settings := setting.GetReferralSetting()
 	if !settings.Enabled || !operation_setting.IsPaymentComplianceConfirmed() || topUp.ReferralBaseQuota == nil || *topUp.ReferralBaseQuota <= 0 {
-		return nil
+		return snapshotAgentCommissions(tx, topUp)
 	}
 	var source User
 	if err := tx.Select("id", "inviter_id").First(&source, topUp.UserId).Error; err != nil {
@@ -182,7 +187,7 @@ func creditTopUpWithReferral(tx *gorm.DB, topUp *TopUp, creditedQuota int, updat
 		directID = ancestor.Id
 		ancestorID = ancestor.InviterId
 	}
-	return nil
+	return snapshotAgentCommissions(tx, topUp)
 }
 
 func settleReferralReward(tx *gorm.DB, reward *ReferralReward, now int64) (bool, error) {

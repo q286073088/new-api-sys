@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,7 +66,7 @@ func setupManageUserTestDB(t *testing.T) *gorm.DB {
 			}
 		}
 	})
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserOAuthBinding{}, &model.CustomOAuthProvider{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthzUserRole{}, &model.AuthzState{}, &model.TopUp{}, &model.ReferralReward{}, &model.EmailNotification{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserOAuthBinding{}, &model.CustomOAuthProvider{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthzUserRole{}, &model.AuthzState{}, &model.TopUp{}, &model.ReferralReward{}, &model.EmailNotification{}, &model.AgentLevel{}, &model.AgentMember{}, &model.AgentAccount{}, &model.AgentLedger{}, &model.AgentCommission{}, &model.AgentOrderSnapshot{}, &model.AgentBankCard{}, &model.AgentWithdrawal{}, &model.AgentCommissionReversal{}, &model.AgentOperation{}, &model.Option{}))
 	require.NoError(t, logDB.AutoMigrate(&model.Log{}, &model.AuditLog{}))
 	versionQuery := "SELECT version()"
 	if dialect == "sqlite" {
@@ -687,16 +686,9 @@ func TestManageUserQuotaConcurrentSnapshots(t *testing.T) {
 	require.NoError(t, db.Create(&user).Error)
 	var ready sync.WaitGroup
 	ready.Add(2)
-	var initialReads atomic.Int32
+	// Start both adjustments together; the finance guard serializes their
+	// balance reads inside the transactions.
 	release := make(chan struct{})
-	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:concurrent_quota_start", func(tx *gorm.DB) {
-		// Only synchronize the initial balance reads. Referral and notification
-		// recipient lookups happen later in the same transactions.
-		if tx.Statement.Table == "users" && initialReads.Add(1) <= 2 {
-			ready.Done()
-			<-release
-		}
-	}))
 	type result struct {
 		adjustment *model.UserQuotaAdjustment
 		err        error
@@ -705,6 +697,8 @@ func TestManageUserQuotaConcurrentSnapshots(t *testing.T) {
 	results := make(chan result, 2)
 	for _, value := range []int{10, 20} {
 		go func(value int) {
+			ready.Done()
+			<-release
 			adjustment, err := model.AdjustUserQuota(user.Id, common.RoleRootUser, "add", value)
 			results <- result{adjustment, err, value}
 		}(value)
@@ -724,7 +718,6 @@ func TestManageUserQuotaConcurrentSnapshots(t *testing.T) {
 		assert.Equal(t, result.value, result.adjustment.After-result.adjustment.Before)
 		committed = append(committed, *result.adjustment)
 	}
-	require.NoError(t, db.Callback().Query().Remove("test:concurrent_quota_start"))
 	require.NotEmpty(t, committed)
 	sort.Slice(committed, func(i, j int) bool { return committed[i].Before < committed[j].Before })
 	balance := 1000

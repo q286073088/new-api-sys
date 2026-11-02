@@ -19,6 +19,16 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'Agent Management',
+  'Withdrawal Finance',
+  'Commission Reversals',
+  'Register bank payment',
+  'Gift top-up',
+  'Balance transfer',
+  'Payment compliance is not confirmed',
+  'Agent commissions were disabled',
+  'Unverified or non-CNY payment currency',
+  'Unverified paid amount',
   'Referral reward settlement',
   'User Token Usage Ranking',
   'User Token Usage Trend',

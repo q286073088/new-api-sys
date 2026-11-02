@@ -11,11 +11,13 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+const authorizationMigrationVersion = 2
+
 // initializeRoles migrates the old effective permissions exactly once. Legacy
 // user policies stay in the database for review, but no longer authorize users.
 func initializeRoles(db *gorm.DB) error {
 	var existing model.AuthzState
-	if err := db.First(&existing, 1).Error; err == nil && existing.MigrationVersion == 1 {
+	if err := db.First(&existing, 1).Error; err == nil && existing.MigrationVersion == authorizationMigrationVersion {
 		return nil
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
@@ -29,8 +31,11 @@ func initializeRoles(db *gorm.DB) error {
 		if err := tx.First(&state, 1).Error; err != nil {
 			return err
 		}
-		if state.MigrationVersion == 1 {
+		if state.MigrationVersion == authorizationMigrationVersion {
 			return nil
+		}
+		if state.MigrationVersion == 1 {
+			return migrateAgentPermissions(tx)
 		}
 		if state.MigrationVersion != 0 {
 			return ErrUnavailable
@@ -48,7 +53,7 @@ func initializeRoles(db *gorm.DB) error {
 		}
 		templates := map[string][]Permission{
 			BuiltInRoleAdmin: PermissionsForRole(BuiltInRoleAdmin),
-			RoleFinance:      {OrderRead, OrderExport, InvoiceRead, InvoiceReview, InvoiceExport, BusinessReportRead, BusinessReportExport},
+			RoleFinance:      {OrderRead, OrderExport, InvoiceRead, InvoiceReview, InvoiceExport, BusinessReportRead, BusinessReportExport, WithdrawalRead, WithdrawalReview, WithdrawalPay, AgentReversalWrite},
 			RoleOperations:   {UserRead, OrderRead, StatisticsRead, UserEmail},
 		}
 		for key, permissions := range templates {
@@ -100,6 +105,36 @@ func initializeRoles(db *gorm.DB) error {
 				return err
 			}
 		}
-		return tx.Model(&model.AuthzState{}).Where("id = ?", 1).Update("migration_version", 1).Error
+		return tx.Model(&model.AuthzState{}).Where("id = ?", 1).Update("migration_version", authorizationMigrationVersion).Error
 	})
+}
+
+// Add only missing grants once; retain all existing roles and explicit denials.
+func migrateAgentPermissions(tx *gorm.DB) error {
+	grants := map[string][]Permission{
+		BuiltInRoleAdmin: {AgentRead, AgentWrite, WithdrawalRead, WithdrawalReview, WithdrawalPay, AgentReversalWrite},
+		RoleFinance:      {WithdrawalRead, WithdrawalReview, WithdrawalPay, AgentReversalWrite},
+	}
+	for role, permissions := range grants {
+		var count int64
+		if err := tx.Model(&model.AuthzRole{}).Where(map[string]any{"key": role}).Count(&count).Error; err != nil {
+			return err
+		}
+		if count == 0 {
+			continue
+		}
+		for _, permission := range permissions {
+			if err := tx.Model(&model.CasbinRule{}).Where("ptype = ? AND v0 = ? AND v1 = ? AND v2 = ?", "p", RoleSubject(role), permission.Resource, permission.Action).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				continue
+			}
+			rule := newRule("p", []string{RoleSubject(role), permission.Resource, permission.Action, EffectAllow})
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rule).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Model(&model.AuthzState{}).Where("id = ?", 1).Update("migration_version", authorizationMigrationVersion).Error
 }

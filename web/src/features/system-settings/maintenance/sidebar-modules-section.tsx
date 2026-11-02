@@ -134,6 +134,10 @@ export function SidebarModulesSection({
       },
     },
     personal: {
+      agent: {
+        title: t('Agent center'),
+        description: t('Agent balances, commissions and bank withdrawals'),
+      },
       topup: {
         title: t('Wallet'),
         description: t('Top up balance and view billing history.'),
@@ -152,6 +156,14 @@ export function SidebarModulesSection({
       },
     },
     admin: {
+      agents: {
+        title: t('Agent Management'),
+        description: t('Agent levels, members and commissions'),
+      },
+      withdrawals: {
+        title: t('Withdrawal Finance'),
+        description: t('Review withdrawals and register bank payments'),
+      },
       role_management: {
         title: t('Role management'),
         description: t('Assign one or more roles from the user editor.'),

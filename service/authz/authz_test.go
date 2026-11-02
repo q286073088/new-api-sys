@@ -3,6 +3,8 @@ package authz
 import (
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -10,20 +12,50 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-func newAuthzTestDB(t *testing.T) *gorm.DB {
+func newAuthzTestDB(t *testing.T, dialects ...string) *gorm.DB {
 	t.Helper()
 	oldDB, oldMaster, oldRedis := model.DB, common.IsMasterNode, common.RedisEnabled
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	dialect := "sqlite"
+	if len(dialects) > 0 {
+		dialect = dialects[0]
+	}
+	var driver gorm.Dialector = sqlite.Open(":memory:")
+	if dialect != "sqlite" {
+		dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+		if dsn == "" {
+			t.Skip("set TEST_" + strings.ToUpper(dialect) + "_DSN for disposable database verification")
+		}
+		switch dialect {
+		case "mysql":
+			driver = mysql.Open(dsn)
+		case "postgres":
+			driver = postgres.Open(dsn)
+		default:
+			t.Fatalf("unsupported test dialect: %s", dialect)
+		}
+	}
+	db, err := gorm.Open(driver, &gorm.Config{})
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
+	tables, err := db.Migrator().GetTables()
+	require.NoError(t, err)
+	require.Empty(t, tables, "authorization tests require an empty disposable database")
 	sqlDB.SetMaxOpenConns(1)
+	oldMainType := common.MainDatabaseType()
+	common.SetMainDatabaseType(common.DatabaseType(dialect))
 	model.DB, common.IsMasterNode, common.RedisEnabled = db, true, false
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthzUserRole{}, &model.AuthzState{}))
 	t.Cleanup(func() {
+		for _, table := range []string{"authz_user_roles", "authz_roles", "authz_states", "casbin_rules", "user_sessions", "users"} {
+			assert.NoError(t, db.Migrator().DropTable(table))
+		}
+		common.SetMainDatabaseType(oldMainType)
 		model.DB, common.IsMasterNode, common.RedisEnabled = oldDB, oldMaster, oldRedis
 		enforcerMu.Lock()
 		authorizationDB, policySnapshot = nil, nil
@@ -195,4 +227,40 @@ func TestAdapterAddPolicyIsIdempotent(t *testing.T) {
 	var count int64
 	require.NoError(t, db.Model(&model.CasbinRule{}).Count(&count).Error)
 	assert.Equal(t, int64(1), count)
+}
+
+func TestAgentFinancePermissionMigrationPreservesCustomRules(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := newAuthzTestDB(t, dialect)
+			require.NoError(t, Init(db))
+			require.NoError(t, db.Model(&model.AuthzState{}).Where("id = ?", 1).Update("migration_version", 1).Error)
+			require.NoError(t, db.Where("v1 IN ?", []string{"agent", "withdrawal", "agent_reversal"}).Delete(&model.CasbinRule{}).Error)
+			deny := newRule("p", []string{RoleSubject(RoleFinance), WithdrawalPay.Resource, WithdrawalPay.Action, EffectDeny})
+			require.NoError(t, db.Create(&deny).Error)
+			custom := model.AuthzRole{Key: "custom-finance", Name: "Custom finance", Enabled: true}
+			require.NoError(t, db.Create(&custom).Error)
+			for range 2 {
+				require.NoError(t, Init(db))
+			}
+			var rules []model.CasbinRule
+			require.NoError(t, db.Where("v0 = ? AND v1 = ? AND v2 = ?", RoleSubject(RoleFinance), WithdrawalPay.Resource, WithdrawalPay.Action).Find(&rules).Error)
+			require.Len(t, rules, 1)
+			assert.Equal(t, EffectDeny, rules[0].V3)
+			var state model.AuthzState
+			require.NoError(t, db.First(&state, 1).Error)
+			assert.Equal(t, 2, state.MigrationVersion)
+			var count int64
+			require.NoError(t, db.Model(&model.CasbinRule{}).Where("v0 = ?", RoleSubject(custom.Key)).Count(&count).Error)
+			assert.Zero(t, count)
+			createAuthzUser(t, db, 2, common.RoleCommonUser)
+			_, err := AssignUserRoles(2, []string{RoleFinance})
+			require.NoError(t, err)
+			assert.True(t, Can(2, common.RoleAdminUser, WithdrawalRead))
+			assert.True(t, Can(2, common.RoleAdminUser, WithdrawalReview))
+			assert.False(t, Can(2, common.RoleAdminUser, WithdrawalPay))
+			assert.True(t, Can(2, common.RoleAdminUser, AgentReversalWrite))
+			assert.False(t, Can(2, common.RoleAdminUser, AgentWrite))
+		})
+	}
 }

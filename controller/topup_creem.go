@@ -363,7 +363,7 @@ func handleCheckoutCompleted(c *gin.Context, event *CreemWebhookEvent) {
 		return
 	}
 	err := model.RechargeCreem(referenceId, customerEmail, customerName, c.ClientIP(), &model.TopUpPayment{
-		PaidAmount: int64(event.Object.Order.AmountPaid), ListAmount: int64(listAmount),
+		PaidAmount: int64(event.Object.Order.AmountPaid), ListAmount: int64(listAmount), Currency: event.Object.Order.Currency,
 	})
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Creem 充值处理失败 trade_no=%s creem_order_id=%s client_ip=%s error=%q", referenceId, event.Object.Order.Id, c.ClientIP(), err.Error()))

@@ -74,7 +74,7 @@ func currentSnapshot() (*authorizationSnapshot, error) {
 		return nil, ErrUnavailable
 	}
 	var state model.AuthzState
-	if err := db.First(&state, 1).Error; err != nil || state.MigrationVersion != 1 {
+	if err := db.First(&state, 1).Error; err != nil || state.MigrationVersion != authorizationMigrationVersion {
 		return nil, ErrUnavailable
 	}
 	enforcerMu.RLock()
@@ -115,7 +115,7 @@ func loadSnapshot(db *gorm.DB) (*authorizationSnapshot, error) {
 	if err := db.First(&state, 1).Error; err != nil {
 		return nil, err
 	}
-	if state.MigrationVersion != 1 {
+	if state.MigrationVersion != authorizationMigrationVersion {
 		return nil, ErrUnavailable
 	}
 	m, err := casbinmodel.NewModelFromString(modelText)

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -53,12 +54,14 @@ func (referralSettlementHandler) Interval() time.Duration { return time.Minute }
 func (referralSettlementHandler) NewPayload() any         { return nil }
 
 func (referralSettlementHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
-	count, err := model.SettleDueReferralRewards(ctx, common.GetTimestamp())
+	count, referralErr := model.SettleDueReferralRewards(ctx, common.GetTimestamp())
+	agents, agentErr := model.SettleDueAgentCommissions(ctx, common.GetTimestamp())
+	err := errors.Join(referralErr, agentErr)
 	status := model.SystemTaskStatusSucceeded
 	if err != nil {
 		status = model.SystemTaskStatusFailed
 	}
-	finishSystemTaskHandler(task, runnerID, status, map[string]int{"settled_count": count}, err)
+	finishSystemTaskHandler(task, runnerID, status, map[string]int{"settled_count": count, "agent_settled_count": agents}, err)
 }
 
 // channelTestHandler runs the scheduled "test all channels" job. Enablement and

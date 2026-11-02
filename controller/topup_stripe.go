@@ -305,7 +305,7 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 		logger.LogError(ctx, fmt.Sprintf("Stripe invalid payment amounts trade_no=%s", referenceId))
 		return errors.New("invalid Stripe payment amounts")
 	}
-	err := model.Recharge(referenceId, customerId, callerIp, &model.TopUpPayment{PaidAmount: paidAmount, ListAmount: listAmount})
+	err := model.Recharge(referenceId, customerId, callerIp, &model.TopUpPayment{PaidAmount: paidAmount, ListAmount: listAmount, Currency: event.GetObjectValue("currency")})
 	if err != nil {
 		logger.LogError(ctx, fmt.Sprintf("Stripe 充值处理失败 trade_no=%s event_type=%s client_ip=%s error=%q", referenceId, string(event.Type), callerIp, err.Error()))
 		return err

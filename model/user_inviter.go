@@ -3,7 +3,6 @@ package model
 import (
 	"errors"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // SetUserInviter serializes relationship edits across nodes before walking the
@@ -12,11 +11,7 @@ func SetUserInviter(tx *gorm.DB, userID, inviterID int) error {
 	if inviterID < 0 || inviterID == userID {
 		return errors.New("invalid inviter: a user cannot invite themselves")
 	}
-	guard := Option{Key: "referral_relationship_lock", Value: "1"}
-	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&guard).Error; err != nil {
-		return err
-	}
-	if err := lockForUpdate(tx).Where(&Option{Key: guard.Key}).First(&guard).Error; err != nil {
+	if err := lockAgentFinance(tx); err != nil {
 		return err
 	}
 	var user User

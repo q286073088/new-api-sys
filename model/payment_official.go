@@ -169,6 +169,7 @@ type OfficialPaymentReceipt struct {
 	Provider, TradeNo, PlatformTradeNo, AppID, MerchantID, Currency string
 	ConfigVersion                                                   int
 	TotalCents                                                      int64
+	Payment                                                         *TopUpPayment
 }
 
 func CompleteOfficialPayment(receipt OfficialPaymentReceipt, callerIP string) error {
@@ -213,6 +214,7 @@ func CompleteOfficialPayment(receipt OfficialPaymentReceipt, callerIP string) er
 				if credited <= 0 || credited > common.MaxWalletQuota {
 					return ErrInvalidTopUpQuota
 				}
+				topUp.snapshotAgentPayment(receipt.Payment)
 				topUp.Status, topUp.CompleteTime = common.TopUpStatusSuccess, common.GetTimestamp()
 				if err := tx.Save(&topUp).Error; err != nil {
 					return err

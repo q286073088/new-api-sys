@@ -23,6 +23,7 @@ import {
   hasPermission,
   mergeRolePermissions,
   normalizeAdminPermissions,
+  type AdminPermissionMatrix,
   type PermissionCatalog,
   type PermissionRoleDef,
 } from '../admin-permissions'
@@ -157,3 +158,51 @@ it('page access uses the exact granted module and keeps root-only configuration 
   }
   expect(canVisitAdminPage({ ...employee, role: 100 }, '/roles')).toBe(true)
 })
+
+it.each<{ path: string; permissions: AdminPermissionMatrix; allowed: boolean }>(
+  [
+    { path: '/agents', permissions: {}, allowed: false },
+    { path: '/agents', permissions: { agent: { read: true } }, allowed: true },
+    {
+      path: '/agents/',
+      permissions: { agent: { write: true } },
+      allowed: true,
+    },
+    {
+      path: '/agents',
+      permissions: { agent_reversal: { write: true } },
+      allowed: true,
+    },
+    { path: '/withdrawals', permissions: {}, allowed: false },
+    {
+      path: '/withdrawals',
+      permissions: { withdrawal: { review: true } },
+      allowed: false,
+    },
+    {
+      path: '/withdrawals',
+      permissions: { withdrawal: { pay: true } },
+      allowed: false,
+    },
+    {
+      path: '/withdrawals/',
+      permissions: { withdrawal: { read: true } },
+      allowed: true,
+    },
+  ]
+)(
+  'requires the independent module grant for $path: $allowed',
+  ({ path, permissions, allowed }) => {
+    expect(
+      canVisitAdminPage(
+        {
+          id: 1,
+          username: 'finance',
+          role: 10,
+          permissions: { admin_permissions: permissions },
+        },
+        path
+      )
+    ).toBe(allowed)
+  }
+)

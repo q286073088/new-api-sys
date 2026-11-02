@@ -51,6 +51,17 @@ func TestMain(m *testing.M) {
 		&QuotaData{},
 		&Ability{},
 		&TopUp{},
+		&Option{},
+		&AgentLevel{},
+		&AgentMember{},
+		&AgentAccount{},
+		&AgentLedger{},
+		&AgentOrderSnapshot{},
+		&AgentCommission{},
+		&AgentBankCard{},
+		&AgentWithdrawal{},
+		&AgentCommissionReversal{},
+		&AgentOperation{},
 		&SubscriptionPlan{},
 		&SubscriptionOrder{},
 		&UserSubscription{},
@@ -84,6 +95,9 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM quota_data")
 		DB.Exec("DELETE FROM abilities")
 		DB.Exec("DELETE FROM top_ups")
+		for _, entity := range []any{&AgentOperation{}, &AgentCommissionReversal{}, &AgentWithdrawal{}, &AgentBankCard{}, &AgentCommission{}, &AgentOrderSnapshot{}, &AgentLedger{}, &AgentAccount{}, &AgentMember{}, &AgentLevel{}, &Option{}} {
+			DB.Where("1 = 1").Delete(entity)
+		}
 		DB.Exec("DELETE FROM subscription_orders")
 		DB.Exec("DELETE FROM subscription_plans")
 		DB.Exec("DELETE FROM user_subscriptions")

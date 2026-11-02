@@ -468,7 +468,7 @@ func TestReferralReleasedSchemaMigration(t *testing.T) {
 			require.NoError(t, migrateDB())
 			require.NoError(t, migrateDB())
 			recorder := &migrationSQLRecorder{}
-			require.NoError(t, DB.Session(&gorm.Session{Logger: recorder}).AutoMigrate(&TopUp{}, &ReferralReward{}))
+			require.NoError(t, DB.Session(&gorm.Session{Logger: recorder}).AutoMigrate(&TopUp{}, &ReferralReward{}, &AgentLevel{}, &AgentMember{}, &AgentAccount{}, &AgentLedger{}, &AgentCommission{}, &AgentOrderSnapshot{}, &AgentBankCard{}, &AgentWithdrawal{}, &AgentCommissionReversal{}, &AgentOperation{}))
 			assert.Empty(t, recorder.schemaMutations(), "restarting must not repeat DDL for referral tables")
 			var order TopUp
 			require.NoError(t, DB.First(&order, oldOrder.Id).Error)
@@ -481,6 +481,10 @@ func TestReferralReleasedSchemaMigration(t *testing.T) {
 			var rewardCount int64
 			require.NoError(t, DB.Model(&ReferralReward{}).Count(&rewardCount).Error)
 			assert.Zero(t, rewardCount, "historical payments must not be rewarded again")
+			var agentCount int64
+			require.NoError(t, DB.Model(&AgentCommission{}).Count(&agentCount).Error)
+			assert.Zero(t, agentCount, "migration cannot backfill historical cash commissions")
+			assert.Nil(t, order.PaidAmountCents, "legacy quota cannot prove actual CNY receipts")
 			var root User
 			require.NoError(t, DB.First(&root, 1).Error)
 			assert.Equal(t, 100, root.AffQuota)

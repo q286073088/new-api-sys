@@ -569,3 +569,114 @@ it('verifies with the clicked provider when several linked accounts are availabl
     screen.getByRole('button', { name: 'Continue with Linux DO' })
   ).toBeDisabled()
 })
+
+const financeOperation = {
+  scope: 'agent.finance',
+  context: {
+    method: 'POST',
+    path: '/api/user/agent/withdrawals',
+    body_hash: 'a'.repeat(64),
+  },
+} as const
+
+it('refuses session-only verification for agent cash mutations', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        ...passwordRequirements,
+        scope: 'agent.finance',
+        methods: [{ method: 'session', available: true }],
+      },
+    },
+  })
+  const post = vi.spyOn(api, 'post')
+  const user = userEvent.setup()
+  const result = vi.fn()
+  render(<Harness operation={financeOperation} onResult={result} />)
+  await user.click(screen.getByText('Protected action'))
+  expect(
+    await screen.findByText(
+      'No verification method is available for this action.'
+    )
+  ).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Verify' })).toBeDisabled()
+  expect(post).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(result).toHaveBeenCalledWith(null)
+})
+
+it.each([true, false])(
+  'never downgrades enrolled MFA to a password when MFA availability is %s',
+  async (available) => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          ...passwordRequirements,
+          scope: 'agent.finance',
+          methods: [
+            { method: '2fa', available },
+            { method: 'password', available: true },
+            { method: 'session', available: true },
+          ],
+        },
+      },
+    })
+    const user = userEvent.setup()
+    render(<Harness operation={financeOperation} onResult={vi.fn()} />)
+    await user.click(screen.getByText('Protected action'))
+    if (available) {
+      expect(
+        await screen.findByLabelText('Authenticator code or backup code')
+      ).toBeVisible()
+      expect(screen.getByRole('tab', { name: 'Password' })).toHaveAttribute(
+        'aria-disabled',
+        'true'
+      )
+      expect(
+        screen.getByRole('tab', { name: 'Login session' })
+      ).toHaveAttribute('aria-disabled', 'true')
+    } else {
+      expect(
+        await screen.findByText(
+          'No verification method is available for this action.'
+        )
+      ).toBeVisible()
+    }
+    expect(screen.queryByLabelText('Password')).not.toBeInTheDocument()
+  }
+)
+
+it('allows password verification for agent cash when no MFA is enrolled and preserves the operation hash', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: { ...passwordRequirements, scope: 'agent.finance' },
+    },
+  })
+  const proof: SecurityProof = {
+    scope: 'agent.finance',
+    proof_token: 'cash-proof',
+    method: 'password',
+    expires_at: Math.floor(Date.now() / 1000) + 300,
+  }
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true, data: proof } })
+  const result = vi.fn()
+  const user = userEvent.setup()
+  render(<Harness operation={financeOperation} onResult={result} />)
+  await user.click(screen.getByText('Protected action'))
+  await user.type(
+    await screen.findByLabelText('Password', { selector: 'input' }),
+    'test-password'
+  )
+  await user.click(screen.getByRole('button', { name: 'Verify' }))
+  await waitFor(() => expect(result).toHaveBeenCalledWith(proof))
+  expect(post).toHaveBeenCalledWith(
+    '/api/verify',
+    { method: 'password', password: 'test-password', ...financeOperation },
+    expect.objectContaining({ signal: expect.any(AbortSignal) })
+  )
+})

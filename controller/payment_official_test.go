@@ -59,6 +59,7 @@ type officialGatewayFixture struct {
 	paid, closed, notFound, failPrepay bool
 	prepayCalls                        int
 	lastPayload                        map[string]any
+	payerCents                         *int64
 }
 
 func newOfficialGatewayFixture(t *testing.T, provider string) *officialGatewayFixture {
@@ -104,8 +105,12 @@ func (f *officialGatewayFixture) transaction() map[string]any {
 	if f.closed {
 		state = "CLOSED"
 	}
+	amount := map[string]any{"total": f.order.TotalCents, "currency": "CNY"}
+	if f.payerCents != nil {
+		amount["payer_total"], amount["payer_currency"] = *f.payerCents, "CNY"
+	}
 	return map[string]any{"appid": f.config.AppID, "mchid": f.config.MerchantID, "out_trade_no": f.order.TradeNo, "transaction_id": "upstream-" + f.order.TradeNo,
-		"trade_state": state, "amount": map[string]any{"total": f.order.TotalCents, "payer_total": 1, "currency": "CNY", "payer_currency": "CNY"}}
+		"trade_state": state, "amount": amount}
 }
 
 func (f *officialGatewayFixture) respond(t *testing.T, r *http.Request) (*http.Response, error) {
@@ -120,6 +125,9 @@ func (f *officialGatewayFixture) respond(t *testing.T, r *http.Request) (*http.R
 		}
 		payload := map[string]any{"code": "10000", "msg": "Success", "out_trade_no": f.order.TradeNo, "trade_no": "upstream-" + f.order.TradeNo,
 			"trade_status": "WAIT_BUYER_PAY", "total_amount": fmt.Sprintf("%.2f", float64(f.order.TotalCents)/100)}
+		if f.payerCents != nil {
+			payload["buyer_pay_amount"] = decimal.NewFromInt(*f.payerCents).Div(decimal.NewFromInt(100)).StringFixed(2)
+		}
 		if f.paid {
 			payload["trade_status"] = "TRADE_SUCCESS"
 		}
@@ -192,6 +200,9 @@ func (f *officialGatewayFixture) notification(t *testing.T, wrongAmount, badSign
 		}
 		values := url.Values{"app_id": {f.config.AppID}, "seller_id": {sellerID}, "out_trade_no": {f.order.TradeNo},
 			"trade_no": {"upstream-" + f.order.TradeNo}, "total_amount": {money}, "trade_status": {"TRADE_SUCCESS"}, "sign_type": {"RSA2"}}
+		if f.payerCents != nil {
+			values.Set("buyer_pay_amount", decimal.NewFromInt(*f.payerCents).Div(decimal.NewFromInt(100)).StringFixed(2))
+		}
 		signer, err := alipay.New("test", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(f.platformKey)})), true)
 		require.NoError(t, err)
 		sign, err := signer.SignValues(values, nsign.WithIgnore("sign_type"))
@@ -778,5 +789,57 @@ func TestOfficialWechatH5RetryRefreshesLinkUnlessPaid(t *testing.T) {
 				assert.Equal(t, 2, f.prepayCalls)
 			}
 		})
+	}
+}
+
+// Both verified notification and signed query paths must distinguish a checkout
+// total from customer cash, including absent or fully discounted payer amounts.
+func TestAgentOfficialPaymentUsesVerifiedCustomerCash(t *testing.T) {
+	for _, provider := range []string{model.PaymentProviderWechatOfficial, model.PaymentProviderAlipayOfficial} {
+		for _, completion := range []string{"notify", "query"} {
+			for _, cash := range []int64{8000, 0, -1} {
+				t.Run(fmt.Sprintf("%s/%s/cash_%d", provider, completion, cash), func(t *testing.T) {
+					f := newOfficialGatewayFixture(t, provider)
+					oldAgent := setting.GetAgentSetting()
+					t.Cleanup(func() { require.NoError(t, setting.UpdateAgentSetting(common.GetJsonString(oldAgent))) })
+					require.NoError(t, setting.UpdateAgentSetting(`{"enabled":true,"delay_days":3,"minimum_withdrawal_cents":10000,"withdrawal_fee_bps":0}`))
+					require.NoError(t, setting.UpdateReferralSetting(`{"enabled":false,"level1_percent":3,"level2_percent":2,"delay_days":3}`))
+					level := model.AgentLevel{Name: "Cash agent", RateBPS: 3000, Enabled: true}
+					require.NoError(t, model.SaveAgentLevel(&level, 1))
+					require.NoError(t, model.SaveAgentMember(&model.AgentMember{UserID: 1, LevelID: level.ID, Enabled: true}, 1))
+					request := service.OfficialPaymentRequest{Provider: provider, Kind: "topup", Scene: "desktop", Amount: 100, RequestID: "agent-customer-cash-001"}
+					quote, err := service.QuoteOfficialPayment(3, request)
+					require.NoError(t, err)
+					request.QuoteID = quote.QuoteID
+					f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "127.0.0.1")
+					require.NoError(t, err)
+					if cash >= 0 {
+						f.payerCents = &cash
+					}
+					f.paid = true
+					if completion == "notify" {
+						require.NoError(t, service.HandleOfficialPaymentNotify(context.Background(), provider, f.config.Version, f.notification(t, false, false), ""))
+					} else {
+						_, err = service.SyncOfficialPayment(context.Background(), f.order, 3, "")
+						require.NoError(t, err)
+					}
+					topup := model.GetTopUpByTradeNo(f.order.TradeNo)
+					require.NotNil(t, topup)
+					assert.Equal(t, common.TopUpStatusSuccess, topup.Status)
+					assert.EqualValues(t, 10000, *topup.InvoiceAmountCents)
+					var commissions []model.AgentCommission
+					require.NoError(t, model.DB.Where("top_up_id = ?", topup.Id).Find(&commissions).Error)
+					if cash > 0 {
+						require.Len(t, commissions, 1)
+						assert.EqualValues(t, 2400, commissions[0].AmountCents)
+						assert.Equal(t, cash, *topup.PaidAmountCents)
+					} else {
+						assert.Empty(t, commissions)
+						assert.False(t, topup.AgentEligible)
+						assert.NotEmpty(t, topup.AgentExclusionReason)
+					}
+				})
+			}
+		}
 	}
 }

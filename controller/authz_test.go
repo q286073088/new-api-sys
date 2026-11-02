@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +23,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -916,4 +919,142 @@ func TestAuthorizationUserListsIncludeAssignedRoles(t *testing.T) {
 	require.Len(t, users, 1)
 	assert.Equal(t, common.RoleCommonUser, users[0].Role)
 	assert.Equal(t, []authz.RoleSummary{}, users[0].Roles)
+}
+
+func TestAgentFinanceProofAndDataIsolation(t *testing.T) {
+	user, identity := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.AgentCommission{}))
+	own := model.AgentCommission{TopUpID: 1, UserID: user.Id, AmountCents: 100, Status: "pending"}
+	other := model.AgentCommission{TopUpID: 2, UserID: user.Id + 1, AmountCents: 999, Status: "pending"}
+	require.NoError(t, model.DB.Create(&own).Error)
+	require.NoError(t, model.DB.Create(&other).Error)
+	token, _, err := service.IssueAccessToken(identity)
+	require.NoError(t, err)
+	router := gin.New()
+	writes := 0
+	router.GET("/api/user/agent/commissions", middleware.UserAuth(), AgentSessionOnly, GetAgentCommissions)
+	router.POST("/api/user/agent/withdrawals", middleware.UserAuth(), AgentSessionOnly, func(c *gin.Context) { writes++; c.Status(http.StatusOK) })
+	response := authorizationTestRequest(router, "GET", fmt.Sprintf("/api/user/agent/commissions?user_id=%d", other.UserID), "", token, "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var page struct {
+		Data struct {
+			Items []model.AgentCommission `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &page))
+	require.Len(t, page.Data.Items, 1)
+	assert.Equal(t, user.Id, page.Data.Items[0].UserID)
+	path, body := "/api/user/agent/withdrawals", `{"amount_cents":10000,"request_key":"secure-agent-test"}`
+	hash := sha256.Sum256([]byte(body))
+	context, err := common.Marshal(service.AgentFinanceContext{Method: "POST", Path: path, BodyHash: hex.EncodeToString(hash[:])})
+	require.NoError(t, err)
+	operation := service.VerificationOperation{Scope: service.VerificationScopeAgentFinance, Context: context}
+	proof := issueSecurityEnrollmentProof(t, identity, operation, "password")
+	assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "POST", path, body, token, "").Code)
+	assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "POST", path, body+" ", token, proof).Code)
+	for _, test := range []struct{ header, value string }{{"Origin", "https://evil.example"}, {"Content-Type", "text/plain"}, {"Content-Type", "application/json-evil"}, {"Sec-Fetch-Site", "cross-site"}} {
+		request := httptest.NewRequest("POST", path, strings.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Security-Proof", proof)
+		request.Header.Set(test.header, test.value)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		assert.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
+	}
+	assert.Equal(t, http.StatusOK, authorizationTestRequest(router, "POST", path, body, token, proof).Code)
+	assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "POST", path, body, token, proof).Code)
+	assert.Equal(t, 1, writes)
+	expired := issueSecurityEnrollmentProof(t, identity, operation, "password")
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("user_id = ?", user.Id).Update("expires_at", time.Now().Add(-time.Second)).Error)
+	assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "POST", path, body, token, expired).Code)
+	require.NoError(t, model.UpdateUserAccessToken(user.Id, "agent-pat"))
+	assert.NotEqual(t, http.StatusOK, authorizationTestRequest(router, "POST", path, body, "agent-pat", proof).Code)
+	requirements, err := service.GetVerificationRequirements(identity, service.VerificationScopeAgentFinance)
+	require.NoError(t, err)
+	require.NotEmpty(t, requirements.Methods)
+	for _, method := range requirements.Methods {
+		assert.NotEqual(t, service.VerificationMethodSession, method.Method)
+	}
+}
+
+func TestAgentFinanceWithdrawalDetailVisibility(t *testing.T) {
+	user, identity := setupSecurityEnrollmentTest(t)
+	t.Setenv("CRYPTO_SECRET", "agent-detail-test-key")
+	require.NoError(t, model.DB.AutoMigrate(&model.AgentMember{}, &model.AgentBankCard{}, &model.AgentWithdrawal{}, &model.AgentOperation{}))
+	require.NoError(t, model.DB.Create(&model.AgentMember{UserID: user.Id}).Error)
+	bank := model.AgentBankDetails{AccountName: "张三", BankName: "测试银行", CardNumber: "6222000000001234"}
+	require.NoError(t, model.SaveAgentBank(user.Id, bank))
+	var card model.AgentBankCard
+	require.NoError(t, model.DB.First(&card, user.Id).Error)
+	withdrawal := model.AgentWithdrawal{UserID: user.Id, RequestKey: "agent-detail-request", AmountCents: 10000, NetCents: 10000, Status: "approved", EncryptedBank: card.EncryptedDetails}
+	require.NoError(t, model.DB.Create(&withdrawal).Error)
+	require.NoError(t, model.DB.Create(&model.AgentOperation{Kind: "withdrawal_applied", ReferenceID: withdrawal.ID, ActorID: user.Id, Detail: "pending_review"}).Error)
+	require.NoError(t, model.DB.Create(&model.AgentOperation{Kind: "withdrawal_approved", ReferenceID: withdrawal.ID, ActorID: user.Id, Detail: "approved"}).Error)
+	token, _, err := service.IssueAccessToken(identity)
+	require.NoError(t, err)
+	for _, permission := range []struct {
+		name      string
+		read, pay bool
+	}{{"read_only", true, false}, {"payer", true, true}, {"unauthorized", false, false}} {
+		t.Run(permission.name, func(t *testing.T) {
+			router := gin.New()
+			router.Use(middleware.UserAuth(), AgentSessionOnly, func(c *gin.Context) {
+				c.Set("authorization_subject", &authz.Subject{Permissions: authz.PermissionsMap{"withdrawal": {authz.ActionRead: permission.read, authz.ActionPay: permission.pay}}})
+			})
+			router.GET("/api/withdrawal/admin/:id", middleware.RequirePermission(authz.WithdrawalRead), AdminGetAgentWithdrawal)
+			response := authorizationTestRequest(router, "GET", fmt.Sprintf("/api/withdrawal/admin/%d", withdrawal.ID), "", token, "")
+			if !permission.read {
+				assert.Equal(t, http.StatusForbidden, response.Code)
+				assert.NotContains(t, response.Body.String(), bank.CardNumber)
+				return
+			}
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var result struct {
+				Data struct {
+					Withdrawal agentWithdrawalResponse `json:"withdrawal"`
+					Operations []model.AgentOperation  `json:"operations"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			require.Len(t, result.Data.Operations, 2)
+			assert.Equal(t, "withdrawal_applied", result.Data.Operations[0].Kind)
+			assert.Equal(t, "withdrawal_approved", result.Data.Operations[1].Kind)
+			if permission.pay {
+				assert.Equal(t, bank, result.Data.Withdrawal.AgentBankDetails)
+			} else {
+				assert.Equal(t, model.MaskAgentBank(bank), result.Data.Withdrawal.AgentBankDetails)
+				assert.NotContains(t, response.Body.String(), bank.CardNumber)
+			}
+			assert.NotContains(t, response.Body.String(), card.EncryptedDetails)
+		})
+	}
+}
+
+func TestAgentFinanceSettingsRequiresBoundProof(t *testing.T) {
+	user, identity := setupSecurityEnrollmentTest(t)
+	require.NoError(t, model.DB.Model(user).Update("role", common.RoleRootUser).Error)
+	require.NoError(t, model.PublishUserAuthCache(user.Id))
+	previous, options := setting.GetAgentSetting(), common.OptionMap
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateAgentSetting(common.GetJsonString(previous)))
+		common.OptionMap = options
+	})
+	common.OptionMap = map[string]string{}
+	token, _, err := service.IssueAccessToken(identity)
+	require.NoError(t, err)
+	router := gin.New()
+	router.PUT("/api/option/", middleware.RootAuth(), UpdateOption)
+	body := common.GetJsonString(OptionUpdateRequest{Key: setting.AgentSettingKey, Value: `{"enabled":false,"delay_days":4,"minimum_withdrawal_cents":10000,"withdrawal_fee_bps":200}`})
+	path := "/api/option/"
+	hash := sha256.Sum256([]byte(body))
+	context, err := common.Marshal(service.AgentFinanceContext{Method: "PUT", Path: path, BodyHash: hex.EncodeToString(hash[:])})
+	require.NoError(t, err)
+	proof := issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{Scope: service.VerificationScopeAgentFinance, Context: context}, "password")
+	assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "PUT", path, body, token, "").Code)
+	assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "PUT", path, body+" ", token, proof).Code)
+	assert.Equal(t, http.StatusOK, authorizationTestRequest(router, "PUT", path, body, token, proof).Code)
+	assert.Equal(t, 4, setting.GetAgentSetting().DelayDays)
+	assert.Equal(t, 200, setting.GetAgentSetting().WithdrawalFeeBPS)
+	assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "PUT", path, body, token, proof).Code)
 }

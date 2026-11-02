@@ -160,7 +160,7 @@ export function useSecureVerification() {
   const loadRequirements = useCallback(async (current: PendingVerification) => {
     dispatch({ type: 'loading', request: current.request })
     try {
-      const requirements =
+      let requirements =
         current.kind === 'login'
           ? await getLoginVerificationRequirements(
               current.request.challenge,
@@ -171,6 +171,23 @@ export function useSecureVerification() {
               current.controller.signal
             )
       if (pending.current !== current) return
+      // Cash operations cannot fall back to a session proof or bypass enrolled MFA.
+      if (current.request.scope === 'agent.finance') {
+        const hasStrongMethod = requirements.methods.some(
+          (option) => option.method === '2fa' || option.method === 'passkey'
+        )
+        requirements = {
+          ...requirements,
+          methods: requirements.methods.map((option) => ({
+            ...option,
+            available:
+              option.available &&
+              (hasStrongMethod
+                ? option.method === '2fa' || option.method === 'passkey'
+                : option.method === 'password' || option.method === 'oauth'),
+          })),
+        }
+      }
       const initialPassword = current.initialPassword
       current.initialPassword = undefined
       if (

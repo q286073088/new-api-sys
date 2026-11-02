@@ -68,6 +68,7 @@ func InitOptionMap() {
 	common.OptionMap["TaskPluginEnabled"] = strconv.FormatBool(constant.TaskPluginEnabled)
 	jsplugin.DefaultRegistry.SetEnabled(constant.TaskPluginEnabled)
 	common.OptionMap[setting.TaskPluginMarketplaceSourcesKey] = setting.TaskPluginMarketplaceSources2JsonString()
+	common.OptionMap[setting.AgentSettingKey] = common.GetJsonString(setting.GetAgentSetting())
 	common.OptionMap[setting.ReferralSettingKey] = common.GetJsonString(setting.GetReferralSetting())
 	common.OptionMap[setting.InvoiceSettingKey] = common.GetJsonString(setting.GetInvoiceSetting())
 	common.OptionMap["CustomerServiceQQ"] = ""
@@ -275,6 +276,10 @@ func validateOptionValue(key string, value string) error {
 		_, err := operation_setting.ParseModelRetryTimes(value)
 		return err
 	}
+	if key == setting.AgentSettingKey {
+		_, err := setting.ParseAgentSetting(value)
+		return err
+	}
 	if key == setting.ReferralSettingKey {
 		_, err := setting.ParseReferralSetting(value)
 		return err
@@ -376,7 +381,7 @@ func UpdateOption(key string, value string) error {
 	if key == operation_setting.EpayDomainConfigsKey {
 		return updateEpayDomainConfigOption(value)
 	}
-	if key == setting.ReferralSettingKey || key == "ModelRetryTimes" {
+	if key == setting.AgentSettingKey || key == setting.ReferralSettingKey || key == "ModelRetryTimes" {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if IsRequestPolicyOption(key) {
@@ -491,6 +496,11 @@ func updateOptionMap(key string, value string) (err error) {
 	}
 	if key == "ModelRetryTimes" {
 		if err := operation_setting.UpdateModelRetryTimes(value); err != nil {
+			return err
+		}
+	}
+	if key == setting.AgentSettingKey {
+		if err := setting.UpdateAgentSetting(value); err != nil {
 			return err
 		}
 	}

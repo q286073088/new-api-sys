@@ -359,6 +359,7 @@ func migrateDB() error {
 		&OfficialPaymentConfigVersion{},
 		&OfficialPaymentOrder{},
 		&ReferralReward{},
+		&AgentLevel{}, &AgentMember{}, &AgentAccount{}, &AgentLedger{}, &AgentCommission{}, &AgentOrderSnapshot{}, &AgentBankCard{}, &AgentWithdrawal{}, &AgentCommissionReversal{}, &AgentOperation{},
 		&QuotaData{},
 		&Task{},
 		&TaskPlugin{},

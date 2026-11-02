@@ -77,9 +77,12 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
     personal: true,
     security: true,
     referral: true,
+    agent: true,
   },
   admin: {
     enabled: true,
+    agents: true,
+    withdrawals: true,
     role_management: true,
     business_report: true,
     channel: true,

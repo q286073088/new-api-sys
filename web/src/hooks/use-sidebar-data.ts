@@ -175,6 +175,11 @@ export function useSidebarData(): SidebarData {
             icon: ShieldCheck,
           },
           {
+            title: t('Agent center'),
+            url: '/agent',
+            icon: Wallet,
+          },
+          {
             title: t('Referral Rewards'),
             url: '/referrals',
             icon: Share2,
@@ -185,6 +190,18 @@ export function useSidebarData(): SidebarData {
         id: 'admin',
         title: t('Admin'),
         items: [
+          {
+            title: t('Agent Management'),
+            url: '/agents',
+            icon: Users,
+            requiredRole: ROLE.ADMIN,
+          },
+          {
+            title: t('Withdrawal Finance'),
+            url: '/withdrawals',
+            icon: CreditCard,
+            requiredRole: ROLE.ADMIN,
+          },
           {
             title: t('Role management'),
             url: '/roles',

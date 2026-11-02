@@ -13,6 +13,10 @@ import (
 )
 
 type TopUp struct {
+	PaymentCurrency       string  `json:"payment_currency" gorm:"type:varchar(12)"`
+	PaidAmountCents       *int64  `json:"paid_amount_cents,omitempty"`
+	AgentEligible         bool    `json:"agent_eligible"`
+	AgentExclusionReason  string  `json:"agent_exclusion_reason" gorm:"type:varchar(80)"`
 	Id                    int     `json:"id"`
 	UserId                int     `json:"user_id" gorm:"index"`
 	Amount                int64   `json:"amount"`
@@ -218,7 +222,7 @@ func UpdatePendingTopUpStatus(tradeNo string, expectedPaymentProvider string, ta
 // 在同一个事务内完成，因此同一订单的并发/重复回调（包括多实例部署下）最多充值一次。
 // alreadyDone=true 表示订单此前已完成，本次为幂等重复回调。
 // 进程内的 LockOrder 只是优化，正确性由本函数的数据库行锁保证。
-func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (alreadyDone bool, err error) {
+func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string, receipts ...*TopUpPayment) (alreadyDone bool, err error) {
 	if tradeNo == "" {
 		return false, errors.New("未提供支付单号")
 	}
@@ -251,6 +255,9 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		quotaToAdd, quotaErr = topUp.CreditedQuota()
 		if quotaErr != nil || quotaToAdd <= 0 {
 			return ErrInvalidTopUpQuota
+		}
+		if len(receipts) > 0 {
+			topUp.snapshotAgentPayment(receipts[0])
 		}
 		topUp.CompleteTime = common.GetTimestamp()
 		topUp.Status = common.TopUpStatusSuccess
@@ -641,7 +648,7 @@ func RechargeCreem(referenceId string, customerEmail string, customerName string
 	return nil
 }
 
-func RechargeWaffo(tradeNo string, callerIp string) (err error) {
+func RechargeWaffo(tradeNo string, callerIp string, receipts ...*TopUpPayment) (err error) {
 	if tradeNo == "" {
 		return errors.New("未提供支付单号")
 	}
@@ -677,6 +684,9 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 			return ErrInvalidTopUpQuota
 		}
 
+		if len(receipts) > 0 {
+			topUp.snapshotAgentPayment(receipts[0])
+		}
 		topUp.CompleteTime = common.GetTimestamp()
 		topUp.Status = common.TopUpStatusSuccess
 		if err := tx.Save(topUp).Error; err != nil {
@@ -699,7 +709,7 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 	return nil
 }
 
-func RechargeWaffoPancake(tradeNo string) (err error) {
+func RechargeWaffoPancake(tradeNo string, receipts ...*TopUpPayment) (err error) {
 	if tradeNo == "" {
 		return errors.New("未提供支付单号")
 	}
@@ -735,6 +745,9 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 			return ErrInvalidTopUpQuota
 		}
 
+		if len(receipts) > 0 {
+			topUp.snapshotAgentPayment(receipts[0])
+		}
 		topUp.CompleteTime = common.GetTimestamp()
 		topUp.Status = common.TopUpStatusSuccess
 		if err := tx.Save(topUp).Error; err != nil {

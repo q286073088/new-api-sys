@@ -356,12 +356,28 @@ func alipayReceiptAmount(value string) (int64, error) {
 	return OfficialPaymentCents(amount)
 }
 
+// The total and merchant receipt can include discounts or subsidies. Cash
+// commissions use only the verified buyer payment, without a total fallback.
+func officialAlipayPayment(currency, amount string, totalCents int64) *model.TopUpPayment {
+	payment, err := model.VerifiedTopUpPayment(currency, amount)
+	if err != nil || payment.PaidAmount > totalCents {
+		return nil
+	}
+	return payment
+}
+
 func officialWechatReceipt(cfg setting.OfficialPaymentConfig, t *payments.Transaction) (model.OfficialPaymentReceipt, error) {
 	if t == nil || t.OutTradeNo == nil || t.TransactionId == nil || t.Appid == nil || t.Mchid == nil || t.Amount == nil || t.Amount.Total == nil || t.Amount.Currency == nil {
 		return model.OfficialPaymentReceipt{}, errors.New("incomplete WeChat payment receipt")
 	}
-	return model.OfficialPaymentReceipt{Provider: cfg.Provider, ConfigVersion: cfg.Version, TradeNo: *t.OutTradeNo,
-		PlatformTradeNo: *t.TransactionId, AppID: *t.Appid, MerchantID: *t.Mchid, Currency: *t.Amount.Currency, TotalCents: *t.Amount.Total}, nil
+	receipt := model.OfficialPaymentReceipt{Provider: cfg.Provider, ConfigVersion: cfg.Version, TradeNo: *t.OutTradeNo,
+		PlatformTradeNo: *t.TransactionId, AppID: *t.Appid, MerchantID: *t.Mchid, Currency: *t.Amount.Currency, TotalCents: *t.Amount.Total}
+	// Total validates the checkout. Only the signed payer amount represents
+	// customer cash after discounts; omitted fields must never fall back to total.
+	if t.Amount.PayerTotal != nil && t.Amount.PayerCurrency != nil && *t.Amount.PayerTotal <= *t.Amount.Total {
+		receipt.Payment = &model.TopUpPayment{Currency: *t.Amount.PayerCurrency, PaidAmount: *t.Amount.PayerTotal}
+	}
+	return receipt, nil
 }
 
 func HandleOfficialPaymentNotify(ctx context.Context, provider string, version int, request *http.Request, ip string) error {
@@ -397,7 +413,7 @@ func HandleOfficialPaymentNotify(ctx context.Context, provider string, version i
 			return err
 		}
 		return model.CompleteOfficialPayment(model.OfficialPaymentReceipt{Provider: provider, ConfigVersion: version, TradeNo: n.OutTradeNo,
-			PlatformTradeNo: n.TradeNo, AppID: n.AppId, MerchantID: n.SellerId, Currency: "CNY", TotalCents: cents}, ip)
+			PlatformTradeNo: n.TradeNo, AppID: n.AppId, MerchantID: n.SellerId, Currency: "CNY", TotalCents: cents, Payment: officialAlipayPayment("CNY", n.BuyerPayAmount, cents)}, ip)
 	}
 	_, verifier, err := newOfficialWechat(cfg)
 	if err != nil {
@@ -485,7 +501,7 @@ func SyncOfficialPayment(ctx context.Context, order *model.OfficialPaymentOrder,
 				currency = "CNY"
 			}
 			err = model.CompleteOfficialPayment(model.OfficialPaymentReceipt{Provider: cfg.Provider, ConfigVersion: cfg.Version, TradeNo: r.OutTradeNo,
-				PlatformTradeNo: r.TradeNo, AppID: cfg.AppID, MerchantID: cfg.MerchantID, Currency: currency, TotalCents: cents}, ip)
+				PlatformTradeNo: r.TradeNo, AppID: cfg.AppID, MerchantID: cfg.MerchantID, Currency: currency, TotalCents: cents, Payment: officialAlipayPayment(currency, r.BuyerPayAmount, cents)}, ip)
 			if err != nil {
 				return nil, err
 			}

@@ -2,6 +2,7 @@ package service
 
 import (
 	"crypto/hmac"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -35,6 +36,7 @@ const (
 	VerificationScopePasswordChange      = "account.password.change"
 	VerificationScopeAccountDelete       = "account.delete"
 	VerificationScopeAuthorizationChange = "authorization.change"
+	VerificationScopeAgentFinance        = "agent.finance"
 )
 
 var (
@@ -65,6 +67,13 @@ type AuthorizationChangeContext struct {
 	Body   string `json:"body"`
 }
 
+// AgentFinanceContext binds the proof without storing bank details in auth flows.
+type AgentFinanceContext struct {
+	Method   string `json:"method"`
+	Path     string `json:"path"`
+	BodyHash string `json:"body_hash"`
+}
+
 type AccountBindingContext struct {
 	Provider string `json:"provider"`
 	Email    string `json:"email,omitempty"`
@@ -91,6 +100,17 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 	}
 	var normalized any
 	switch operation.Scope {
+	case VerificationScopeAgentFinance:
+		var context AgentFinanceContext
+		if len(fields) != 3 || common.Unmarshal(operation.Context, &context) != nil || (context.Method != "POST" && context.Method != "PUT") || strings.ContainsAny(context.Path, "?#") || !(strings.HasPrefix(context.Path, "/api/user/agent/") || strings.HasPrefix(context.Path, "/api/agent/admin/") || strings.HasPrefix(context.Path, "/api/withdrawal/admin/") || (context.Method == "PUT" && context.Path == "/api/option/")) {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		hash, err := hex.DecodeString(context.BodyHash)
+		if err != nil || len(hash) != 32 {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		context.BodyHash = strings.ToLower(context.BodyHash)
+		normalized = context
 	case VerificationScopeAuthorizationChange:
 		var context AuthorizationChangeContext
 		if len(fields) != 3 || common.Unmarshal(operation.Context, &context) != nil ||
@@ -210,7 +230,7 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 		VerificationScopeAccessTokenGenerate, VerificationScopeAccessTokenRevoke,
 		VerificationScopeAccountBind, VerificationScopeAccountUnbind,
 		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
-		VerificationScopeAuthorizationChange:
+		VerificationScopeAuthorizationChange, VerificationScopeAgentFinance:
 		if scope == VerificationScopeAccountDelete && state.Role == common.RoleRootUser {
 			return nil, ErrVerificationForbidden
 		}
@@ -266,7 +286,7 @@ func GetVerificationRequirements(identity AuthIdentity, scope string) (*Verifica
 	for i := range methods {
 		if methods[i].Method == VerificationMethodPassword && !common.PasswordLoginEnabled {
 			switch scope {
-			case VerificationScopeAccountBind, VerificationScopeAccountUnbind, VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete:
+			case VerificationScopeAccountBind, VerificationScopeAccountUnbind, VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete, VerificationScopeAgentFinance:
 				methods[i].Available, methods[i].Reason = false, "Password authentication is disabled."
 			}
 		}
