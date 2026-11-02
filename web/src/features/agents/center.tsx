@@ -36,6 +36,7 @@ import { LedgerTable } from './components/ledger-table'
 import { WithdrawalApply } from './components/withdrawal-apply'
 import { WithdrawalTable } from './components/withdrawal-table'
 import { useAgentScope } from './hooks'
+import { netAvailableCents } from './lib/values'
 import { useWithdrawalRequests } from './lib/withdrawal-request'
 
 export function AgentCenter() {
@@ -55,7 +56,7 @@ export function AgentCenter() {
     !!overview &&
     overview.settings.enabled &&
     overview.account.debt_cents === 0 &&
-    overview.account.available_cents >=
+    netAvailableCents(overview.account) >=
       overview.settings.minimum_withdrawal_cents
   return (
     <SectionPageLayout>

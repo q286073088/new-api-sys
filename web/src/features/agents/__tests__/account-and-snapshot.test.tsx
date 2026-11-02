@@ -31,6 +31,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 
 import { AccountSummary } from '../components/account-summary'
+import { LedgerTable } from '../components/ledger-table'
 import { ReversalPanel } from '../components/reversal-panel'
 import { ReversalSnapshot } from '../components/reversal-snapshot'
 import { useAgentFormat } from '../lib/format'
@@ -43,17 +44,140 @@ afterEach(async () => {
   client.clear()
   await i18next.changeLanguage('en')
 })
-it('shows disabled effective membership and preserves historical balances for an absent member', () => {
-  const view = render(<AccountSummary overview={overview} />)
-  expect(screen.getByText(/Partner.*Disabled/)).toBeVisible()
-  expect(screen.getByText(/500.00/)).toBeVisible()
-  view.rerender(<AccountSummary overview={{ ...overview, member: null }} />)
+it('shows the agent level and rate without status or historical-access notices', () => {
+  const view = render(
+    <AccountSummary
+      overview={{
+        ...overview,
+        member: {
+          user_id: 42,
+          level_id: 1,
+          override_rate_bps: null,
+          enabled: true,
+          effective_enabled: true,
+          level_name: 'Silver',
+          rate_bps: 2000,
+        },
+      }}
+    />
+  )
+  expect(screen.getByText('Agent level: Silver · 20%')).toBeVisible()
+  expect(screen.queryByText(/Enabled|Disabled/)).not.toBeInTheDocument()
   expect(
-    screen.getByText(
+    screen.queryByText(
+      'Agent cash is denominated in CNY and is separate from API credit.'
+    )
+  ).not.toBeInTheDocument()
+  view.rerender(
+    <AccountSummary
+      overview={{
+        ...overview,
+        member: null,
+        settings: { ...overview.settings, enabled: false },
+      }}
+    />
+  )
+  expect(screen.queryByText(/Agent level:/)).not.toBeInTheDocument()
+  expect(
+    screen.queryByText(
       'No active agent membership. Historical balances and records remain accessible.'
     )
-  ).toBeVisible()
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByText(
+      'The agent program is disabled. Historical records remain accessible.'
+    )
+  ).not.toBeInTheDocument()
   expect(screen.getByText(/500.00/)).toBeVisible()
+})
+it('shows refund shortfalls as a negative available balance and future commissions restore it', () => {
+  const view = render(
+    <AccountSummary
+      overview={{
+        ...overview,
+        account: { ...overview.account, available_cents: 0, debt_cents: 1500 },
+      }}
+    />
+  )
+  expect(screen.getByText('-CN¥15.00')).toBeVisible()
+  expect(screen.queryByText('Outstanding debt')).not.toBeInTheDocument()
+  view.rerender(
+    <AccountSummary
+      overview={{
+        ...overview,
+        account: { ...overview.account, available_cents: 0, debt_cents: 500 },
+      }}
+    />
+  )
+  expect(screen.getByText('-CN¥5.00')).toBeVisible()
+  view.rerender(
+    <AccountSummary
+      overview={{
+        ...overview,
+        account: { ...overview.account, available_cents: 700, debt_cents: 0 },
+      }}
+    />
+  )
+  expect(screen.getByText('CN¥7.00')).toBeVisible()
+})
+it('includes the complete refund and subsequent commission in available balance ledger changes', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        total: 2,
+        items: [
+          {
+            id: 1,
+            user_id: 42,
+            event_key: 'commission_reversal:1:42',
+            kind: 'commission_reversal',
+            available_delta: -300,
+            frozen_delta: 0,
+            debt_delta: 700,
+            available_cents: 0,
+            frozen_cents: 0,
+            debt_cents: 700,
+            reference_id: 1,
+            actor_id: 10,
+            created_at: 1700000000,
+          },
+          {
+            id: 2,
+            user_id: 42,
+            event_key: 'commission:2:42',
+            kind: 'commission',
+            available_delta: 0,
+            frozen_delta: 0,
+            debt_delta: -200,
+            available_cents: 0,
+            frozen_cents: 0,
+            debt_cents: 500,
+            reference_id: 2,
+            actor_id: 0,
+            created_at: 1700000001,
+          },
+        ],
+      },
+    },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <LedgerTable />
+    </QueryClientProvider>
+  )
+  const refund = await screen.findByRole('row', { name: /Commission reversed/ })
+  expect(refund).toHaveTextContent('-CN¥10.00')
+  expect(refund).toHaveTextContent('-CN¥7.00')
+  const commission = screen.getByRole('row', { name: /Commission settled/ })
+  expect(commission).toHaveTextContent('CN¥2.00')
+  expect(commission).toHaveTextContent('-CN¥5.00')
+  expect(
+    screen.queryByRole('columnheader', { name: 'Debt change' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('columnheader', { name: 'Outstanding debt' })
+  ).not.toBeInTheDocument()
 })
 it('explains non-CNY order exclusion and preserves the supplied currency', () => {
   const view = render(

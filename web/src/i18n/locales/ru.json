@@ -4939,6 +4939,7 @@
     "Prevent server-side request forgery attacks": "Предотвращение атак подделки запросов на стороне сервера",
     "Preview": "Предварительный просмотр",
     "Preview again": "Повторить предпросмотр",
+    "Preview all commissions for the paid order before reversing them. Settled reversals are deducted from the available balance, which may become negative.": "Перед сторнированием просмотрите все комиссии по оплаченному заказу. Начисленные комиссии будут списаны с доступного баланса, который может стать отрицательным.",
     "Preview all commissions for the paid order before reversing them. Settled reversals may create agent debt.": "Перед сторнированием проверьте все комиссии оплаченного заказа. Сторнирование зачисленных комиссий может создать долг агента.",
     "Preview changes": "Предпросмотр изменений",
     "Preview excludes group ratios and request rule multipliers.": "Предпросмотр не учитывает коэффициенты групп и множители правил запроса.",

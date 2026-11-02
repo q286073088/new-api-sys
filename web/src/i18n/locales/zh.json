@@ -4939,6 +4939,7 @@
     "Prevent server-side request forgery attacks": "防止服务器端请求伪造攻击",
     "Preview": "预览",
     "Preview again": "重新预览",
+    "Preview all commissions for the paid order before reversing them. Settled reversals are deducted from the available balance, which may become negative.": "冲正前请预览该充值订单的全部佣金。已结算佣金将从可用余额扣回，余额可能变为负数。",
     "Preview all commissions for the paid order before reversing them. Settled reversals may create agent debt.": "冲正前请预览该已付订单的全部佣金。已结算佣金冲正可能产生代理欠款。",
     "Preview changes": "预览更改",
     "Preview excludes group ratios and request rule multipliers.": "预览不包含分组倍率和请求规则倍率。",

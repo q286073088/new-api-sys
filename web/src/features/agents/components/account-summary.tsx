@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 
 import { useAgentFormat } from '../lib/format'
+import { netAvailableCents } from '../lib/values'
 import type { AgentOverview } from '../types'
 
 export function AccountSummary(props: { overview: AgentOverview }) {
@@ -33,11 +34,10 @@ export function AccountSummary(props: { overview: AgentOverview }) {
         <CardTitle>{t('Agent account')}</CardTitle>
       </CardHeader>
       <CardContent className='space-y-4'>
-        <dl className='grid grid-cols-2 gap-3 lg:grid-cols-5'>
+        <dl className='grid grid-cols-2 gap-3 lg:grid-cols-4'>
           {[
-            [t('Available balance'), overview.account.available_cents],
+            [t('Available balance'), netAvailableCents(overview.account)],
             [t('Frozen balance'), overview.account.frozen_cents],
-            [t('Outstanding debt'), overview.account.debt_cents],
             [t('Pending commission'), overview.pending_cents],
             [t('Withdrawn amount'), overview.account.withdrawn_cents],
           ].map(([label, value]) => (
@@ -49,38 +49,10 @@ export function AccountSummary(props: { overview: AgentOverview }) {
             </div>
           ))}
         </dl>
-        <p className='text-muted-foreground text-sm'>
-          {t(
-            'Agent cash is denominated in CNY and is separate from API credit.'
-          )}
-        </p>
-        {overview.member ? (
+        {overview.member && (
           <p className='text-sm'>
             {t('Agent level')}: {overview.member.level_name} ·{' '}
-            {fmt.rate(overview.member.rate_bps)} ·{' '}
-            {(overview.member.effective_enabled ?? overview.member.enabled)
-              ? t('Enabled')
-              : t('Disabled')}
-          </p>
-        ) : (
-          <p className='text-sm'>
-            {t(
-              'No active agent membership. Historical balances and records remain accessible.'
-            )}
-          </p>
-        )}
-        {!overview.settings.enabled && (
-          <p className='text-muted-foreground text-sm'>
-            {t(
-              'The agent program is disabled. Historical records remain accessible.'
-            )}
-          </p>
-        )}
-        {overview.account.debt_cents > 0 && (
-          <p role='status' className='text-destructive text-sm'>
-            {t(
-              'Withdrawals are unavailable while the account has outstanding debt.'
-            )}
+            {fmt.rate(overview.member.rate_bps)}
           </p>
         )}
       </CardContent>

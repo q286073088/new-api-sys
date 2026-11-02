@@ -87,7 +87,7 @@ export function ReversalPanel() {
     <div className='space-y-4'>
       <p className='text-muted-foreground text-sm'>
         {t(
-          'Preview all commissions for the paid order before reversing them. Settled reversals may create agent debt.'
+          'Preview all commissions for the paid order before reversing them. Settled reversals are deducted from the available balance, which may become negative.'
         )}
       </p>
       <Form {...form}>

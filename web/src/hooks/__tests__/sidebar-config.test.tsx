@@ -17,21 +17,34 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, renderHook } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { checkIsActive } from '@/components/layout/lib/url-utils'
+import type { AgentOverview } from '@/features/agents/types'
+import { SidebarModulesCard } from '@/features/profile/components/sidebar-modules-card'
 import {
   parseSidebarModulesAdmin,
   serializeSidebarModulesAdmin,
 } from '@/features/system-settings/maintenance/config'
+import { api } from '@/lib/api'
 import { useAuthStore, type AuthUser } from '@/stores/auth-store'
 
 import { useSidebarConfig } from '../use-sidebar-config'
 import { useSidebarData } from '../use-sidebar-data'
 
 beforeEach(() => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: false, message: 'Unavailable' },
+  })
   vi.stubGlobal('localStorage', {
     getItem: () => null,
     setItem: () => undefined,
@@ -41,6 +54,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   useAuthStore.getState().auth.reset()
 })
@@ -49,10 +63,13 @@ function sidebarFor(
   admin?: object,
   user?: object,
   canConfigure = true,
-  identity?: Partial<AuthUser>
+  identity?: Partial<AuthUser>,
+  overview?: AgentOverview
 ) {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: {
+      queries: { retry: false, staleTime: Infinity, gcTime: 0 },
+    },
   })
   client.setQueryData(['status'], {
     SidebarModulesAdmin: admin ? JSON.stringify(admin) : '',
@@ -65,6 +82,12 @@ function sidebarFor(
     sidebar_modules: user ? JSON.stringify(user) : '',
     ...identity,
   })
+  if (overview) {
+    client.setQueryData(
+      ['agents', identity?.id ?? 1, undefined, 'overview'],
+      overview
+    )
+  }
   function Wrapper(props: { children: ReactNode }) {
     return (
       <QueryClientProvider client={client}>
@@ -76,7 +99,7 @@ function sidebarFor(
     () => useSidebarConfig(useSidebarData().navGroups),
     { wrapper: Wrapper }
   )
-  return result
+  return { ...result, client, wrapper: Wrapper }
 }
 
 describe('role permissions and sidebar preferences', () => {
@@ -248,4 +271,227 @@ describe('audit log sidebar entry', () => {
     expect(titles).not.toContain('Usage Logs')
     expect(titles).toContain('Audit Logs')
   })
+})
+
+const activeAgentOverview = {
+  member: {
+    user_id: 1,
+    level_id: 1,
+    enabled: true,
+    effective_enabled: true,
+    override_rate_bps: null,
+    rate_bps: 100,
+    level_name: 'Partner',
+  },
+  account: {
+    available_cents: 0,
+    frozen_cents: 0,
+    debt_cents: 0,
+    withdrawn_cents: 0,
+  },
+  pending_cents: 0,
+  invite_code: 'invite',
+  settings: {
+    enabled: true,
+    delay_days: 3,
+    minimum_withdrawal_cents: 10000,
+    withdrawal_fee_bps: 100,
+  },
+} satisfies AgentOverview
+
+function agentEntries(overview?: AgentOverview, identity?: Partial<AuthUser>) {
+  const sidebar = sidebarFor(
+    undefined,
+    { personal: { enabled: true, agent: true } },
+    true,
+    identity,
+    overview
+  )
+  render(<SidebarModulesCard />, { wrapper: sidebar.wrapper })
+  return sidebar
+}
+
+describe('personal agent entry visibility', () => {
+  it.each([
+    {
+      condition: 'the plan is enabled but the user is not an agent',
+      overview: { ...activeAgentOverview, member: null },
+      visible: false,
+    },
+    {
+      condition: 'the personal agent membership is disabled',
+      overview: {
+        ...activeAgentOverview,
+        member: { ...activeAgentOverview.member, enabled: false },
+      },
+      visible: false,
+    },
+    {
+      condition: 'the agent level is disabled (effective_enabled=false)',
+      overview: {
+        ...activeAgentOverview,
+        member: { ...activeAgentOverview.member, effective_enabled: false },
+      },
+      visible: false,
+    },
+    {
+      condition: 'the plan and the effective agent membership are enabled',
+      overview: activeAgentOverview,
+      visible: true,
+    },
+    {
+      condition: 'the agent plan is disabled',
+      overview: {
+        ...activeAgentOverview,
+        settings: { ...activeAgentOverview.settings, enabled: false },
+      },
+      visible: false,
+    },
+  ])(
+    '$condition: sidebar and personal configuration visibility is $visible',
+    ({ overview, visible }) => {
+      const { result } = agentEntries(overview)
+      expect(
+        result.current
+          .flatMap((group) => group.items)
+          .some((item) => item.url === '/agent')
+      ).toBe(visible)
+      if (visible) {
+        expect(screen.getByText('Agent center')).toBeVisible()
+      } else {
+        expect(screen.queryByText('Agent center')).not.toBeInTheDocument()
+      }
+    }
+  )
+
+  it('keeps both entries hidden while a shared overview request is pending, then shows them on success', async () => {
+    let resolveOverview: (overview: AgentOverview) => void = () => undefined
+    const response = new Promise<AgentOverview>((resolve) => {
+      resolveOverview = resolve
+    })
+    const get = vi.mocked(api.get).mockImplementation(async (url) => {
+      if (url === '/api/user/agent/overview') {
+        return { data: { success: true, data: await response } }
+      }
+      return { data: { success: false, message: 'Unavailable' } }
+    })
+    const { result } = agentEntries()
+    expect(
+      result.current
+        .flatMap((group) => group.items)
+        .some((item) => item.url === '/agent')
+    ).toBe(false)
+    expect(screen.queryByText('Agent center')).not.toBeInTheDocument()
+    expect(
+      get.mock.calls.filter(([url]) => url === '/api/user/agent/overview')
+    ).toHaveLength(1)
+
+    await act(async () => {
+      resolveOverview(activeAgentOverview)
+      await response
+    })
+    await waitFor(() => {
+      expect(
+        result.current
+          .flatMap((group) => group.items)
+          .some((item) => item.url === '/agent')
+      ).toBe(true)
+      expect(screen.getByText('Agent center')).toBeVisible()
+    })
+    expect(
+      get.mock.calls.filter(([url]) => url === '/api/user/agent/overview')
+    ).toHaveLength(1)
+  })
+
+  it.each(['network rejection', 'unsuccessful response'])(
+    'keeps both entries hidden after an overview %s',
+    async (failure) => {
+      if (failure === 'network rejection') {
+        vi.mocked(api.get).mockRejectedValue(new Error('offline'))
+      }
+      const { result, client } = agentEntries()
+      await waitFor(() =>
+        expect(
+          client.getQueryState(['agents', 1, undefined, 'overview'])?.status
+        ).toBe('error')
+      )
+      expect(
+        result.current
+          .flatMap((group) => group.items)
+          .some((item) => item.url === '/agent')
+      ).toBe(false)
+      expect(screen.queryByText('Agent center')).not.toBeInTheDocument()
+    }
+  )
+
+  it('hides both entries when a refresh fails despite an earlier active-agent overview', async () => {
+    const { result, client } = agentEntries(activeAgentOverview)
+    expect(screen.getByText('Agent center')).toBeVisible()
+    await act(async () => {
+      await client.invalidateQueries({
+        queryKey: ['agents', 1, undefined, 'overview'],
+      })
+    })
+    await waitFor(() => {
+      expect(
+        result.current
+          .flatMap((group) => group.items)
+          .some((item) => item.url === '/agent')
+      ).toBe(false)
+      expect(screen.queryByText('Agent center')).not.toBeInTheDocument()
+    })
+  })
+
+  it('does not reuse a previous user overview after the current user changes', async () => {
+    const { result } = agentEntries(activeAgentOverview)
+    expect(screen.getByText('Agent center')).toBeVisible()
+    act(() =>
+      useAuthStore.getState().auth.setUser({ id: 2, username: 'bob', role: 1 })
+    )
+    await waitFor(() => {
+      expect(
+        result.current
+          .flatMap((group) => group.items)
+          .some((item) => item.url === '/agent')
+      ).toBe(false)
+      expect(screen.queryByText('Agent center')).not.toBeInTheDocument()
+    })
+  })
+
+  it.each<{
+    permissions: NonNullable<AuthUser['permissions']>['admin_permissions']
+    expected: string[]
+  }>([
+    { permissions: { agent: { read: true } }, expected: ['/agents'] },
+    { permissions: { withdrawal: { read: true } }, expected: ['/withdrawals'] },
+    { permissions: {}, expected: [] },
+  ])(
+    'keeps admin and finance entries governed by existing permissions ($permissions)',
+    ({ permissions, expected }) => {
+      const { result } = agentEntries(
+        { ...activeAgentOverview, member: null },
+        {
+          role: 10,
+          permissions: {
+            sidebar_settings: true,
+            admin_permissions: permissions,
+          },
+        }
+      )
+      expect(
+        result.current
+          .flatMap((group) => group.items)
+          .filter(
+            (item) => item.url === '/agents' || item.url === '/withdrawals'
+          )
+          .map((item) => item.url)
+      ).toEqual(expected)
+      expect(
+        result.current
+          .flatMap((group) => group.items)
+          .some((item) => item.url === '/agent')
+      ).toBe(false)
+      expect(screen.queryByText('Agent center')).not.toBeInTheDocument()
+    }
+  )
 })

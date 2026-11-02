@@ -39,7 +39,12 @@ import { AuthOperationError } from '@/lib/secure-verification'
 import { applyWithdrawal } from '../api'
 import { useAgentScope } from '../hooks'
 import { useAgentFormat } from '../lib/format'
-import { decimalToUnits, moneyInput, unitsToDecimal } from '../lib/values'
+import {
+  decimalToUnits,
+  moneyInput,
+  netAvailableCents,
+  unitsToDecimal,
+} from '../lib/values'
 import {
   useWithdrawalRequests,
   type WithdrawalRequest,
@@ -59,11 +64,12 @@ export function WithdrawalApply(props: {
   const attempt = useWithdrawalRequests((state) => state.attempts[requestScope])
   const [confirmAmount, setConfirmAmount] = useState<number | null>(null)
   const overview = props.overview
+  const availableCents = netAvailableCents(overview.account)
   const schema = z.object({
     amount: moneyInput(
       t('Enter an amount within the withdrawal limits.'),
       overview.settings.minimum_withdrawal_cents,
-      overview.account.available_cents
+      availableCents
     ),
   })
   const form = useForm({
@@ -112,7 +118,10 @@ export function WithdrawalApply(props: {
       void client.invalidateQueries({ queryKey: scope })
     },
   })
-  const blocked = overview.account.debt_cents > 0 || !overview.settings.enabled
+  const blocked =
+    overview.account.debt_cents > 0 ||
+    availableCents <= 0 ||
+    !overview.settings.enabled
   const submit = () => {
     if (confirmAmount === null) return
     const payload = useWithdrawalRequests
@@ -147,7 +156,7 @@ export function WithdrawalApply(props: {
             {t(
               'Available: {{amount}}; minimum: {{minimum}}; fee rate: {{rate}}.',
               {
-                amount: fmt.money(overview.account.available_cents),
+                amount: fmt.money(availableCents),
                 minimum: fmt.money(overview.settings.minimum_withdrawal_cents),
                 rate: fmt.rate(overview.settings.withdrawal_fee_bps),
               }

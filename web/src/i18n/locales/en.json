@@ -4939,6 +4939,7 @@
     "Prevent server-side request forgery attacks": "Prevent server-side request forgery attacks",
     "Preview": "Preview",
     "Preview again": "Preview again",
+    "Preview all commissions for the paid order before reversing them. Settled reversals are deducted from the available balance, which may become negative.": "Preview all commissions for the paid order before reversing them. Settled reversals are deducted from the available balance, which may become negative.",
     "Preview all commissions for the paid order before reversing them. Settled reversals may create agent debt.": "Preview all commissions for the paid order before reversing them. Settled reversals may create agent debt.",
     "Preview changes": "Preview changes",
     "Preview excludes group ratios and request rule multipliers.": "Preview excludes group ratios and request rule multipliers.",

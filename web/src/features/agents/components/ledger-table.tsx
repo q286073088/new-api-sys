@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { getAgentLedger } from '../api'
 import { useAgentFormat } from '../lib/format'
+import { netAvailableCents } from '../lib/values'
 import type { AgentLedger } from '../types'
 import { AgentEventKind } from './agent-event-kind'
 import { AgentTable } from './agent-table'
@@ -40,7 +41,8 @@ export function LedgerTable(props: { admin?: boolean; userId?: number }) {
     {
       id: 'availableDelta',
       header: t('Available change'),
-      cell: ({ row }) => fmt.money(row.original.available_delta),
+      cell: ({ row }) =>
+        fmt.money(row.original.available_delta - row.original.debt_delta),
     },
     {
       id: 'frozenDelta',
@@ -48,24 +50,14 @@ export function LedgerTable(props: { admin?: boolean; userId?: number }) {
       cell: ({ row }) => fmt.money(row.original.frozen_delta),
     },
     {
-      id: 'debtDelta',
-      header: t('Debt change'),
-      cell: ({ row }) => fmt.money(row.original.debt_delta),
-    },
-    {
       id: 'available',
       header: t('Available balance'),
-      cell: ({ row }) => fmt.money(row.original.available_cents),
+      cell: ({ row }) => fmt.money(netAvailableCents(row.original)),
     },
     {
       id: 'frozen',
       header: t('Frozen balance'),
       cell: ({ row }) => fmt.money(row.original.frozen_cents),
-    },
-    {
-      id: 'debt',
-      header: t('Outstanding debt'),
-      cell: ({ row }) => fmt.money(row.original.debt_cents),
     },
     { accessorKey: 'reference_id', header: t('Reference ID') },
     { accessorKey: 'actor_id', header: t('Actor ID') },

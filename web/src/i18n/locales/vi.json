@@ -4939,6 +4939,7 @@
     "Prevent server-side request forgery attacks": "Ngăn chặn các cuộc tấn công giả mạo yêu cầu phía máy chủ",
     "Preview": "Xem trước",
     "Preview again": "Xem trước lại",
+    "Preview all commissions for the paid order before reversing them. Settled reversals are deducted from the available balance, which may become negative.": "Xem trước toàn bộ hoa hồng của đơn đã thanh toán trước khi hoàn nhập. Hoa hồng đã quyết toán sẽ bị trừ khỏi số dư khả dụng và có thể khiến số dư bị âm.",
     "Preview all commissions for the paid order before reversing them. Settled reversals may create agent debt.": "Xem trước toàn bộ hoa hồng của đơn đã thanh toán. Hoàn tác hoa hồng đã quyết toán có thể tạo khoản nợ đại lý.",
     "Preview changes": "Xem trước thay đổi",
     "Preview excludes group ratios and request rule multipliers.": "Bản xem trước không bao gồm hệ số nhóm và hệ số nhân của quy tắc yêu cầu.",

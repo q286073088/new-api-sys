@@ -44,6 +44,7 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
+import { useAgentCenterVisible } from '@/features/agents/hooks'
 import {
   qualitySourceKey,
   useQualitySource,
@@ -64,6 +65,7 @@ export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
   const user = useAuthStore((state) => state.auth.user)
   const { status } = useStatus()
+  const agentCenterVisible = useAgentCenterVisible()
   const canReadQuality = hasPermission(user, 'quality_test', 'read')
   const qualitySource = useQualitySource(false, !!user && !canReadQuality)
   // Navigation only checks local availability; remote reads belong to the page.
@@ -174,11 +176,15 @@ export function useSidebarData(): SidebarData {
             url: '/security',
             icon: ShieldCheck,
           },
-          {
-            title: t('Agent center'),
-            url: '/agent',
-            icon: Wallet,
-          },
+          ...(agentCenterVisible
+            ? [
+                {
+                  title: t('Agent center'),
+                  url: '/agent' as const,
+                  icon: Wallet,
+                },
+              ]
+            : []),
           {
             title: t('Referral Rewards'),
             url: '/referrals',

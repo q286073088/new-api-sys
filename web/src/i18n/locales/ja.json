@@ -4939,6 +4939,7 @@
     "Prevent server-side request forgery attacks": "サーバーサイドリクエストフォージェリ攻撃を防ぐ",
     "Preview": "プレビュー",
     "Preview again": "再プレビュー",
+    "Preview all commissions for the paid order before reversing them. Settled reversals are deducted from the available balance, which may become negative.": "取消前に、支払済み注文のすべてのコミッションを確認してください。精算済みコミッションは利用可能残高から差し引かれ、残高がマイナスになる場合があります。",
     "Preview all commissions for the paid order before reversing them. Settled reversals may create agent debt.": "支払済み注文の全報酬を確認してから取り消してください。確定済み報酬の取消は未返済額を発生させる場合があります。",
     "Preview changes": "変更をプレビュー",
     "Preview excludes group ratios and request rule multipliers.": "プレビューにはグループ倍率とリクエストルールの倍率は含まれません。",

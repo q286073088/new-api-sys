@@ -4939,6 +4939,7 @@
     "Prevent server-side request forgery attacks": "Prévenir les attaques de falsification de requêtes côté serveur",
     "Preview": "Aperçu",
     "Preview again": "Actualiser l’aperçu",
+    "Preview all commissions for the paid order before reversing them. Settled reversals are deducted from the available balance, which may become negative.": "Prévisualisez toutes les commissions de la commande payée avant leur annulation. Les commissions réglées seront déduites du solde disponible, qui peut devenir négatif.",
     "Preview all commissions for the paid order before reversing them. Settled reversals may create agent debt.": "Vérifiez toutes les commissions de la commande payée avant contrepassation. Une commission déjà réglée peut créer une dette.",
     "Preview changes": "Prévisualiser",
     "Preview excludes group ratios and request rule multipliers.": "L’aperçu exclut les coefficients de groupe et les multiplicateurs des règles de requête.",

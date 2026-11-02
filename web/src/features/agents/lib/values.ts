@@ -18,7 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
-import type { AgentPathNode } from '../types'
+import type { AgentOverview, AgentPathNode } from '../types'
+
+export function netAvailableCents(
+  account: Pick<AgentOverview['account'], 'available_cents' | 'debt_cents'>
+): number {
+  return account.available_cents - account.debt_cents
+}
 
 // These are cash amounts in fixed CNY, never gateway quota or configurable USD.
 export const MAX_AGENT_CENTS = 9_000_000_000_000_000

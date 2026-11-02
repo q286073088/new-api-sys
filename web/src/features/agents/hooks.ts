@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -25,12 +25,30 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { getAgentOverview } from './api'
 import type { FinanceVerification } from './lib/finance-mutation'
 
 export function useAgentScope() {
   const userId = useAuthStore((state) => state.auth.user?.id)
   const sid = useAuthStore((state) => state.auth.session?.sid)
   return ['agents', userId, sid] as const
+}
+
+export function useAgentCenterVisible(): boolean {
+  const scope = useAgentScope()
+  const query = useQuery({
+    queryKey: [...scope, 'overview'],
+    queryFn: getAgentOverview,
+    enabled: !!scope[1],
+    meta: { errorToast: false },
+  })
+  return (
+    !!scope[1] &&
+    query.isSuccess &&
+    query.data.settings.enabled === true &&
+    query.data.member?.enabled === true &&
+    query.data.member.effective_enabled === true
+  )
 }
 
 export function useAgentMutation<T>(

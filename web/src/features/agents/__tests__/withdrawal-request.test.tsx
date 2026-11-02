@@ -73,6 +73,28 @@ function application(onClose = vi.fn()) {
   )
 }
 
+it('shows a negative available balance after a refund and blocks a new withdrawal', () => {
+  render(
+    <QueryClientProvider client={client}>
+      <WithdrawalApply
+        overview={{
+          ...overview,
+          account: {
+            ...overview.account,
+            available_cents: 0,
+            debt_cents: 1500,
+          },
+        }}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+  expect(screen.getByText(/Available: -CN¥15.00;/)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'New withdrawals are currently unavailable.'
+  )
+})
 it('keeps an ambiguous withdrawal UUID and amount across closing, verification cancellation and retry, then renews after success', async () => {
   const request = vi
     .spyOn(api, 'request')
