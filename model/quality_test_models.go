@@ -132,6 +132,54 @@ type QualityResult struct {
 
 var ErrQualityResultRunning = errors.New("A running result cannot be reviewed")
 
+// DeleteQualityTestHistoryBefore prunes a bounded batch of expired results and
+// finished scheduler runs. Running results keep their batch for crash recovery;
+// the latest scheduler row is retained to preserve the next-run interval.
+func DeleteQualityTestHistoryBefore(cutoff int64, batchSize int) (int64, error) {
+	batchSize = min(max(batchSize, 1), 1000)
+	var resultIDs []int64
+	if err := DB.Model(&QualityResult{}).
+		Where("status <> ? AND started_at < ? AND finished_at < ?", "running", cutoff, cutoff).
+		Order("id").Limit(batchSize).Pluck("id", &resultIDs).Error; err != nil {
+		return 0, err
+	}
+	var deleted int64
+	if len(resultIDs) > 0 {
+		result := DB.Where("id IN ? AND status <> ?", resultIDs, "running").Delete(&QualityResult{})
+		deleted = result.RowsAffected
+		if result.Error != nil {
+			return deleted, result.Error
+		}
+	}
+
+	var latest SystemTask
+	if err := DB.Model(&SystemTask{}).Select("id").Where("type = ?", QualityTaskType).Order("id desc").Limit(1).Find(&latest).Error; err != nil {
+		return deleted, err
+	}
+	if latest.ID == 0 {
+		return deleted, nil
+	}
+	runningBatches := DB.Model(&QualityResult{}).Select("batch_task_id").Where("status = ? AND batch_task_id <> ?", "running", "")
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		// Batch identifiers can come from tables with different collations.
+		runningBatches = runningBatches.Select("CAST(batch_task_id AS BINARY)")
+	}
+	finished := []SystemTaskStatus{SystemTaskStatusSucceeded, SystemTaskStatusFailed}
+	var taskIDs []int64
+	if err := DB.Model(&SystemTask{}).
+		Where("type = ? AND status IN ? AND updated_at < ? AND id < ?", QualityTaskType, finished, cutoff, latest.ID).
+		Where("task_id NOT IN (?)", runningBatches).
+		Order("id").Limit(batchSize).Pluck("id", &taskIDs).Error; err != nil {
+		return deleted, err
+	}
+	if len(taskIDs) == 0 {
+		return deleted, nil
+	}
+	result := DB.Where("id IN ? AND status IN ? AND updated_at < ?", taskIDs, finished, cutoff).
+		Where("task_id NOT IN (?)", runningBatches).Delete(&SystemTask{})
+	return deleted + result.RowsAffected, result.Error
+}
+
 // QualityReviewStatuses are the finished outcomes an administrator may assign.
 var QualityReviewStatuses = []string{"passed", "rejected", "pending", "failed"}
 

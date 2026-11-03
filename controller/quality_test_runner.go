@@ -17,23 +17,48 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-type qualityTestHandler struct{ relay http.Handler }
+const qualityTestHistoryRetention = 48 * time.Hour
+
+// Keep each maintenance pass small while old installations drain their backlog.
+const qualityTestHistoryBatchSize = 1000
+
+type qualityTestHandler struct {
+	relay       http.Handler
+	checkMu     sync.Mutex
+	lastCheckAt time.Time
+	enabled     bool
+}
 
 func RegisterQualityTests(relay http.Handler) {
 	service.RegisterSystemTaskHandler(&qualityTestHandler{relay: relay})
 }
 func (*qualityTestHandler) Type() string { return model.QualityTaskType }
-func (*qualityTestHandler) Enabled() bool {
+func (h *qualityTestHandler) Enabled() bool {
 	if model.RequireLocalQualitySource() != nil {
 		return false
 	}
+	h.checkMu.Lock()
+	defer h.checkMu.Unlock()
+	now := time.Now()
+	if now.Sub(h.lastCheckAt) < h.Interval() {
+		return h.enabled
+	}
+	h.lastCheckAt = now
+	h.enabled = false
+	// Maintenance also runs when all tests are disabled, so old histories do
+	// not remain indefinitely after the last enabled test is switched off.
+	if _, err := model.DeleteQualityTestHistoryBefore(now.Add(-qualityTestHistoryRetention).Unix(), qualityTestHistoryBatchSize); err != nil {
+		logger.LogWarn(context.Background(), fmt.Sprintf("quality test history cleanup: %v", err))
+	}
 	var count int64
 	if model.DB.Model(&model.QualityTest{}).Where("enabled = ? OR requested_at > ?", true, 0).Count(&count).Error == nil && count > 0 {
+		h.enabled = true
 		return true
 	}
-	return model.DB.Model(&model.QualityResult{}).Where("status = ?", "running").Count(&count).Error == nil && count > 0
+	h.enabled = model.DB.Model(&model.QualityResult{}).Where("status = ?", "running").Count(&count).Error == nil && count > 0
+	return h.enabled
 }
-func (*qualityTestHandler) Interval() time.Duration { return 2 * time.Second }
+func (*qualityTestHandler) Interval() time.Duration { return time.Minute }
 func (*qualityTestHandler) NewPayload() any         { return nil }
 
 func (h *qualityTestHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {

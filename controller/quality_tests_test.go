@@ -683,6 +683,119 @@ func TestQualityPermissionsAndVisibility(t *testing.T) {
 	assert.Zero(t, gjson.GetBytes(rec.Body.Bytes(), "data.total").Int())
 }
 
+func TestQualityHistoryRetention(t *testing.T) {
+	db, _ := qualityFixture(t, true)
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		// Historical deployments created the task and result tables with
+		// different defaults; retention must protect running batches in both.
+		require.NoError(t, db.Exec("ALTER TABLE quality_results MODIFY batch_task_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci").Error)
+		require.NoError(t, db.Exec("ALTER TABLE system_tasks MODIFY task_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").Error)
+		require.NoError(t, db.Exec("ALTER TABLE system_task_locks MODIFY task_id VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci").Error)
+	}
+	versionSQL := "SELECT version()"
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		versionSQL = "SELECT sqlite_version()"
+	}
+	var version string
+	require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
+	t.Logf("database: %s %s", db.Dialector.Name(), version)
+	if !common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		db = db.Session(&gorm.Session{PrepareStmt: true})
+		model.DB = db
+	}
+	assert.Equal(t, time.Minute, (&qualityTestHandler{}).Interval())
+
+	now := time.Now().Unix()
+	cutoff := now - int64((48 * time.Hour).Seconds())
+	tasks := []model.SystemTask{
+		{TaskID: "quality-old-success", Type: model.QualityTaskType, Status: model.SystemTaskStatusSucceeded, UpdatedAt: cutoff - 100},
+		{TaskID: "quality-old-failure", Type: model.QualityTaskType, Status: model.SystemTaskStatusFailed, UpdatedAt: cutoff - 100},
+		{TaskID: "quality-protected", Type: model.QualityTaskType, Status: model.SystemTaskStatusFailed, UpdatedAt: cutoff - 100},
+		{TaskID: "quality-pending", Type: model.QualityTaskType, Status: model.SystemTaskStatusPending, UpdatedAt: cutoff - 100},
+		{TaskID: "quality-running", Type: model.QualityTaskType, Status: model.SystemTaskStatusRunning, UpdatedAt: cutoff - 100},
+		{TaskID: "quality-boundary", Type: model.QualityTaskType, Status: model.SystemTaskStatusSucceeded, UpdatedAt: cutoff},
+		{TaskID: "quality-recent", Type: model.QualityTaskType, Status: model.SystemTaskStatusSucceeded, UpdatedAt: now},
+		{TaskID: "unrelated-history", Type: model.SystemTaskTypeChannelLatency, Status: model.SystemTaskStatusSucceeded, UpdatedAt: cutoff - 100},
+		{TaskID: "quality-latest", Type: model.QualityTaskType, Status: model.SystemTaskStatusSucceeded, UpdatedAt: cutoff - 100},
+	}
+	require.NoError(t, db.Create(&tasks).Error)
+	results := []model.QualityResult{
+		{BatchTaskID: tasks[0].TaskID, Status: "passed", StartedAt: cutoff - 100, FinishedAt: cutoff - 99},
+		{BatchTaskID: tasks[1].TaskID, Status: "failed", StartedAt: cutoff - 100, FinishedAt: cutoff - 99},
+		{BatchTaskID: tasks[2].TaskID, Status: "running", StartedAt: cutoff - 100},
+		{Status: "rejected", StartedAt: cutoff - 100, FinishedAt: now},
+		{Status: "pending", StartedAt: cutoff - 100, FinishedAt: cutoff},
+		{Status: "passed", StartedAt: now - 60, FinishedAt: now},
+		{Status: "pending", StartedAt: cutoff - 100}, // Legacy finished result with no finish timestamp.
+	}
+	require.NoError(t, db.Create(&results).Error)
+
+	deleted, err := model.DeleteQualityTestHistoryBefore(cutoff, 1)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, deleted, "a pass deletes at most the requested number of rows per table")
+	deleted, err = model.DeleteQualityTestHistoryBefore(cutoff, 100)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, deleted, "the rest of the expired results and finished batches are pruned")
+
+	var resultIDs []int64
+	require.NoError(t, db.Model(&model.QualityResult{}).Order("id").Pluck("id", &resultIDs).Error)
+	assert.Equal(t, []int64{results[2].ID, results[3].ID, results[4].ID, results[5].ID}, resultIDs,
+		"running, recently finished, boundary and recent results remain")
+	var taskIDs []string
+	require.NoError(t, db.Model(&model.SystemTask{}).Order("id").Pluck("task_id", &taskIDs).Error)
+	assert.Equal(t, []string{tasks[2].TaskID, tasks[3].TaskID, tasks[4].TaskID, tasks[5].TaskID, tasks[6].TaskID, tasks[7].TaskID, tasks[8].TaskID}, taskIDs,
+		"active, referenced, boundary, recent, unrelated and latest tasks remain")
+	deleted, err = model.DeleteQualityTestHistoryBefore(cutoff, 100)
+	require.NoError(t, err)
+	assert.Zero(t, deleted, "repeated cleanup is idempotent")
+
+	// The preserved terminated batch still lets the next worker recover the
+	// interrupted result, even though it started more than two days ago.
+	task, runner := qualityLease(t)
+	(&qualityTestHandler{}).Run(context.Background(), task, runner)
+	finished, err := model.GetSystemTaskByTaskID(task.TaskID)
+	require.NoError(t, err)
+	require.NotNil(t, finished)
+	assert.Equal(t, model.SystemTaskStatusSucceeded, finished.Status)
+	var recovered model.QualityResult
+	require.NoError(t, db.First(&recovered, results[2].ID).Error)
+	assert.Equal(t, "failed", recovered.Status)
+	assert.Equal(t, "interrupted", recovered.FailureStage)
+	deleted, err = model.DeleteQualityTestHistoryBefore(cutoff, 100)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, deleted, "the recovered batch and previous latest row can now be pruned")
+	require.NoError(t, db.First(&recovered, results[2].ID).Error)
+}
+
+func TestQualityHistoryMaintenanceWithoutEnabledTests(t *testing.T) {
+	db, _ := qualityFixture(t, false)
+	old := time.Now().Add(-49 * time.Hour).Unix()
+	tasks := []model.SystemTask{
+		{TaskID: "expired", Type: model.QualityTaskType, Status: model.SystemTaskStatusSucceeded, UpdatedAt: old},
+		{TaskID: "latest", Type: model.QualityTaskType, Status: model.SystemTaskStatusSucceeded},
+	}
+	require.NoError(t, db.Create(&tasks).Error)
+	expired := model.QualityResult{Status: "passed", StartedAt: old, FinishedAt: old}
+	require.NoError(t, db.Create(&expired).Error)
+	handler := &qualityTestHandler{}
+	assert.False(t, handler.Enabled())
+	var count int64
+	require.NoError(t, db.Model(&model.QualityResult{}).Count(&count).Error)
+	assert.Zero(t, count, "maintenance runs with all tests disabled")
+	require.NoError(t, db.Model(&model.SystemTask{}).Where("task_id = ?", "expired").Count(&count).Error)
+	assert.Zero(t, count)
+
+	expired.ID = 0
+	require.NoError(t, db.Create(&expired).Error)
+	assert.False(t, handler.Enabled())
+	require.NoError(t, db.Model(&model.QualityResult{}).Count(&count).Error)
+	assert.EqualValues(t, 1, count, "the scheduler's two-second polls must not repeat maintenance within a minute")
+	handler.lastCheckAt = time.Now().Add(-time.Minute)
+	assert.False(t, handler.Enabled())
+	require.NoError(t, db.Model(&model.QualityResult{}).Count(&count).Error)
+	assert.Zero(t, count, "the next minute resumes maintenance")
+}
+
 func TestQualitySchedulingSnapshotsAndLeases(t *testing.T) {
 	db, target := qualityFixture(t, false)
 	task, runner := qualityLease(t)
