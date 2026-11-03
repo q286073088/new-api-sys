@@ -30,10 +30,10 @@ const (
 var ErrSystemTaskLockLost = errors.New("system task lock lost")
 
 type SystemTask struct {
-	ID        int64            `json:"id" gorm:"primary_key"`
+	ID        int64            `json:"id" gorm:"primary_key;index:idx_system_tasks_type_id,priority:2;index:idx_system_tasks_type_status_id,priority:3"`
 	TaskID    string           `json:"task_id" gorm:"type:varchar(64);uniqueIndex"`
-	Type      string           `json:"type" gorm:"type:varchar(64);index"`
-	Status    SystemTaskStatus `json:"status" gorm:"type:varchar(32);index"`
+	Type      string           `json:"type" gorm:"type:varchar(64);index;index:idx_system_tasks_type_id,priority:1;index:idx_system_tasks_type_status_id,priority:1"`
+	Status    SystemTaskStatus `json:"status" gorm:"type:varchar(32);index;index:idx_system_tasks_type_status_id,priority:2"`
 	ActiveKey *string          `json:"active_key,omitempty" gorm:"type:varchar(64);uniqueIndex"`
 	Payload   string           `json:"payload" gorm:"type:text"`
 	State     string           `json:"state" gorm:"type:text"`
@@ -165,16 +165,23 @@ func FindEarliestPendingSystemTasks(taskTypes []string) (map[string]*SystemTask,
 		return tasksByType, nil
 	}
 
-	subQuery := DB.Model(&SystemTask{}).
-		Select("MIN(id) AS id").
-		Where("type IN ? AND status = ?", taskTypes, SystemTaskStatusPending).
-		Group("type")
+	// Each scalar subquery stops at the first pending row in its type's
+	// index range, including when no pending task exists.
+	taskIDs := make([]any, 0, len(taskTypes))
+	seen := make(map[string]bool, len(taskTypes))
+	for _, taskType := range taskTypes {
+		if seen[taskType] {
+			continue
+		}
+		seen[taskType] = true
+		subQuery := DB.Model(&SystemTask{}).Select("id").
+			Where("type = ? AND status = ?", taskType, SystemTaskStatusPending).
+			Order("id asc").Limit(1)
+		taskIDs = append(taskIDs, gorm.Expr("(?)", subQuery))
+	}
 	var tasks []*SystemTask
-	// Materialize the small per-type result before primary-key lookups. MySQL
-	// can otherwise scan every historical task for an IN (aggregate) subquery.
 	if err := DB.Model(&SystemTask{}).
-		Select("?.*", clause.Table{Name: clause.CurrentTable}).
-		Joins("JOIN (?) AS selected_tasks ON selected_tasks.id = ?.id", subQuery, clause.Table{Name: clause.CurrentTable}).
+		Where(clause.IN{Column: clause.Column{Name: "id"}, Values: taskIDs}).
 		Find(&tasks).Error; err != nil {
 		return nil, err
 	}
@@ -267,16 +274,22 @@ func GetLatestSystemTasks(taskTypes []string) (map[string]*SystemTask, error) {
 		return tasksByType, nil
 	}
 
-	subQuery := DB.Model(&SystemTask{}).
-		Select("MAX(id) AS id").
-		Where("type IN ?", taskTypes).
-		Group("type")
+	// GROUP BY MAX(id) can scan the entire history in MySQL's prepared
+	// statement mode. Seek to the last row of each type instead.
+	taskIDs := make([]any, 0, len(taskTypes))
+	seen := make(map[string]bool, len(taskTypes))
+	for _, taskType := range taskTypes {
+		if seen[taskType] {
+			continue
+		}
+		seen[taskType] = true
+		subQuery := DB.Model(&SystemTask{}).Select("id").
+			Where("type = ?", taskType).Order("id desc").Limit(1)
+		taskIDs = append(taskIDs, gorm.Expr("(?)", subQuery))
+	}
 	var tasks []*SystemTask
-	// Materialize the small per-type result before primary-key lookups. MySQL
-	// can otherwise scan every historical task for an IN (aggregate) subquery.
 	if err := DB.Model(&SystemTask{}).
-		Select("?.*", clause.Table{Name: clause.CurrentTable}).
-		Joins("JOIN (?) AS selected_tasks ON selected_tasks.id = ?.id", subQuery, clause.Table{Name: clause.CurrentTable}).
+		Where(clause.IN{Column: clause.Column{Name: "id"}, Values: taskIDs}).
 		Find(&tasks).Error; err != nil {
 		return nil, err
 	}

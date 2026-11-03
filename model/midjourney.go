@@ -1,16 +1,16 @@
 package model
 
 type Midjourney struct {
-	Id          int    `json:"id"`
+	Id          int    `json:"id" gorm:"index:idx_midjourneys_submit_time_id,priority:2;index:idx_midjourneys_user_id_submit_time_id,priority:3"`
 	Code        int    `json:"code"`
-	UserId      int    `json:"user_id" gorm:"index"`
+	UserId      int    `json:"user_id" gorm:"index;index:idx_midjourneys_user_id_submit_time_id,priority:1"`
 	Action      string `json:"action" gorm:"type:varchar(40);index"`
 	MjId        string `json:"mj_id" gorm:"index"`
 	Prompt      string `json:"prompt"`
 	PromptEn    string `json:"prompt_en"`
 	Description string `json:"description"`
 	State       string `json:"state"`
-	SubmitTime  int64  `json:"submit_time" gorm:"index"`
+	SubmitTime  int64  `json:"submit_time" gorm:"index;index:idx_midjourneys_submit_time_id,priority:1;index:idx_midjourneys_user_id_submit_time_id,priority:2"`
 	StartTime   int64  `json:"start_time" gorm:"index"`
 	FinishTime  int64  `json:"finish_time" gorm:"index"`
 	ImageUrl    string `json:"image_url"`
@@ -55,7 +55,7 @@ func GetAllUserTask(userId int, startIdx int, num int, queryParams TaskQueryPara
 	}
 
 	// 获取数据
-	err = query.Order("id desc").Limit(num).Offset(startIdx).Find(&tasks).Error
+	err = query.Order("submit_time desc, id desc").Limit(num).Offset(startIdx).Find(&tasks).Error
 	if err != nil {
 		return nil
 	}
@@ -85,7 +85,7 @@ func GetAllTasks(startIdx int, num int, queryParams TaskQueryParams) []*Midjourn
 	}
 
 	// 获取数据
-	err = query.Order("id desc").Limit(num).Offset(startIdx).Find(&tasks).Error
+	err = query.Order("submit_time desc, id desc").Limit(num).Offset(startIdx).Find(&tasks).Error
 	if err != nil {
 		return nil
 	}

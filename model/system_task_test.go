@@ -35,7 +35,7 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 				}
 				dialector = postgres.Open(dsn)
 			}
-			db, err := gorm.Open(dialector, &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: "history_test_"}})
+			db, err := gorm.Open(dialector, &gorm.Config{PrepareStmt: dialect != "postgres", NamingStrategy: schema.NamingStrategy{TablePrefix: "history_test_"}})
 			require.NoError(t, err)
 			sqlDB, err := db.DB()
 			require.NoError(t, err)
@@ -146,8 +146,9 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 				remainingIDs = append(remainingIDs, task.TaskID)
 			}
 			assert.ElementsMatch(t, []string{"model-latest", "channel-pending", "channel-running", "log-only-history"}, remainingIDs)
-			latest, err := GetLatestSystemTasks([]string{SystemTaskTypeModelUpdate, SystemTaskTypeChannelTest, SystemTaskTypeLogCleanup})
+			latest, err := GetLatestSystemTasks([]string{SystemTaskTypeModelUpdate, SystemTaskTypeChannelTest, SystemTaskTypeLogCleanup, SystemTaskTypeModelUpdate, "missing"})
 			require.NoError(t, err)
+			require.Len(t, latest, 3)
 			assert.Equal(t, "model-latest", latest[SystemTaskTypeModelUpdate].TaskID)
 			assert.Equal(t, "channel-running", latest[SystemTaskTypeChannelTest].TaskID)
 			assert.Equal(t, "log-only-history", latest[SystemTaskTypeLogCleanup].TaskID)
@@ -161,6 +162,26 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 			emptyPending, err := FindEarliestPendingSystemTasks(nil)
 			require.NoError(t, err)
 			assert.Empty(t, emptyPending)
+			boundaryTasks := []SystemTask{
+				{TaskID: "boundary-first", Type: "boundary", Status: SystemTaskStatusPending},
+				{TaskID: "boundary-finished", Type: "boundary", Status: SystemTaskStatusSucceeded},
+				{TaskID: "boundary-second", Type: "boundary", Status: SystemTaskStatusPending},
+				{TaskID: "boundary-latest", Type: "boundary", Status: SystemTaskStatusRunning},
+				{TaskID: "finished-only", Type: "finished", Status: SystemTaskStatusSucceeded},
+			}
+			require.NoError(t, db.Create(&boundaryTasks).Error)
+			latest, err = GetLatestSystemTasks([]string{"boundary"})
+			require.NoError(t, err)
+			require.Len(t, latest, 1)
+			assert.Equal(t, "boundary-latest", latest["boundary"].TaskID)
+			pending, err = FindEarliestPendingSystemTasks([]string{"boundary", "finished", "missing", "boundary"})
+			require.NoError(t, err)
+			require.Len(t, pending, 1)
+			assert.Equal(t, "boundary-first", pending["boundary"].TaskID)
+			pending, err = FindEarliestPendingSystemTasks([]string{"finished"})
+			require.NoError(t, err)
+			assert.Empty(t, pending)
+			require.NoError(t, db.Where("type IN ?", []string{"boundary", "finished"}).Delete(&SystemTask{}).Error)
 			deleted, err = DeleteSystemTaskHistory(SystemTaskFilter{})
 			require.NoError(t, err)
 			assert.Zero(t, deleted, "repeated cleanup preserves the scheduler's latest runs")

@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -388,6 +389,9 @@ func migrateDB() error {
 	if err != nil {
 		return err
 	}
+	if err := migrateLogQueryIndexes(DB); err != nil {
+		return err
+	}
 	if err := InitializeInvoiceOrderCutover(DB); err != nil {
 		return err
 	}
@@ -416,7 +420,48 @@ func migrateLOGDB() error {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return migrateClickHouseLogDB()
 	}
-	return LOG_DB.AutoMigrate(&Log{})
+	if err := LOG_DB.AutoMigrate(&Log{}); err != nil {
+		return err
+	}
+	return migrateLogQueryIndexes(LOG_DB)
+}
+
+// migrateLogQueryIndexes repairs the legacy (id, created_at) definition that
+// AutoMigrate leaves untouched when an index already exists under the same name.
+func migrateLogQueryIndexes(db *gorm.DB) error {
+	indexes, err := db.Migrator().GetIndexes(&Log{})
+	if err != nil {
+		return fmt.Errorf("inspect log query indexes: %w", err)
+	}
+	for _, index := range indexes {
+		if index.Name() != "idx_created_at_id" {
+			continue
+		}
+		columns := index.Columns()
+		if db.Dialector.Name() == "postgres" {
+			// The PostgreSQL driver's GetIndexes reports table column order,
+			// which cannot distinguish the old and corrected index definitions.
+			if err := db.Raw(`SELECT attribute.attname
+FROM pg_catalog.pg_index AS index_meta
+CROSS JOIN LATERAL unnest(index_meta.indkey) WITH ORDINALITY AS key_column(attnum, position)
+JOIN pg_catalog.pg_attribute AS attribute
+  ON attribute.attrelid = index_meta.indrelid AND attribute.attnum = key_column.attnum
+WHERE index_meta.indexrelid = to_regclass(?)
+ORDER BY key_column.position`, index.Name()).Scan(&columns).Error; err != nil {
+				return fmt.Errorf("inspect log time index columns: %w", err)
+			}
+		}
+		if slices.Equal(columns, []string{"created_at", "id"}) {
+			continue
+		}
+		if err := db.Migrator().DropIndex(&Log{}, index.Name()); err != nil {
+			return fmt.Errorf("drop legacy log time index: %w", err)
+		}
+		if err := db.Migrator().CreateIndex(&Log{}, index.Name()); err != nil {
+			return fmt.Errorf("create log time index: %w", err)
+		}
+	}
+	return nil
 }
 
 func migrateClickHouseLogDB() error {
