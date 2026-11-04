@@ -546,3 +546,30 @@ func AdminReverseAgentCommissions(c *gin.Context) {
 	auditAgentAction(c, "commission_reversal", 0)
 	common.ApiSuccess(c, nil)
 }
+
+func AdminGetCommissionBackfills(c *gin.Context) {
+	respondAgentPage[model.AgentCommissionBackfill](c, model.DB.Model(&model.AgentCommissionBackfill{}), "id DESC")
+}
+
+func AdminPreviewCommissionBackfill(c *gin.Context) {
+	preview, err := model.PreviewCommissionBackfill(c.Query("trade_no"), c.GetInt("id"))
+	if err != nil {
+		agentError(c, err)
+		return
+	}
+	common.ApiSuccess(c, preview)
+}
+
+func AdminBackfillCommissions(c *gin.Context) {
+	var request model.CommissionBackfillRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		agentError(c, model.AgentError("请求参数格式无效"))
+		return
+	}
+	if err := model.BackfillOrderCommissions(request, c.GetInt("id")); err != nil {
+		agentError(c, err)
+		return
+	}
+	auditAgentAction(c, "commission_backfill", 0)
+	common.ApiSuccess(c, nil)
+}

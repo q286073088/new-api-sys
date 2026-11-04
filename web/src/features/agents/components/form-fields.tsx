@@ -43,6 +43,7 @@ export function AgentInput<T extends FieldValues>(
     | 'maxLength'
     | 'placeholder'
     | 'step'
+    | 'onChange'
   >
 ) {
   return (
@@ -55,6 +56,10 @@ export function AgentInput<T extends FieldValues>(
           <FormControl>
             <Input
               {...field}
+              onChange={(event) => {
+                field.onChange(event)
+                props.onChange?.(event)
+              }}
               type={props.type}
               inputMode={props.inputMode}
               disabled={props.disabled}

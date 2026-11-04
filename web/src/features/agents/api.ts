@@ -37,6 +37,9 @@ import type {
   AgentWithdrawal,
   BankCard,
   CommissionReversal,
+  CommissionBackfillPreview,
+  CommissionBackfillRequest,
+  BackfillRecord,
   WithdrawalDetail,
 } from './types'
 
@@ -169,3 +172,23 @@ export const transferBalance = (
   verify: FinanceVerification
 ) =>
   financeMutation('POST', '/api/user/agent/balance-transfers', payload, verify)
+
+export const previewCommissionBackfill = (trade_no: string) =>
+  get<CommissionBackfillPreview>('/api/agent/admin/commission-backfills', {
+    trade_no,
+  })
+export const getCommissionBackfillHistory = (params: AgentListParams) =>
+  get<AgentPage<BackfillRecord>>(
+    '/api/agent/admin/commission-backfills/history',
+    params
+  )
+export const backfillCommissions = (
+  payload: CommissionBackfillRequest,
+  verify: FinanceVerification
+) =>
+  financeMutation(
+    'POST',
+    '/api/agent/admin/commission-backfills',
+    payload,
+    verify
+  )

@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -539,4 +540,287 @@ func TestAgentBalanceTransferDatabaseMatrix(t *testing.T) {
 			assert.Error(t, DB.Create(&duplicate).Error, "request uniqueness survives database constraints")
 		})
 	}
+}
+
+func TestCommissionBackfillDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupAgentDatabase(t, dialect)
+			buyer, ids := agentTestTeam(t, 60, []int{3000, 1000})
+			require.NoError(t, DB.Model(&User{}).Where("id = ?", buyer).Updates(map[string]any{"quota": 123456, "email": "buyer@example.test"}).Error)
+			base, paid := 100000, int64(10000)
+			order := TopUp{UserId: buyer, Amount: 100, Money: 100, TradeNo: "backfill-deep-team", PaymentProvider: PaymentProviderEpay, PaymentMethod: "alipay", Status: common.TopUpStatusSuccess, CompleteTime: common.GetTimestamp() - 864000, ReferralBaseQuota: &base, PaymentCurrency: "CNY", PaidAmountCents: &paid}
+			require.NoError(t, DB.Create(&order).Error)
+			original := order
+			// An empty original payment snapshot must not prevent an explicit backfill.
+			originalSnapshot := AgentOrderSnapshot{TopUpID: order.Id, Eligible: true, Currency: "CNY", PaidCents: paid, PathSnapshot: "[]", CreatedAt: order.CompleteTime}
+			require.NoError(t, DB.Create(&originalSnapshot).Error)
+			preview, err := PreviewCommissionBackfill(order.TradeNo, 1)
+			require.NoError(t, err)
+			require.True(t, preview.Eligible, preview.BlockedReason)
+			assert.Equal(t, "order_snapshot", preview.BaseSource)
+			require.Len(t, preview.Path, 12)
+			require.Len(t, preview.ReferralRewards, 2)
+			require.Len(t, preview.AgentCommissions, 2)
+			assert.EqualValues(t, 500, preview.AgentCommissions[0].AmountCents)
+			assert.EqualValues(t, 1500, preview.AgentCommissions[1].AmountCents)
+			assert.EqualValues(t, 500, preview.AgentCommissions[1].ReferralDeductionCents)
+			var count int64
+			require.NoError(t, DB.Model(&ReferralReward{}).Count(&count).Error)
+			assert.Zero(t, count, "preview must not create rewards")
+			request := CommissionBackfillRequest{TradeNo: order.TradeNo, PreviewHash: preview.PreviewHash, Reason: "补发承诺的历史佣金"}
+			start := common.GetTimestamp()
+			results := make(chan error, 2)
+			var wg sync.WaitGroup
+			for range 2 {
+				wg.Go(func() { results <- BackfillOrderCommissions(request, 1) })
+			}
+			wg.Wait()
+			close(results)
+			for result := range results {
+				require.NoError(t, result)
+			}
+			for _, entity := range []any{&AgentCommissionBackfill{}, &AgentOperation{}} {
+				q := DB.Model(entity)
+				if _, ok := entity.(*AgentOperation); ok {
+					q = q.Where("kind = ?", "commission_backfill")
+				}
+				require.NoError(t, q.Count(&count).Error)
+				assert.EqualValues(t, 1, count)
+			}
+			var rewards []ReferralReward
+			require.NoError(t, DB.Where("top_up_id = ?", order.Id).Order("level").Find(&rewards).Error)
+			require.Len(t, rewards, 2)
+			assert.Equal(t, 3000, rewards[0].Quota)
+			assert.Equal(t, 2000, rewards[1].Quota)
+			assert.GreaterOrEqual(t, rewards[0].CreatedAt, start)
+			assert.Equal(t, rewards[0].CreatedAt+3*86400, rewards[0].AvailableAt)
+			var commissions []AgentCommission
+			require.NoError(t, DB.Where("top_up_id = ?", order.Id).Order("user_id").Find(&commissions).Error)
+			require.Len(t, commissions, 2)
+			assert.Equal(t, []int{ids[0], ids[1]}, []int{commissions[0].UserID, commissions[1].UserID})
+			assert.Equal(t, commissions[0].CreatedAt+3*86400, commissions[0].AvailableAt)
+			// New terms and relationships cannot alter the confirmed snapshot.
+			other := User{Username: "backfill-other-branch", AffCode: "backfill-other-branch"}
+			require.NoError(t, DB.Create(&other).Error)
+			require.NoError(t, DB.Transaction(func(tx *gorm.DB) error { return SetUserInviter(tx, buyer, other.Id) }))
+			operation_setting.Price = 2
+			history, err := PreviewCommissionBackfill(order.TradeNo, 1)
+			require.NoError(t, err)
+			require.NotNil(t, history.Backfill)
+			assert.False(t, history.Eligible)
+			assert.Equal(t, "already_backfilled", history.BlockedReason)
+			assert.Equal(t, preview.Path, history.Path)
+			assert.Equal(t, preview.AgentCommissions, history.AgentCommissions)
+			now := max(rewards[0].AvailableAt, commissions[0].AvailableAt)
+			for range 2 {
+				_, err := SettleDueReferralRewards(context.Background(), now)
+				require.NoError(t, err)
+				_, err = SettleDueAgentCommissions(context.Background(), now)
+				require.NoError(t, err)
+			}
+			var account AgentAccount
+			require.NoError(t, DB.First(&account, ids[0]).Error)
+			assert.EqualValues(t, 1500, account.AvailableCents)
+			account = AgentAccount{}
+			require.NoError(t, DB.First(&account, ids[1]).Error)
+			assert.EqualValues(t, 500, account.AvailableCents)
+			for _, reward := range rewards {
+				var user User
+				require.NoError(t, DB.First(&user, reward.UserID).Error)
+				assert.Equal(t, reward.Quota, user.AffQuota)
+			}
+			var buyerAfter User
+			require.NoError(t, DB.First(&buyerAfter, buyer).Error)
+			assert.Equal(t, 123456, buyerAfter.Quota, "backfill must never credit the buyer again")
+			require.NoError(t, DB.First(&order, order.Id).Error)
+			assert.Equal(t, original, order, "all original order fields must remain unchanged")
+			var snapshot AgentOrderSnapshot
+			require.NoError(t, DB.First(&snapshot, order.Id).Error)
+			assert.Equal(t, originalSnapshot, snapshot)
+			require.NoError(t, DB.Model(&EmailNotification{}).Where("user_id = ?", buyer).Count(&count).Error)
+			assert.Zero(t, count, "no second recharge-success email")
+			// Backfilled cash participates in the existing reversal workflow once.
+			require.NoError(t, ReverseAgentCommissions(order.TradeNo, "退款", "refund-legacy", 1))
+			require.NoError(t, ReverseAgentCommissions(order.TradeNo, "退款", "refund-legacy", 1))
+			account = AgentAccount{}
+			require.NoError(t, DB.First(&account, ids[0]).Error)
+			assert.Zero(t, account.AvailableCents)
+			require.NoError(t, DB.Model(&ReferralReward{}).Where("top_up_id = ? AND status = ?", order.Id, ReferralRewardSettled).Count(&count).Error)
+			assert.EqualValues(t, 2, count, "agent reversal leaves ordinary rewards unchanged")
+
+			// A long active-agent snapshot exceeding MySQL TEXT must persist and reload.
+			level := AgentLevel{Name: "backfill-long-chain", RateBPS: 3000, Enabled: true}
+			require.NoError(t, DB.Create(&level).Error)
+			inviter := 0
+			for i := range 200 {
+				ancestor := User{Username: fmt.Sprintf("backfill-long-%d", i), AffCode: fmt.Sprintf("backfill-long-%d", i), InviterId: inviter}
+				require.NoError(t, DB.Create(&ancestor).Error)
+				require.NoError(t, DB.Create(&AgentMember{UserID: ancestor.Id, LevelID: level.ID, Enabled: true}).Error)
+				inviter = ancestor.Id
+			}
+			longBuyer := User{Username: "backfill-long-buyer", AffCode: "backfill-long-buyer", InviterId: inviter}
+			require.NoError(t, DB.Create(&longBuyer).Error)
+			longOrder := TopUp{UserId: longBuyer.Id, TradeNo: "backfill-long-path", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess, PaymentCurrency: "CNY", PaidAmountCents: &paid, ReferralBaseQuota: &base}
+			require.NoError(t, DB.Create(&longOrder).Error)
+			longPreview, err := PreviewCommissionBackfill(longOrder.TradeNo, 1)
+			require.NoError(t, err)
+			require.True(t, longPreview.Eligible)
+			require.Len(t, longPreview.AgentCommissions, 200)
+			require.NoError(t, BackfillOrderCommissions(CommissionBackfillRequest{TradeNo: longOrder.TradeNo, PreviewHash: longPreview.PreviewHash, Reason: "Long team historical rewards"}, 1))
+			longHistory, err := PreviewCommissionBackfill(longOrder.TradeNo, 1)
+			require.NoError(t, err)
+			require.NotNil(t, longHistory.Backfill)
+			assert.Greater(t, len(longHistory.Backfill.Snapshot), 65535)
+			assert.Len(t, longHistory.Path, 200)
+			assert.Equal(t, longPreview.AgentCommissions, longHistory.AgentCommissions)
+			require.NoError(t, DB.Where("top_up_id = ?", longOrder.Id).Find(&commissions).Error)
+			require.Len(t, commissions, 200)
+			for _, commission := range commissions {
+				var frozenPath []agentPathNode
+				require.NoError(t, common.UnmarshalJsonStr(commission.PathSnapshot, &frozenPath))
+				assert.Equal(t, longPreview.Path, frozenPath)
+			}
+		})
+	}
+}
+
+func TestCommissionBackfillLegacyUpgrade(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupReferralDatabase(t, dialect, true)
+			oldAgent := setting.GetAgentSetting()
+			t.Cleanup(func() { require.NoError(t, setting.UpdateAgentSetting(common.GetJsonString(oldAgent))) })
+			require.NoError(t, setting.UpdateAgentSetting(`{"enabled":true,"delay_days":0,"minimum_withdrawal_cents":10000,"withdrawal_fee_bps":0}`))
+			require.NoError(t, setting.UpdateReferralSetting(`{"enabled":true,"level1_percent":3,"level2_percent":2,"delay_days":0}`))
+			referralUsers(t)
+			require.NoError(t, DB.Model(&User{}).Where("id = ?", 3).Updates(map[string]any{"inviter_id": 0, "quota": 765432}).Error)
+			legacy := releasedReferralTopUp{UserId: 3, Amount: 999, Money: 100, TradeNo: "backfill-legacy", PaymentMethod: "alipay", Status: common.TopUpStatusSuccess, CompleteTime: 100}
+			require.NoError(t, DB.Create(&legacy).Error)
+			for range 2 {
+				require.NoError(t, migrateDB())
+			}
+			operation_setting.Price = 2
+			operation_setting.GetPaymentSetting().AmountDiscount = map[int]float64{100: 0.5}
+			for i, rate := range []int{3000, 1000} {
+				level := AgentLevel{Name: fmt.Sprintf("backfill-level-%d", i), RateBPS: rate, Enabled: true}
+				require.NoError(t, SaveAgentLevel(&level, 1))
+				require.NoError(t, SaveAgentMember(&AgentMember{UserID: i + 1, LevelID: level.ID, Enabled: true}, 1))
+			}
+			before, err := PreviewCommissionBackfill(legacy.TradeNo, 1)
+			require.NoError(t, err)
+			assert.Equal(t, "no_rewards", before.BlockedReason)
+			require.NoError(t, DB.Transaction(func(tx *gorm.DB) error { return SetUserInviter(tx, 3, 2) }))
+			preview, err := PreviewCommissionBackfill(legacy.TradeNo, 1)
+			require.NoError(t, err)
+			require.True(t, preview.Eligible, preview.BlockedReason)
+			assert.Equal(t, "legacy_epay", preview.PaidSource)
+			assert.Equal(t, "current_base_price", preview.BaseSource)
+			assert.Equal(t, "2", preview.BasePrice)
+			assert.Equal(t, 50000, preview.BaseQuota, "derive from actual Money and today's base price without discounts")
+			assert.Equal(t, 1500, preview.ReferralRewards[0].Quota)
+			assert.Equal(t, 1000, preview.ReferralRewards[1].Quota)
+			assert.EqualValues(t, 500, preview.AgentCommissions[0].AmountCents)
+			assert.EqualValues(t, 1500, preview.AgentCommissions[1].AmountCents)
+			request := CommissionBackfillRequest{TradeNo: legacy.TradeNo, PreviewHash: preview.PreviewHash, Reason: "历史订单补发"}
+			require.NoError(t, BackfillOrderCommissions(request, 1))
+			var buyer, parent, root User
+			require.NoError(t, DB.First(&buyer, 3).Error)
+			require.NoError(t, DB.First(&parent, 2).Error)
+			require.NoError(t, DB.First(&root, 1).Error)
+			assert.Equal(t, 765432, buyer.Quota)
+			assert.Equal(t, 1500, parent.AffQuota)
+			assert.Equal(t, 1100, root.AffQuota)
+			var order TopUp
+			require.NoError(t, DB.First(&order, legacy.Id).Error)
+			assert.Nil(t, order.ReferralBaseQuota, "reconstruction is stored only in the backfill, not as a historical receipt")
+			assert.Nil(t, order.PaidAmountCents)
+			for range 2 {
+				require.NoError(t, migrateDB())
+			}
+			recorder := &migrationSQLRecorder{}
+			require.NoError(t, DB.Session(&gorm.Session{Logger: recorder}).AutoMigrate(&AgentCommissionBackfill{}))
+			assert.Empty(t, recorder.schemaMutations(), "restarts must not repeat backfill DDL")
+			duplicate := AgentCommissionBackfill{TopUpID: order.Id, TradeNo: order.TradeNo}
+			assert.Error(t, DB.Create(&duplicate).Error, "order-level uniqueness survives restart")
+			var count int64
+			require.NoError(t, DB.Model(&AgentCommissionBackfill{}).Count(&count).Error)
+			assert.EqualValues(t, 1, count)
+			require.NoError(t, BackfillOrderCommissions(request, 1))
+		})
+	}
+}
+
+func TestCommissionBackfillEligibilityAndStalePreview(t *testing.T) {
+	setupAgentDatabase(t, "sqlite")
+	buyer, ids := agentTestTeam(t, 61, []int{3000})
+	base, paid := 100000, int64(10000)
+	for i, tc := range []struct {
+		name    string
+		change  func(*TopUp)
+		prepare func(TopUp)
+		blocked string
+	}{
+		{name: "pending", change: func(o *TopUp) { o.Status = common.TopUpStatusPending }, blocked: "order_not_success"},
+		{name: "gift", change: func(o *TopUp) { o.IsGift = true }, blocked: "gift"},
+		{name: "balance", change: func(o *TopUp) { o.PaymentProvider = PaymentProviderBalance }, blocked: "balance_transfer"},
+		{name: "foreign", change: func(o *TopUp) { o.PaymentCurrency = "USD" }, blocked: "unverified_cny_payment"},
+		{name: "unverified", change: func(o *TopUp) { o.PaymentProvider = PaymentProviderCreem; o.PaidAmountCents = nil }, blocked: "unverified_cny_payment"},
+		{name: "explicit-zero", change: func(o *TopUp) { v := int64(0); o.PaidAmountCents = &v }, blocked: "unverified_cny_payment"},
+		{name: "zero-base", change: func(o *TopUp) { v := 0; o.ReferralBaseQuota = &v }, blocked: "invalid_base"},
+		{name: "subscription", prepare: func(o TopUp) {
+			require.NoError(t, DB.Create(&SubscriptionOrder{TradeNo: o.TradeNo, UserId: buyer}).Error)
+		}, blocked: "subscription"},
+		{name: "cancelled-referral", prepare: func(o TopUp) {
+			require.NoError(t, DB.Create(&ReferralReward{TopUpID: o.Id, UserID: ids[0], Level: 1, Status: ReferralRewardCancelled}).Error)
+		}, blocked: "already_rewarded"},
+		{name: "zero-agent", prepare: func(o TopUp) {
+			require.NoError(t, DB.Create(&AgentCommission{TopUpID: o.Id, UserID: ids[0], Status: "reversed"}).Error)
+		}, blocked: "already_rewarded"},
+		{name: "reversal", prepare: func(o TopUp) { require.NoError(t, DB.Create(&AgentCommissionReversal{TopUpID: o.Id}).Error) }, blocked: "already_reversed"},
+		{name: "unverified-modern-epay", change: func(o *TopUp) { o.PaymentCurrency = ""; o.PaidAmountCents = nil }, prepare: func(o TopUp) {
+			require.NoError(t, DB.Create(&AgentOrderSnapshot{TopUpID: o.Id, Reason: "unverified_paid_amount"}).Error)
+		}, blocked: "unverified_cny_payment"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := TopUp{UserId: buyer, Amount: 100, Money: 100, TradeNo: fmt.Sprintf("backfill-blocked-%d", i), PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess, CompleteTime: 100, ReferralBaseQuota: &base, PaymentCurrency: "CNY", PaidAmountCents: &paid}
+			if tc.change != nil {
+				tc.change(&o)
+			}
+			require.NoError(t, DB.Create(&o).Error)
+			if tc.prepare != nil {
+				tc.prepare(o)
+			}
+			p, err := PreviewCommissionBackfill(o.TradeNo, 1)
+			require.NoError(t, err)
+			assert.False(t, p.Eligible)
+			assert.Equal(t, tc.blocked, p.BlockedReason)
+			assert.Empty(t, p.PreviewHash)
+			assert.Error(t, BackfillOrderCommissions(CommissionBackfillRequest{TradeNo: o.TradeNo, PreviewHash: strings.Repeat("a", 64), Reason: "blocked"}, 1))
+		})
+	}
+	order := TopUp{UserId: buyer, TradeNo: "backfill-stale", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess, CompleteTime: 100, ReferralBaseQuota: &base, PaymentCurrency: "CNY", PaidAmountCents: &paid}
+	require.NoError(t, DB.Create(&order).Error)
+	p, err := PreviewCommissionBackfill(order.TradeNo, 1)
+	require.NoError(t, err)
+	require.True(t, p.Eligible)
+	request := CommissionBackfillRequest{TradeNo: order.TradeNo, PreviewHash: p.PreviewHash, Reason: "stale check"}
+	assert.Error(t, BackfillOrderCommissions(request, 2), "preview is actor-bound")
+	require.NoError(t, setting.UpdateReferralSetting(`{"enabled":false,"level1_percent":3,"level2_percent":2,"delay_days":3}`))
+	assert.Error(t, BackfillOrderCommissions(request, 1), "configuration changes invalidate preview")
+	p, err = PreviewCommissionBackfill(order.TradeNo, 1)
+	require.NoError(t, err)
+	assert.Empty(t, p.ReferralRewards)
+	assert.EqualValues(t, 3000, p.AgentCommissions[0].AmountCents)
+	request.PreviewHash = p.PreviewHash
+	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error { return SetUserInviter(tx, buyer, ids[0]) }))
+	assert.Error(t, BackfillOrderCommissions(request, 1), "relationship changes invalidate preview")
+	p, err = PreviewCommissionBackfill(order.TradeNo, 1)
+	require.NoError(t, err)
+	operation_setting.GetPaymentSetting().ComplianceConfirmed = false
+	request.PreviewHash = p.PreviewHash
+	assert.Error(t, BackfillOrderCommissions(request, 1), "payment compliance remains enforced")
+	var count int64
+	require.NoError(t, DB.Model(&AgentCommissionBackfill{}).Count(&count).Error)
+	assert.Zero(t, count)
 }

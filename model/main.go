@@ -360,7 +360,7 @@ func migrateDB() error {
 		&OfficialPaymentConfigVersion{},
 		&OfficialPaymentOrder{},
 		&ReferralReward{},
-		&AgentLevel{}, &AgentMember{}, &AgentAccount{}, &AgentLedger{}, &AgentCommission{}, &AgentOrderSnapshot{}, &AgentBankCard{}, &AgentWithdrawal{}, &AgentBalanceTransfer{}, &AgentCommissionReversal{}, &AgentOperation{},
+		&AgentLevel{}, &AgentMember{}, &AgentAccount{}, &AgentLedger{}, &AgentCommission{}, &AgentOrderSnapshot{}, &AgentBankCard{}, &AgentWithdrawal{}, &AgentBalanceTransfer{}, &AgentCommissionReversal{}, &AgentCommissionBackfill{}, &AgentOperation{},
 		&QuotaData{},
 		&Task{},
 		&TaskPlugin{},

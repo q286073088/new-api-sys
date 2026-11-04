@@ -24,6 +24,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -1057,4 +1058,96 @@ func TestAgentFinanceSettingsRequiresBoundProof(t *testing.T) {
 	assert.Equal(t, 4, setting.GetAgentSetting().DelayDays)
 	assert.Equal(t, 200, setting.GetAgentSetting().WithdrawalFeeBPS)
 	assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "PUT", path, body, token, proof).Code)
+}
+
+func TestCommissionBackfillRequiresPermissionAndBoundSessionProof(t *testing.T) {
+	for _, allowed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("permission_%t", allowed), func(t *testing.T) {
+			operator, _ := setupSecurityEnrollmentTest(t)
+			require.NoError(t, model.DB.AutoMigrate(&model.TopUp{}, &model.SubscriptionOrder{}, &model.ReferralReward{}, &model.AgentLevel{}, &model.AgentMember{}, &model.AgentCommission{}, &model.AgentOrderSnapshot{}, &model.AgentCommissionReversal{}, &model.AgentCommissionBackfill{}, &model.AgentOperation{}))
+			permissions := authz.PermissionsMap{"agent": {"read": true, "write": true}, "agent_reversal": {"write": true}}
+			if allowed {
+				permissions = authz.PermissionsMap{"commission_backfill": {"write": true}}
+			}
+			grantControllerRole(t, operator.Id, permissions)
+			bundle, err := service.CreateLoginSession(operator.Id, "password", "127.0.0.1", "commission-backfill-test")
+			require.NoError(t, err)
+			identity, err := service.ParseAccessToken(bundle.AccessToken)
+			require.NoError(t, err)
+			previousReferral, previousAgent := setting.GetReferralSetting(), setting.GetAgentSetting()
+			previousPayment := *operation_setting.GetPaymentSetting()
+			t.Cleanup(func() {
+				require.NoError(t, setting.UpdateReferralSetting(common.GetJsonString(previousReferral)))
+				require.NoError(t, setting.UpdateAgentSetting(common.GetJsonString(previousAgent)))
+				*operation_setting.GetPaymentSetting() = previousPayment
+			})
+			operation_setting.GetPaymentSetting().ComplianceConfirmed = true
+			operation_setting.GetPaymentSetting().ComplianceTermsVersion = operation_setting.CurrentComplianceTermsVersion
+			require.NoError(t, setting.UpdateReferralSetting(`{"enabled":true,"level1_percent":3,"level2_percent":2,"delay_days":3}`))
+			require.NoError(t, setting.UpdateAgentSetting(`{"enabled":true,"delay_days":3,"minimum_withdrawal_cents":10000,"withdrawal_fee_bps":0}`))
+			buyer := model.User{Username: "backfill-buyer", AffCode: "backfill-buyer", InviterId: operator.Id, Quota: 765432}
+			require.NoError(t, model.DB.Create(&buyer).Error)
+			level := model.AgentLevel{Name: "backfill-agent", RateBPS: 3000, Enabled: true}
+			require.NoError(t, model.DB.Create(&level).Error)
+			require.NoError(t, model.DB.Create(&model.AgentMember{UserID: operator.Id, LevelID: level.ID, Enabled: true}).Error)
+			base, paid := 100000, int64(10000)
+			order := model.TopUp{UserId: buyer.Id, TradeNo: "commission-backfill-authz", PaymentProvider: model.PaymentProviderEpay, Status: common.TopUpStatusSuccess, CompleteTime: 100, PaymentCurrency: "CNY", PaidAmountCents: &paid, ReferralBaseQuota: &base}
+			require.NoError(t, model.DB.Create(&order).Error)
+			const path = "/api/agent/admin/commission-backfills"
+			router := gin.New()
+			group := router.Group("/api/agent/admin", middleware.AdminAuth(), middleware.DisableCache(), AgentSessionOnly)
+			group.GET("/commission-backfills", middleware.RequirePermission(authz.CommissionBackfillWrite), AdminPreviewCommissionBackfill)
+			group.GET("/commission-backfills/history", middleware.RequirePermission(authz.CommissionBackfillWrite), AdminGetCommissionBackfills)
+			group.POST("/commission-backfills", middleware.RequirePermission(authz.CommissionBackfillWrite), AdminBackfillCommissions)
+			response := authorizationTestRequest(router, "GET", path+"?trade_no="+order.TradeNo, "", bundle.AccessToken, "")
+			previewHash := strings.Repeat("a", 64)
+			if allowed {
+				require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+				var result struct {
+					Data model.CommissionBackfillPreview `json:"data"`
+				}
+				require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+				require.True(t, result.Data.Eligible)
+				previewHash = result.Data.PreviewHash
+			} else {
+				assert.Equal(t, http.StatusForbidden, response.Code)
+				assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "GET", path+"/history", "", bundle.AccessToken, "").Code)
+			}
+			body := common.GetJsonString(model.CommissionBackfillRequest{TradeNo: order.TradeNo, PreviewHash: previewHash, Reason: "Missed historical rewards"})
+			hash := sha256.Sum256([]byte(body))
+			context, err := common.Marshal(service.AgentFinanceContext{Method: "POST", Path: path, BodyHash: hex.EncodeToString(hash[:])})
+			require.NoError(t, err)
+			operation := service.VerificationOperation{Scope: service.VerificationScopeAgentFinance, Context: context}
+			proof := issueSecurityEnrollmentProof(t, identity, operation, "password")
+			assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "POST", path, body, bundle.AccessToken, "").Code)
+			assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "POST", path, body+" ", bundle.AccessToken, proof).Code)
+			response = authorizationTestRequest(router, "POST", path, body, bundle.AccessToken, proof)
+			if !allowed {
+				assert.Equal(t, http.StatusForbidden, response.Code)
+				var count int64
+				require.NoError(t, model.DB.Model(&model.AgentCommissionBackfill{}).Count(&count).Error)
+				assert.Zero(t, count)
+				return
+			}
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "POST", path, body, bundle.AccessToken, proof).Code, "verification proof is single use")
+			proof = issueSecurityEnrollmentProof(t, identity, operation, "password")
+			assert.Equal(t, http.StatusOK, authorizationTestRequest(router, "POST", path, body, bundle.AccessToken, proof).Code, "a verified retry is idempotent")
+			response = authorizationTestRequest(router, "GET", path+"/history", "", bundle.AccessToken, "")
+			require.Equal(t, http.StatusOK, response.Code)
+			var history struct {
+				Data struct {
+					Items []model.AgentCommissionBackfill `json:"items"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &history))
+			require.Len(t, history.Data.Items, 1)
+			assert.NotContains(t, response.Body.String(), "preview_hash")
+			assert.NotContains(t, response.Body.String(), "snapshot")
+			require.NoError(t, model.DB.First(&buyer, buyer.Id).Error)
+			assert.Equal(t, 765432, buyer.Quota, "the paying user must never be credited again")
+			require.NoError(t, model.UpdateUserAccessToken(operator.Id, "commission-backfill-pat"))
+			assert.Equal(t, http.StatusUnauthorized, authorizationTestRequest(router, "GET", path+"/history", "", "commission-backfill-pat", "").Code)
+		})
+	}
 }
