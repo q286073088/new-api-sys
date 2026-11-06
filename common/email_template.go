@@ -38,16 +38,9 @@ func RenderEmailHTML(subject, content string) string {
 	OptionMapRWMutex.RLock()
 	contactQQ := strings.TrimSpace(OptionMap["CustomerServiceQQ"])
 	siteAddress := strings.TrimSpace(OptionMap["ServerAddress"])
-	logoURL := strings.TrimSpace(OptionMap["Logo"])
 	OptionMapRWMutex.RUnlock()
 	if strings.ContainsAny(siteAddress, "\r\n") {
 		siteAddress = ""
-	}
-	if strings.HasPrefix(logoURL, "/") && siteAddress != "" {
-		logoURL = strings.TrimRight(siteAddress, "/") + logoURL
-	}
-	if logoURL != "" && !strings.HasPrefix(logoURL, "https://") && !strings.HasPrefix(logoURL, "http://") && !strings.HasPrefix(logoURL, "data:image/") {
-		logoURL = ""
 	}
 
 	chinese := strings.ContainsFunc(subject+bodyHTML, func(r rune) bool {
@@ -93,12 +86,7 @@ func RenderEmailHTML(subject, content string) string {
 	page.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;"><tr><td align="center">`)
 	page.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;border-collapse:separate;background:#ffffff;border:1px solid #e5e9f0;border-radius:12px;">`)
 	page.WriteString(`<tr><td style="background:#123c68;padding:26px 32px 24px;border-radius:12px 12px 0 0;">`)
-	if logoURL != "" {
-		page.WriteString(`<img src="` + html.EscapeString(logoURL) + `" alt="` + html.EscapeString(name) + `" height="28" style="display:block;height:28px;max-width:180px;border:0;outline:none;">`)
-		page.WriteString(`<div style="margin-top:14px;font-size:11px;line-height:1.4;letter-spacing:.18em;text-transform:uppercase;color:#9fbde0;">`)
-	} else {
-		page.WriteString(`<div style="font-size:11px;line-height:1.4;letter-spacing:.18em;text-transform:uppercase;color:#9fbde0;">`)
-	}
+	page.WriteString(`<div style="font-size:11px;line-height:1.4;letter-spacing:.18em;text-transform:uppercase;color:#9fbde0;">`)
 	page.WriteString(html.EscapeString(name))
 	page.WriteString(`</div><div style="margin-top:10px;font-size:23px;line-height:1.35;font-weight:600;color:#ffffff;">`)
 	page.WriteString(html.EscapeString(subject))
