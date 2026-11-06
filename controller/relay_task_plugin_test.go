@@ -646,6 +646,22 @@ func TestAcceptedSubmitStreamNeverRetries(t *testing.T) {
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "task_accepted", Source: "system"}, decideTaskRetry(c, &dto.TaskError{StatusCode: 502, LocalError: true, NoRetry: true}, 3))
 }
 
+// A local task rejection keeps its own error code and local source in the
+// policy log. It must not be reported as an upstream channel failure.
+func TestLocalTaskErrorKeepsLocalPolicySource(t *testing.T) {
+	c := taskSubmissionTestContext()
+	taskErr := &dto.TaskError{Code: "insufficient_user_quota", Message: "billing", StatusCode: http.StatusForbidden, LocalError: true}
+	apiErr := taskSubmissionAPIError(taskErr)
+	decision := decideTaskRetry(c, taskErr, 2)
+	service.RecordPolicyFailure(c, 7, apiErr, decision)
+
+	events := service.RequestPolicy(c).Events()
+	require.NotEmpty(t, events)
+	assert.Equal(t, "insufficient_user_quota", events[0].ErrorCode)
+	assert.Equal(t, "local", events[0].ErrorSource)
+	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "local_rejection", Source: "system"}, decision)
+}
+
 // Local task rejections carry a message but no cause; the response and the
 // decision record must still be produced.
 func TestRespondTaskSubmissionErrorWithoutCause(t *testing.T) {

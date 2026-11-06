@@ -149,6 +149,18 @@ func TestRelayErrorHandlerKeepsInvalidJSONBodyInDebugLog(t *testing.T) {
 	require.Contains(t, logBuffer.String(), body)
 }
 
+// Task local failures must stay local so they are not recorded or retried as
+// channel errors. Pre-consume happens before any upstream request is sent.
+func TestTaskErrorFromAPIErrorMarksPreConsumeAsLocal(t *testing.T) {
+	apiErr := types.NewErrorWithStatusCode(fmt.Errorf("pre-consume failed"), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+	taskErr := TaskErrorFromAPIError(apiErr)
+	require.NotNil(t, taskErr)
+	require.True(t, taskErr.LocalError)
+	require.Equal(t, string(types.ErrorCodeInsufficientUserQuota), taskErr.Code)
+	require.Equal(t, http.StatusForbidden, taskErr.StatusCode)
+	require.Nil(t, TaskErrorFromAPIError(nil))
+}
+
 func withDebugEnabled(t *testing.T, enabled bool) {
 	t.Helper()
 
