@@ -18,6 +18,7 @@ import (
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -48,6 +49,63 @@ func TestTaskSubmissionRespectsModelRetryLimit(t *testing.T) {
 		})
 		require.NotNil(t, err)
 		assert.Equal(t, limit+1, attempts)
+	}
+}
+
+func TestTaskSubmissionPreservesPreConsumeRetryPolicy(t *testing.T) {
+	oldConfig, oldRetry, oldLog := operation_setting.ModelRetryTimesJSON(), common.RetryTimes, constant.ErrorLogEnabled
+	t.Cleanup(func() {
+		require.NoError(t, operation_setting.UpdateModelRetryTimes(oldConfig))
+		common.RetryTimes, constant.ErrorLogEnabled = oldRetry, oldLog
+	})
+	require.NoError(t, operation_setting.UpdateModelRetryTimes("{}"))
+	common.RetryTimes, constant.ErrorLogEnabled = 3, false
+
+	for _, tc := range []struct {
+		name         string
+		code         relaytypes.ErrorCode
+		status       int
+		skipRetry    bool
+		wantAttempts int
+		wantReason   string
+	}{
+		{"insufficient wallet quota", relaytypes.ErrorCodeInsufficientUserQuota, http.StatusForbidden, true, 1, "non_retryable_error"},
+		{"insufficient token quota", relaytypes.ErrorCodePreConsumeTokenQuotaFailed, http.StatusForbidden, true, 1, "non_retryable_error"},
+		{"billing storage failure", relaytypes.ErrorCodeUpdateDataError, http.StatusInternalServerError, true, 1, "non_retryable_error"},
+		{"billing temporarily unavailable", service.BillingTemporarilyUnavailable, http.StatusServiceUnavailable, true, 1, "non_retryable_error"},
+		{"retryable local failure", relaytypes.ErrorCodeUpdateDataError, http.StatusServiceUnavailable, false, 4, "attempt_budget_exhausted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			apiErr := relaytypes.NewErrorWithStatusCode(errors.New("pre-consume failed"), tc.code, tc.status)
+			if tc.skipRetry {
+				relaytypes.ErrOptionWithSkipRetry()(apiErr)
+			}
+			taskErr := service.TaskErrorFromAPIError(apiErr)
+			c := taskSubmissionTestContext()
+			attempts := 0
+			outcome, returnedErr := executeTaskSubmissionWith(c, taskSubmissionRelayInfo(nil), func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+				attempts++
+				return nil, taskErr
+			})
+
+			assert.Nil(t, outcome)
+			require.Same(t, taskErr, returnedErr)
+			assert.Equal(t, tc.wantAttempts, attempts)
+			assert.True(t, taskErr.LocalError)
+			assert.False(t, taskErr.NoRetry, "a billing rejection does not mean upstream accepted the task")
+			assert.Equal(t, string(tc.code), taskErr.Code)
+			assert.Equal(t, tc.status, taskErr.StatusCode)
+			assert.Equal(t, apiErr.Err.Error(), taskErr.Message)
+			assert.Same(t, apiErr.Err, taskErr.Error)
+			assert.Equal(t, tc.skipRetry, relaytypes.IsSkipRetryError(taskSubmissionAPIError(taskErr)))
+			events := service.RequestPolicy(c).Events()
+			require.NotEmpty(t, events)
+			last := events[len(events)-1]
+			assert.Equal(t, "stop", last.Decision.Action)
+			assert.Equal(t, tc.wantReason, last.Decision.Reason)
+			assert.Equal(t, "local", last.ErrorSource)
+			assert.Equal(t, "unchanged", last.Health)
+		})
 	}
 }
 

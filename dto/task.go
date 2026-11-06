@@ -5,6 +5,8 @@ import (
 )
 
 type TaskError struct {
+	// SkipRetry preserves the originating error's retry policy.
+	SkipRetry bool `json:"-"`
 	// NoRetry prevents duplicate upstream work after a response has been accepted.
 	NoRetry    bool   `json:"-"`
 	Code       string `json:"code"`
