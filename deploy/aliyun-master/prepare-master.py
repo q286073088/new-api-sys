@@ -178,7 +178,7 @@ def recover_master_configuration(container, workdir, source_compose=None, source
 
 
 def prepare_master(bundle, container_name, source_compose=None, source_env=None,
-                   node_name="aliyun-master-180"):
+                   node_name=None):
     release = json.loads((bundle / "release.json").read_text(encoding="utf-8-sig"))
     snapshot = bundle / "server-backup" / (datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8])
 
@@ -212,6 +212,8 @@ def prepare_master(bundle, container_name, source_compose=None, source_env=None,
     else:
         configuration = json.loads(docker(*base, "config", "--format", "json"))
     runtime_env = dict(item.split("=", 1) for item in container["Config"]["Env"])
+    if node_name is None:
+        node_name = runtime_env.get("NODE_NAME")
     configured_env = configuration["services"][service].get("environment", {})
     for key in ("SQL_DSN", "LOG_SQL_DSN", "REDIS_CONN_STRING", "SESSION_SECRET", "CRYPTO_SECRET", "NODE_TYPE"):
         # `compose config` escapes literal dollars so its output can be reused
@@ -263,8 +265,11 @@ def prepare_master(bundle, container_name, source_compose=None, source_env=None,
 
     upgrade = {"services": {service: {
         "image": image["Id"], "pull_policy": "never",
-        "environment": {"NODE_TYPE": "master", "NODE_NAME": node_name,
-                        "VERSION": release["Version"]}
+        "environment": {
+            "NODE_TYPE": "master",
+            **({"NODE_NAME": node_name} if node_name else {}),
+            "VERSION": release["Version"],
+        }
     }}}
     rollback = {"services": {service: {"image": container["Image"], "pull_policy": "never"}}}
     upgrade_configuration = None
@@ -294,6 +299,7 @@ def prepare_master(bundle, container_name, source_compose=None, source_env=None,
     save_deployment(bundle, state)
     print("Prepared existing master:", container_name, flush=True)
     print("Compose project/service:", project, "/", service)
+    print("Node name:", node_name or "(automatic hostname)", flush=True)
     print("Expected release version:", release["Version"])
     return state
 
@@ -469,8 +475,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("container", nargs="?", default="new-api-new-api-1")
     parser.add_argument("--mysql-container", default="new-api-mysql-1")
-    parser.add_argument("--node-name", default="aliyun-master-180",
-                        help="Stable NODE_NAME written by every upgrade (default: aliyun-master-180).")
+    parser.add_argument("--node-name", default=argparse.SUPPRESS,
+                        help="Stable NODE_NAME for this master. Existing values are preserved when omitted.")
     parser.add_argument("--compose-file", action="append", dest="source_compose", help="Original Compose input for recovery; repeat for overlays. Must match the running master.")
     parser.add_argument("--backup", action="store_true",
                         help="Dump MySQL and copy /data before replacing the image. Off by default; the previous image is always saved.")
@@ -495,10 +501,16 @@ def main():
         release = json.loads((bundle / "release.json").read_text(encoding="utf-8-sig"))
         if state["container"] != args.container or state.get("release_image", state["image"]) != release["ImageID"]:
             raise RuntimeError("The saved deployment belongs to a different container or image.")
+        requested_node_name = getattr(args, "node_name", None)
+        if requested_node_name is not None:
+            prepared = json.loads(Path(state["upgrade"]).read_text(encoding="utf-8"))
+            environment = prepared["services"][state["service"]].get("environment") or {}
+            if environment.get("NODE_NAME") != requested_node_name:
+                raise RuntimeError("This release is already prepared with a different NODE_NAME. Use a new release directory.")
     else:
         if args.action not in ("prepare", "upgrade"):
             raise RuntimeError("No deployment has been prepared. Run bash manage.sh upgrade or prepare first.")
-        state = prepare_master(bundle, args.container, args.source_compose, args.source_env, args.node_name)
+        state = prepare_master(bundle, args.container, args.source_compose, args.source_env, getattr(args, "node_name", None))
     if args.action == "prepare":
         print("Preparation complete. No application was restarted.")
     elif args.action == "upgrade":

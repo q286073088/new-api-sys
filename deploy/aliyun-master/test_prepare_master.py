@@ -25,7 +25,8 @@ DUMP = b"-- MySQL dump\nCREATE DATABASE `new-api`;\n-- Dump completed on 2026-09
 class ImageIdentityTests(unittest.TestCase):
     @contextlib.contextmanager
     def release_fixture(self, unrelated_config=False, image_index=False, missing_environment=False,
-                        missing_release=False, recovery_drift=None, no_dependencies=False, role_management=None):
+                        missing_release=False, recovery_drift=None, no_dependencies=False, role_management=None,
+                        node_name=None):
         with tempfile.TemporaryDirectory(prefix="new-api-image-test-") as directory:
             root = Path(directory)
             bundle = root / "bundle"
@@ -61,6 +62,8 @@ class ImageIdentityTests(unittest.TestCase):
                            "VERSION": "previous-version", "USER_PREFERENCE": "keep"}
             if role_management is not None:
                 environment["AUTHZ_ROLE_MANAGEMENT_ENABLED"] = role_management
+            if node_name is not None:
+                environment["NODE_NAME"] = node_name
             configuration = {"services": {"new-api": {"image": "sha256:old", "environment": environment,
                 "networks": {"default": None}, "volumes": [{"type": "volume", "source": "data", "target": "/data"}]}},
                 "networks": {"default": {"name": "fixture_default"}}, "volumes": {"data": {"name": "fixture_data"}}}
@@ -152,11 +155,23 @@ class ImageIdentityTests(unittest.TestCase):
                 expected = json.loads(json.dumps(before))
                 application = expected["services"]["new-api"]
                 application.update({"image": image["Id"], "pull_policy": "never"})
-                application["environment"].update({"NODE_TYPE": "master", "NODE_NAME": "aliyun-master-180", "VERSION": release["Version"]})
+                application["environment"].update({"NODE_TYPE": "master", "VERSION": release["Version"]})
                 self.assertEqual(after, expected)
                 self.assertEqual(before["services"]["new-api"]["environment"].get("AUTHZ_ROLE_MANAGEMENT_ENABLED"), previous)
                 rollback = json.loads(Path(state["rollback"]).read_text(encoding="utf-8"))
                 self.assertNotIn("environment", rollback["services"]["new-api"])
+
+    def test_master_preserves_its_node_name_and_accepts_an_explicit_override(self):
+        for current, requested, expected in (
+            ("new-api-master", None, "new-api-master"),
+            ("aliyun-master-180", None, "aliyun-master-180"),
+            ("new-api-master", "new-api-master", "new-api-master"),
+        ):
+            with self.subTest(current=current, requested=requested), self.release_fixture(node_name=current) as (bundle, _, _):
+                state = deployment.prepare_master(bundle, "fixture-master", node_name=requested)
+                after = json.loads((Path(state["snapshot"]) / "compose.resolved.upgrade.json").read_text(encoding="utf-8"))
+                self.assertEqual(after["services"]["new-api"]["environment"]["NODE_NAME"], expected)
+                self.assertEqual(after["services"]["new-api"]["environment"]["NODE_TYPE"], "master")
 
     def test_classic_config_id_still_works(self):
         with self.release_fixture() as (bundle, release, image):
