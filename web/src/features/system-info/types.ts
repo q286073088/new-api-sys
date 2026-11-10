@@ -115,6 +115,36 @@ export type ChannelLatencyRunResult = {
   threshold_seconds: number
   consecutive_threshold: number
   channels: ChannelLatencyChannel[] | null
+  error_channels?: {
+    channel_id: number
+    channel_name: string
+    consecutive: number
+    threshold: number
+    threshold_reached: boolean
+  }[]
+  auto_disabled_channels?: {
+    channel_id: number
+    channel_name: string
+    consecutive: number
+    attempted: boolean
+    succeeded: boolean
+    reason?: string
+  }[]
+  high_spend_users?: {
+    user_id: number
+    username: string
+    amount: string
+    threshold: string
+    currency: string
+    currency_symbol: string
+  }[]
+  total_channels?: number
+  total_error_channels?: number
+  total_disable_results?: number
+  total_high_spend_users?: number
+  result_limit?: number
+  truncated?: boolean
+  monitor_warning?: string
   alerted_count: number
   notification: 'none' | 'sent' | 'skipped' | 'failed'
   notification_error?: string

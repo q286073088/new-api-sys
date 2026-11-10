@@ -30,12 +30,14 @@ import {
 } from '@/components/data-table'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { listSystemTasks } from '@/features/system-settings/api'
 import type { SystemTask } from '@/features/system-settings/types'
 import { toIntlLocale } from '@/i18n/languages'
+import { formatLocalCurrencyAmount } from '@/lib/currency'
 import {
   formatNumber,
   formatTimestampRelative,
@@ -44,6 +46,7 @@ import {
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
+import { CHANNEL_ALERT_SPEND_USER_DISPLAY_LIMIT } from '../constants'
 import type { ChannelLatencyChannel, ChannelLatencyRunResult } from '../types'
 
 type RunRow = SystemTask<
@@ -85,6 +88,58 @@ function channelState(
   return { label: t('Normal'), variant: 'secondary' }
 }
 
+function channelAlertReasonText(
+  t: (key: string) => string,
+  reason: string
+): string {
+  switch (reason) {
+    case 'channel_names_unavailable':
+      return t('Channel names could not be loaded.')
+    case 'channel_error_samples_incomplete':
+      return t(
+        'Channel error samples are incomplete; automatic disabling was skipped.'
+      )
+    case 'user_spend_query_failed':
+      return t('The user spend query failed.')
+    case 'task_lease_unavailable':
+      return t(
+        'The monitor task could not verify its lease; automatic disabling was skipped.'
+      )
+    case 'task_cancelled':
+      return t('The monitor task was cancelled before automatic disabling.')
+    case 'notification_config_unavailable':
+      return t('Notification settings could not be loaded.')
+    case 'monitor_error':
+      return t(
+        'Monitor state could not be read; automatic disabling was skipped.'
+      )
+    case 'auto_disable_not_enabled':
+      return t('Global auto-disable or channel AutoBan is off.')
+    case 'mixed_keys':
+      return t(
+        'Errors involved multiple keys; automatic disabling was skipped.'
+      )
+    case 'missing_key':
+      return t(
+        'The affected key could not be identified; automatic disabling was skipped.'
+      )
+    case 'unreliable_or_changed':
+      return t(
+        'Error samples were incomplete or channel settings changed; automatic disabling was skipped.'
+      )
+    case 'channel_lookup_failed':
+      return t(
+        'Channel status could not be loaded; automatic disabling was skipped.'
+      )
+    case 'channel_state_changed':
+      return t('Channel status or settings changed before automatic disabling.')
+    case 'disable_failed':
+      return t('The channel status update failed.')
+    default:
+      return reason
+  }
+}
+
 export function ChannelLatencyPanel() {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.language)
@@ -100,13 +155,13 @@ export function ChannelLatencyPanel() {
       if (!res.success || !Array.isArray(res.data)) {
         throw createServerError(
           res,
-          t('We could not load channel first-byte checks.')
+          t('We could not load channel alert checks.')
         )
       }
       return { runs: res.data as RunRow[], total: res.total }
     },
     retry: false,
-    refetchInterval: 60 * 1000,
+    refetchInterval: 10 * 60 * 1000,
   })
 
   const runs = runsQuery.data?.runs ?? EMPTY_RUNS
@@ -145,11 +200,11 @@ export function ChannelLatencyPanel() {
           </span>
           <div className='min-w-0'>
             <h3 className='text-sm font-semibold'>
-              {t('Channel first-byte alerts')}
+              {t('Channel alert monitoring')}
             </h3>
             <p className='text-muted-foreground mt-0.5 text-xs'>
               {t(
-                'Each run inspects at least the last 10 minutes of streamed requests. Only channels with requests are listed.'
+                'Runs every 10 minutes on the master node. Only channels with requests are checked; monitoring anomalies only alert and never disable channels.'
               )}
             </p>
           </div>
@@ -181,7 +236,7 @@ export function ChannelLatencyPanel() {
         {!loading && runsQuery.isError && (
           <ErrorState
             className='min-h-[220px]'
-            title={t('We could not load channel first-byte checks.')}
+            title={t('We could not load channel alert checks.')}
             description={
               runsQuery.error instanceof Error
                 ? runsQuery.error.message
@@ -194,9 +249,9 @@ export function ChannelLatencyPanel() {
           <EmptyState
             className='min-h-[220px]'
             icon={Activity}
-            title={t('No first-byte checks yet')}
+            title={t('No channel alert checks yet')}
             description={t(
-              'Enable channel first-byte alerts in channel health settings to start recording results.'
+              'Enable any channel alert in channel health settings to start recording results.'
             )}
           />
         )}
@@ -205,6 +260,17 @@ export function ChannelLatencyPanel() {
             {runs.map((run) => {
               const result = run.result
               const channels = result?.channels ?? []
+              const errorChannels = result?.error_channels ?? []
+              const disabledChannels = result?.auto_disabled_channels ?? []
+              const spendUsers = result?.high_spend_users ?? []
+              const monitorWarnings = [
+                ...new Set(
+                  result?.monitor_warning
+                    ?.split(';')
+                    .map((warning) => warning.trim())
+                    .filter(Boolean) ?? []
+                ),
+              ]
               const notification = notificationState(t, result?.notification)
               return (
                 <div key={run.task_id} className='space-y-2 px-4 py-3 sm:px-5'>
@@ -246,7 +312,37 @@ export function ChannelLatencyPanel() {
                       {result.notification_error}
                     </p>
                   )}
-                  <ChannelRows channels={channels} locale={locale} />
+                  {monitorWarnings.length > 0 && (
+                    <MonitorWarnings warnings={monitorWarnings} />
+                  )}
+                  {result?.truncated && (
+                    <p className='text-muted-foreground text-xs'>
+                      {t(
+                        'One or more result lists are capped at {{limit}} entries; totals include omitted results.',
+                        { limit: result.result_limit ?? 100 }
+                      )}
+                    </p>
+                  )}
+                  <ChannelRows
+                    channels={channels}
+                    totalCount={result?.total_channels ?? channels.length}
+                    locale={locale}
+                  />
+                  <AlertRows
+                    errorChannels={errorChannels}
+                    totalErrorChannels={
+                      result?.total_error_channels ?? errorChannels.length
+                    }
+                    disabledChannels={disabledChannels}
+                    totalDisableResults={
+                      result?.total_disable_results ?? disabledChannels.length
+                    }
+                    spendUsers={spendUsers}
+                    totalHighSpendUsers={
+                      result?.total_high_spend_users ?? spendUsers.length
+                    }
+                    locale={locale}
+                  />
                 </div>
               )
             })}
@@ -262,8 +358,194 @@ export function ChannelLatencyPanel() {
   )
 }
 
+function MonitorWarnings(props: { warnings: string[] }) {
+  const { t } = useTranslation()
+  return (
+    <Alert variant='destructive'>
+      <AlertDescription className='space-y-1'>
+        <p className='font-medium'>{t('Monitoring warnings')}</p>
+        <ul className='list-disc space-y-1 pl-5'>
+          {props.warnings.map((warning) => (
+            <li key={warning}>{channelAlertReasonText(t, warning)}</li>
+          ))}
+        </ul>
+        <p>
+          {t(
+            'Monitoring issues only raise alerts; automatic channel disabling is skipped.'
+          )}
+        </p>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+function AlertRows(props: {
+  errorChannels: NonNullable<ChannelLatencyRunResult['error_channels']>
+  totalErrorChannels: number
+  disabledChannels: NonNullable<
+    ChannelLatencyRunResult['auto_disabled_channels']
+  >
+  totalDisableResults: number
+  spendUsers: NonNullable<ChannelLatencyRunResult['high_spend_users']>
+  totalHighSpendUsers: number
+  locale?: string
+}) {
+  const { t } = useTranslation()
+  if (
+    props.errorChannels.length === 0 &&
+    props.disabledChannels.length === 0 &&
+    props.spendUsers.length === 0
+  ) {
+    return null
+  }
+
+  return (
+    <div className='space-y-2 text-xs'>
+      {props.errorChannels.length > 0 && (
+        <div>
+          <p className='font-medium'>
+            {t('Consecutive channel errors: {{shown}} of {{total}}', {
+              shown: formatNumber(props.errorChannels.length, props.locale),
+              total: formatNumber(props.totalErrorChannels, props.locale),
+            })}
+          </p>
+          <ul className='text-muted-foreground mt-1 space-y-1'>
+            {props.errorChannels.map((channel) => (
+              <li key={channel.channel_id}>
+                #{channel.channel_id}{' '}
+                {channel.channel_name || t('Deleted channel')}
+                {' · '}
+                {t('{{count}} consecutive errors', {
+                  count: formatNumber(channel.consecutive, props.locale),
+                })}
+                {' · '}
+                {channel.threshold_reached
+                  ? t('Disable threshold reached ({{count}})', {
+                      count: channel.threshold,
+                    })
+                  : t('Disable threshold: {{count}}', {
+                      count: channel.threshold,
+                    })}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {props.disabledChannels.length > 0 && (
+        <div>
+          <p className='font-medium'>
+            {t('Automatic disable results: {{shown}} of {{total}}', {
+              shown: formatNumber(props.disabledChannels.length, props.locale),
+              total: formatNumber(props.totalDisableResults, props.locale),
+            })}
+          </p>
+          <ul className='text-muted-foreground mt-1 space-y-1'>
+            {props.disabledChannels.map((channel) => {
+              let status = t('Disable not attempted')
+              if (channel.succeeded) {
+                status = t('Disabled successfully')
+              } else if (channel.attempted) {
+                status = t('Could not disable channel')
+              }
+              return (
+                <li key={channel.channel_id}>
+                  #{channel.channel_id}{' '}
+                  {channel.channel_name || t('Deleted channel')}
+                  {' · '}
+                  {status}
+                  {channel.reason && (
+                    <span>
+                      {' · '}
+                      {channelAlertReasonText(t, channel.reason)}
+                    </span>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
+      {props.spendUsers.length > 0 && (
+        <div>
+          <p className='font-medium'>
+            {t('Top {{shown}} of {{total}} high-spend users', {
+              shown: formatNumber(
+                Math.min(
+                  props.spendUsers.length,
+                  CHANNEL_ALERT_SPEND_USER_DISPLAY_LIMIT
+                ),
+                props.locale
+              ),
+              total: formatNumber(props.totalHighSpendUsers, props.locale),
+            })}
+          </p>
+          <ul className='text-muted-foreground mt-1 space-y-1'>
+            {props.spendUsers
+              .slice(0, CHANNEL_ALERT_SPEND_USER_DISPLAY_LIMIT)
+              .map((user) => (
+                <li key={user.user_id}>
+                  {user.username || t('User #{{id}}', { id: user.user_id })}
+                  {' · '}
+                  <SpendAmount
+                    value={user.amount}
+                    currency={user.currency}
+                    symbol={user.currency_symbol}
+                    locale={props.locale}
+                  />
+                  {' / '}
+                  <SpendAmount
+                    value={user.threshold}
+                    currency={user.currency}
+                    symbol={user.currency_symbol}
+                    locale={props.locale}
+                  />
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SpendAmount(props: {
+  value: string
+  currency: string
+  symbol: string
+  locale?: string
+}) {
+  const { t } = useTranslation()
+  if (props.currency === 'TOKENS') {
+    // Quota is an integer string and can exceed Number.MAX_SAFE_INTEGER.
+    const amount = /^-?\d+$/.test(props.value)
+      ? new Intl.NumberFormat(props.locale).format(BigInt(props.value))
+      : '-'
+    return (
+      <>
+        {amount} {t('Internal quota units')}
+      </>
+    )
+  }
+  const fractionDigits = Math.min(props.value.split('.')[1]?.length ?? 0, 20)
+  // These are historical display amounts, not USD values to convert again.
+  const amount = formatLocalCurrencyAmount(Number(props.value), {
+    locale: props.locale,
+    showSymbol: false,
+    abbreviate: false,
+    digitsLarge: fractionDigits,
+    digitsSmall: fractionDigits,
+  })
+  return (
+    <>
+      {props.symbol}
+      {amount}
+    </>
+  )
+}
+
 function ChannelRows(props: {
   channels: ChannelLatencyChannel[]
+  totalCount: number
   locale?: string
 }) {
   const { t } = useTranslation()
@@ -318,11 +600,19 @@ function ChannelRows(props: {
     },
   ]
   return (
-    <StaticDataTable
-      data={props.channels}
-      columns={columns}
-      getRowKey={(channel) => channel.channel_id}
-      tableClassName='min-w-[640px]'
-    />
+    <div className='space-y-1'>
+      <p className='text-xs font-medium'>
+        {t('First-byte results: {{shown}} of {{total}}', {
+          shown: formatNumber(props.channels.length, props.locale),
+          total: formatNumber(props.totalCount, props.locale),
+        })}
+      </p>
+      <StaticDataTable
+        data={props.channels}
+        columns={columns}
+        getRowKey={(channel) => channel.channel_id}
+        tableClassName='min-w-[640px]'
+      />
+    </div>
   )
 }

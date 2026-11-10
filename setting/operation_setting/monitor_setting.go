@@ -2,6 +2,7 @@ package operation_setting
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -19,10 +20,15 @@ type MonitorSetting struct {
 	ChannelTestMaxTokens   int     `json:"channel_test_max_tokens"`
 	ChannelTestModels      string  `json:"channel_test_models"`
 
-	ChannelLatencyAlertEnabled         bool `json:"channel_latency_alert_enabled"`
-	ChannelLatencyThresholdSeconds     int  `json:"channel_latency_threshold_seconds"`
-	ChannelLatencyAlertConsecutive     int  `json:"channel_latency_alert_consecutive"`
-	ChannelLatencyAlertCooldownMinutes int  `json:"channel_latency_alert_cooldown_minutes"`
+	ChannelLatencyAlertEnabled         bool    `json:"channel_latency_alert_enabled"`
+	ChannelLatencyThresholdSeconds     int     `json:"channel_latency_threshold_seconds"`
+	ChannelLatencyAlertConsecutive     int     `json:"channel_latency_alert_consecutive"`
+	ChannelLatencyAlertCooldownMinutes int     `json:"channel_latency_alert_cooldown_minutes"`
+	ChannelErrorAutoDisableEnabled     bool    `json:"channel_error_auto_disable_enabled"`
+	ChannelErrorAutoDisableConsecutive int     `json:"channel_error_auto_disable_consecutive"`
+	UserSpendAlertEnabled              bool    `json:"user_spend_alert_enabled"`
+	UserSpendAlertWindowMinutes        int     `json:"user_spend_alert_window_minutes"`
+	UserSpendAlertThreshold            float64 `json:"user_spend_alert_threshold"`
 }
 
 const (
@@ -47,6 +53,11 @@ const (
 	ChannelLatencyThresholdSecondsOptionKey     = "monitor_setting.channel_latency_threshold_seconds"
 	ChannelLatencyAlertConsecutiveOptionKey     = "monitor_setting.channel_latency_alert_consecutive"
 	ChannelLatencyAlertCooldownMinutesOptionKey = "monitor_setting.channel_latency_alert_cooldown_minutes"
+	ChannelErrorAutoDisableEnabledOptionKey     = "monitor_setting.channel_error_auto_disable_enabled"
+	ChannelErrorAutoDisableConsecutiveOptionKey = "monitor_setting.channel_error_auto_disable_consecutive"
+	UserSpendAlertEnabledOptionKey              = "monitor_setting.user_spend_alert_enabled"
+	UserSpendAlertWindowMinutesOptionKey        = "monitor_setting.user_spend_alert_window_minutes"
+	UserSpendAlertThresholdOptionKey            = "monitor_setting.user_spend_alert_threshold"
 
 	DefaultChannelLatencyThresholdSeconds     = 10
 	MinChannelLatencyThresholdSeconds         = 1
@@ -57,6 +68,15 @@ const (
 	DefaultChannelLatencyAlertCooldownMinutes = 30
 	MinChannelLatencyAlertCooldownMinutes     = 1
 	MaxChannelLatencyAlertCooldownMinutes     = 1440
+	DefaultChannelErrorAutoDisableConsecutive = 3
+	MinChannelErrorAutoDisableConsecutive     = 1
+	MaxChannelErrorAutoDisableConsecutive     = 100
+	DefaultUserSpendAlertWindowMinutes        = 10
+	MinUserSpendAlertWindowMinutes            = 1
+	MaxUserSpendAlertWindowMinutes            = 1440
+	DefaultUserSpendAlertThreshold            = 100
+	MinUserSpendAlertThreshold                = 0.000001
+	MaxUserSpendAlertThreshold                = 1000000
 )
 
 // 默认配置
@@ -70,6 +90,11 @@ var monitorSetting = MonitorSetting{
 	ChannelLatencyThresholdSeconds:     DefaultChannelLatencyThresholdSeconds,
 	ChannelLatencyAlertConsecutive:     DefaultChannelLatencyAlertConsecutive,
 	ChannelLatencyAlertCooldownMinutes: DefaultChannelLatencyAlertCooldownMinutes,
+	ChannelErrorAutoDisableEnabled:     false,
+	ChannelErrorAutoDisableConsecutive: DefaultChannelErrorAutoDisableConsecutive,
+	UserSpendAlertEnabled:              false,
+	UserSpendAlertWindowMinutes:        DefaultUserSpendAlertWindowMinutes,
+	UserSpendAlertThreshold:            DefaultUserSpendAlertThreshold,
 }
 
 func init() {
@@ -111,6 +136,9 @@ func GetMonitorSetting() *MonitorSetting {
 	normalizeField(&monitorSetting.ChannelLatencyThresholdSeconds, NormalizeChannelLatencyThresholdSeconds(monitorSetting.ChannelLatencyThresholdSeconds))
 	normalizeField(&monitorSetting.ChannelLatencyAlertConsecutive, NormalizeChannelLatencyAlertConsecutive(monitorSetting.ChannelLatencyAlertConsecutive))
 	normalizeField(&monitorSetting.ChannelLatencyAlertCooldownMinutes, NormalizeChannelLatencyAlertCooldownMinutes(monitorSetting.ChannelLatencyAlertCooldownMinutes))
+	normalizeField(&monitorSetting.ChannelErrorAutoDisableConsecutive, NormalizeChannelErrorAutoDisableConsecutive(monitorSetting.ChannelErrorAutoDisableConsecutive))
+	normalizeField(&monitorSetting.UserSpendAlertWindowMinutes, NormalizeUserSpendAlertWindowMinutes(monitorSetting.UserSpendAlertWindowMinutes))
+	normalizeField(&monitorSetting.UserSpendAlertThreshold, NormalizeUserSpendAlertThreshold(monitorSetting.UserSpendAlertThreshold))
 	return &monitorSetting
 }
 
@@ -242,6 +270,74 @@ func ValidateChannelLatencyAlertCooldownMinutes(value string) error {
 func ValidateChannelLatencyAlertEnabled(value string) error {
 	if _, err := strconv.ParseBool(value); err != nil {
 		return fmt.Errorf("invalid boolean: %s", ChannelLatencyAlertEnabledOptionKey)
+	}
+	return nil
+}
+
+func NormalizeChannelErrorAutoDisableConsecutive(count int) int {
+	if count < MinChannelErrorAutoDisableConsecutive {
+		return DefaultChannelErrorAutoDisableConsecutive
+	}
+	if count > MaxChannelErrorAutoDisableConsecutive {
+		return MaxChannelErrorAutoDisableConsecutive
+	}
+	return count
+}
+
+func ValidateChannelErrorAutoDisableConsecutive(value string) error {
+	count, err := strconv.Atoi(value)
+	if err != nil || count < MinChannelErrorAutoDisableConsecutive || count > MaxChannelErrorAutoDisableConsecutive {
+		return fmt.Errorf("channel error auto-disable threshold must be between %d and %d attempts", MinChannelErrorAutoDisableConsecutive, MaxChannelErrorAutoDisableConsecutive)
+	}
+	return nil
+}
+
+func ValidateChannelErrorAutoDisableEnabled(value string) error {
+	if _, err := strconv.ParseBool(value); err != nil {
+		return fmt.Errorf("invalid boolean: %s", ChannelErrorAutoDisableEnabledOptionKey)
+	}
+	return nil
+}
+
+func NormalizeUserSpendAlertWindowMinutes(minutes int) int {
+	if minutes < MinUserSpendAlertWindowMinutes {
+		return DefaultUserSpendAlertWindowMinutes
+	}
+	if minutes > MaxUserSpendAlertWindowMinutes {
+		return MaxUserSpendAlertWindowMinutes
+	}
+	return minutes
+}
+
+func ValidateUserSpendAlertWindowMinutes(value string) error {
+	minutes, err := strconv.Atoi(value)
+	if err != nil || minutes < MinUserSpendAlertWindowMinutes || minutes > MaxUserSpendAlertWindowMinutes {
+		return fmt.Errorf("user spend alert window must be between %d and %d minutes", MinUserSpendAlertWindowMinutes, MaxUserSpendAlertWindowMinutes)
+	}
+	return nil
+}
+
+func NormalizeUserSpendAlertThreshold(threshold float64) float64 {
+	if threshold < MinUserSpendAlertThreshold || math.IsNaN(threshold) || math.IsInf(threshold, 0) {
+		return DefaultUserSpendAlertThreshold
+	}
+	if threshold > MaxUserSpendAlertThreshold {
+		return MaxUserSpendAlertThreshold
+	}
+	return threshold
+}
+
+func ValidateUserSpendAlertThreshold(value string) error {
+	threshold, err := strconv.ParseFloat(value, 64)
+	if err != nil || threshold < MinUserSpendAlertThreshold || threshold > MaxUserSpendAlertThreshold || math.IsNaN(threshold) || math.IsInf(threshold, 0) {
+		return fmt.Errorf("user spend alert threshold must be greater than 0 and at most %d", MaxUserSpendAlertThreshold)
+	}
+	return nil
+}
+
+func ValidateUserSpendAlertEnabled(value string) error {
+	if _, err := strconv.ParseBool(value); err != nil {
+		return fmt.Errorf("invalid boolean: %s", UserSpendAlertEnabledOptionKey)
 	}
 	return nil
 }

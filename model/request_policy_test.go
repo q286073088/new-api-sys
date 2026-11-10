@@ -76,6 +76,28 @@ func TestRequestPolicyDatabaseMatrix(t *testing.T) {
 			t.Logf("database version: %s", version)
 			rules := `[{"name":"session","model_regex":[".*"],"key_sources":[{"type":"request_header","key":"X-Session"}],"ttl_seconds":0,"skip_retry_on_failure":false,"include_using_group":false,"param_override_template":{"temperature":0},"future_field":{"enabled":false}}]`
 			require.NoError(t, UpdateRequestPolicyOptions(map[string]string{"RetryTimes": "2", "channel_affinity_setting.rules": rules}))
+			alertOptions := map[string]string{
+				"monitor_setting.channel_error_auto_disable_enabled":     "true",
+				"monitor_setting.channel_error_auto_disable_consecutive": "3",
+				"monitor_setting.user_spend_alert_enabled":               "true",
+				"monitor_setting.user_spend_alert_window_minutes":        "10",
+				"monitor_setting.user_spend_alert_threshold":             "100",
+			}
+			require.NoError(t, UpdateRequestPolicyOptions(alertOptions))
+			loadOptionsFromDatabase()
+			for key, value := range alertOptions {
+				assert.Equal(t, value, CurrentRequestPolicy().Options[key])
+			}
+			for key, values := range map[string][]string{
+				"monitor_setting.channel_error_auto_disable_enabled":     {"invalid"},
+				"monitor_setting.channel_error_auto_disable_consecutive": {"0", "101", "1.5"},
+				"monitor_setting.user_spend_alert_window_minutes":        {"0", "1441"},
+				"monitor_setting.user_spend_alert_threshold":             {"0", "-1", "NaN", "+Inf", "1000001"},
+			} {
+				for _, value := range values {
+					assert.Error(t, UpdateRequestPolicyOptions(map[string]string{key: value}), "%s=%s", key, value)
+				}
+			}
 			assert.Equal(t, 2, CurrentRequestPolicy().RetryTimes)
 			assert.Equal(t, 2, common.RetryTimes, "the runtime global follows the same write")
 			require.NoError(t, UpdateOption("AutomaticRetryStatusCodes", "429,500-503"))

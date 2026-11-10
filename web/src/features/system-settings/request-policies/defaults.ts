@@ -45,6 +45,11 @@ export type HealthSettings = {
   'monitor_setting.channel_latency_threshold_seconds': number
   'monitor_setting.channel_latency_alert_consecutive': number
   'monitor_setting.channel_latency_alert_cooldown_minutes': number
+  'monitor_setting.channel_error_auto_disable_enabled': boolean
+  'monitor_setting.channel_error_auto_disable_consecutive': number
+  'monitor_setting.user_spend_alert_enabled': boolean
+  'monitor_setting.user_spend_alert_window_minutes': number
+  'monitor_setting.user_spend_alert_threshold': number
 }
 export type FilteringSettings = Pick<
   SecuritySettings,
@@ -80,6 +85,11 @@ export const defaultRequestPolicySettings: RequestPolicySettings = {
   'monitor_setting.channel_latency_threshold_seconds': 10,
   'monitor_setting.channel_latency_alert_consecutive': 3,
   'monitor_setting.channel_latency_alert_cooldown_minutes': 30,
+  'monitor_setting.channel_error_auto_disable_enabled': false,
+  'monitor_setting.channel_error_auto_disable_consecutive': 3,
+  'monitor_setting.user_spend_alert_enabled': false,
+  'monitor_setting.user_spend_alert_window_minutes': 10,
+  'monitor_setting.user_spend_alert_threshold': 100,
   'channel_affinity_setting.enabled': false,
   'channel_affinity_setting.session_mode': '',
   'channel_affinity_setting.switch_on_success': true,

@@ -292,6 +292,8 @@ func SetApiRouter(router *gin.Engine) {
 			optionRoute.GET("/", controller.GetOptions)
 			optionRoute.GET("/business-report-notification", middleware.DisableCache(), controller.GetBusinessReportNotificationSettings)
 			optionRoute.PUT("/business-report-notification", middleware.DisableCache(), controller.SaveBusinessReportNotificationSettings)
+			optionRoute.GET("/channel-alert-notification", middleware.DisableCache(), controller.GetChannelAlertNotificationSettings)
+			optionRoute.PUT("/channel-alert-notification", middleware.DisableCache(), controller.SaveChannelAlertNotificationSettings)
 			optionRoute.GET("/official-payments", middleware.DisableCache(), controller.GetOfficialPaymentSettings)
 			optionRoute.PUT("/official-payments", middleware.DisableCache(), controller.SaveOfficialPaymentSettings)
 			optionRoute.GET("/request_policy", controller.GetRequestPolicy)

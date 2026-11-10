@@ -24,5 +24,7 @@ export const SYSTEM_TASK_TYPE_LABEL: Record<string, string> = {
   model_update: 'Batch upstream model update',
   midjourney_poll: 'Drawing task polling',
   async_task_poll: 'Async task polling',
-  channel_latency_alert: 'Channel first-byte alerts',
+  channel_latency_alert: 'Channel alert monitoring',
 }
+
+export const CHANNEL_ALERT_SPEND_USER_DISPLAY_LIMIT = 3

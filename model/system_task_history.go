@@ -11,12 +11,15 @@ func GetChannelNameMap(ids []int) (map[int]string, error) {
 		Id   int
 		Name string
 	}
-	var rows []channelNameRow
-	if err := DB.Model(&Channel{}).Select("id", "name").Where("id IN ?", ids).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		names[row.Id] = row.Name
+	for start := 0; start < len(ids); start += 500 {
+		end := min(start+500, len(ids))
+		var rows []channelNameRow
+		if err := DB.Model(&Channel{}).Select("id", "name").Where("id IN ?", ids[start:end]).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			names[row.Id] = row.Name
+		}
 	}
 	return names, nil
 }

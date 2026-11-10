@@ -213,6 +213,10 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	}
+	if option.Key == model.ChannelAlertNotificationConfigKey {
+		common.ApiErrorMsg(c, "Use the channel alert notification settings endpoint")
+		return
+	}
 	if strings.HasPrefix(option.Key, "BusinessReportNotification") {
 		common.ApiErrorMsg(c, "Use the report notification settings endpoint")
 		return

@@ -3,6 +3,7 @@ package service
 import (
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -39,17 +40,18 @@ type PolicyEvent struct {
 // read the decision flow in the log details. Channel selection and the retry
 // decision stay in the relay flows; this state only records them.
 type RequestPolicyState struct {
-	FinalLogged       bool
-	StartedAt         time.Time
-	Attempts          int
-	SelectedGroup     string
-	SessionMode       string
-	SessionModeSource string
-	RuleName          string
-	Successful        bool
-	OutcomeRecorded   bool
-	mu                sync.Mutex
-	events            []PolicyEvent
+	FinalLogged                 bool
+	StartedAt                   time.Time
+	Attempts                    int
+	SelectedGroup               string
+	SessionMode                 string
+	SessionModeSource           string
+	RuleName                    string
+	Successful                  bool
+	OutcomeRecorded             bool
+	channelAlertFailureRecorded atomic.Bool
+	mu                          sync.Mutex
+	events                      []PolicyEvent
 }
 
 func RequestPolicy(c *gin.Context) *RequestPolicyState {
@@ -90,6 +92,7 @@ func (s *RequestPolicyState) BeginAttempt(channel *model.Channel, group string) 
 	s.Attempts++
 	s.Successful = false
 	s.OutcomeRecorded = false
+	s.channelAlertFailureRecorded.Store(false)
 	s.SelectedGroup = group
 	s.AddEvent(PolicyEvent{ChannelID: channel.Id, Decision: PolicyDecision{Action: "attempt", Reason: "channel_selected", Source: "routing"}})
 }
@@ -126,7 +129,11 @@ func RecordPolicyFailure(c *gin.Context, channelID int, err *types.NewAPIError, 
 	state.AddEvent(event)
 }
 
-func MarkRequestPolicySuccess(c *gin.Context, stream *relaycommon.StreamStatus) {
+func MarkRequestPolicySuccess(c *gin.Context, info *relaycommon.RelayInfo) {
+	var stream *relaycommon.StreamStatus
+	if info != nil {
+		stream = info.StreamStatus
+	}
 	state := RequestPolicy(c)
 	if state.OutcomeRecorded {
 		return
@@ -141,6 +148,7 @@ func MarkRequestPolicySuccess(c *gin.Context, stream *relaycommon.StreamStatus) 
 	if c != nil {
 		channelID = c.GetInt("channel_id")
 	}
+	RecordChannelAlertOutcome(c, info)
 	state.AddEvent(PolicyEvent{ChannelID: channelID, Decision: decision})
 }
 

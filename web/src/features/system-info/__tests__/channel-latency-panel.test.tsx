@@ -27,6 +27,7 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -114,11 +115,12 @@ function renderPanel() {
   return client
 }
 
-afterEach(() => {
+afterEach(async () => {
   cleanup()
   queryClients.forEach((client) => client.clear())
   queryClients.length = 0
   vi.restoreAllMocks()
+  await i18next.changeLanguage('en')
 })
 
 it('lists every checked channel with its alert state', async () => {
@@ -144,6 +146,8 @@ it('lists every checked channel with its alert state', async () => {
   expect(within(slowRow).getByText('Alerted')).toBeVisible()
   expect(within(healthyRow).getByText('Normal')).toBeVisible()
   expect(within(slowRow).getByText('12s')).toBeVisible()
+  expect(screen.getByText('First-byte results: 2 of 2')).toBeVisible()
+  expect(screen.queryByText('Monitoring warnings')).not.toBeInTheDocument()
 })
 
 it('shows the empty state before the first run', async () => {
@@ -151,7 +155,7 @@ it('shows the empty state before the first run', async () => {
     data: { success: true, data: [], total: 0 },
   })
   renderPanel()
-  expect(await screen.findByText('No first-byte checks yet')).toBeVisible()
+  expect(await screen.findByText('No channel alert checks yet')).toBeVisible()
   expect(
     within(screen.getByRole('navigation', { name: 'Page' })).getByText('0')
   ).toBeVisible()
@@ -275,7 +279,7 @@ it('hides previous page results while the new page loads or fails and retries th
 
   expect(await screen.findByText('Earlier checks unavailable')).toBeVisible()
   expect(
-    screen.getByText('We could not load channel first-byte checks.')
+    screen.getByText('We could not load channel alert checks.')
   ).toBeVisible()
   expect(screen.queryByText('#7 slow-channel')).not.toBeInTheDocument()
   expect(screen.queryByText('Alert sent')).not.toBeInTheDocument()
@@ -328,3 +332,273 @@ it('returns to an available page when the history total shrinks', async () => {
     expect.objectContaining({ params: expect.objectContaining({ offset: 0 }) })
   )
 })
+
+it('shows combined alert totals, capped disable results and only the top three spenders', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      total: 1,
+      data: [
+        {
+          ...alertRun,
+          result: {
+            ...alertRun.result,
+            notification: 'skipped',
+            total_channels: 12,
+            total_error_channels: 5,
+            total_disable_results: 7,
+            total_high_spend_users: 9,
+            result_limit: 100,
+            truncated: true,
+            error_channels: [
+              {
+                channel_id: 9,
+                channel_name: 'failing',
+                consecutive: 3,
+                threshold: 3,
+                threshold_reached: true,
+              },
+            ],
+            auto_disabled_channels: [
+              {
+                channel_id: 9,
+                channel_name: 'failing',
+                consecutive: 3,
+                attempted: true,
+                succeeded: true,
+              },
+              {
+                channel_id: 10,
+                channel_name: 'protected',
+                consecutive: 4,
+                attempted: false,
+                succeeded: false,
+                reason: 'auto_disable_not_enabled',
+              },
+            ],
+            high_spend_users: [
+              {
+                user_id: 1,
+                username: 'big-quota',
+                amount: '9007199254740993',
+                threshold: '100',
+                currency: 'TOKENS',
+                currency_symbol: '¥',
+              },
+              {
+                user_id: 2,
+                username: 'dollar-user',
+                amount: '140.123456',
+                threshold: '100.000001',
+                currency: 'USD',
+                currency_symbol: '$',
+              },
+              {
+                user_id: 3,
+                username: 'custom-user',
+                amount: '120',
+                threshold: '100',
+                currency: 'CUSTOM',
+                currency_symbol: '€',
+              },
+              {
+                user_id: 4,
+                username: 'fourth-user',
+                amount: '110',
+                threshold: '100',
+                currency: 'USD',
+                currency_symbol: '$',
+              },
+            ],
+          },
+        },
+      ],
+    },
+  })
+  renderPanel()
+
+  expect(await screen.findByText('First-byte results: 2 of 12')).toBeVisible()
+  expect(screen.getByText('Consecutive channel errors: 1 of 5')).toBeVisible()
+  expect(screen.getByText('Automatic disable results: 2 of 7')).toBeVisible()
+  expect(screen.getByText('Top 3 of 9 high-spend users')).toBeVisible()
+  expect(
+    screen.getByText(/One or more result lists are capped at 100 entries/)
+  ).toBeVisible()
+  expect(screen.getByText('No robot configured')).toBeVisible()
+  expect(screen.getByText(/Disable threshold reached \(3\)/)).toBeVisible()
+  expect(screen.getByText(/Disabled successfully/)).toBeVisible()
+  expect(
+    screen.getByText('Global auto-disable or channel AutoBan is off.', {
+      exact: false,
+    })
+  ).toBeVisible()
+  expect(
+    screen.getByText(/9,007,199,254,740,993 Internal quota units/)
+  ).toBeVisible()
+  expect(screen.queryByText(/¥9/)).not.toBeInTheDocument()
+  expect(screen.getByText(/\$140\.123456.*\$100\.000001/)).toBeVisible()
+  expect(screen.getByText(/€120.*€100/)).toBeVisible()
+  expect(screen.queryByText(/fourth-user/)).not.toBeInTheDocument()
+})
+
+it('explains semicolon-separated monitoring warnings without reporting a disable as successful', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      total: 1,
+      data: [
+        {
+          ...alertRun,
+          result: {
+            ...alertRun.result,
+            channels: null,
+            notification: 'failed',
+            monitor_warning:
+              'channel_names_unavailable; channel_error_samples_incomplete;user_spend_query_failed;task_lease_unavailable;task_cancelled;notification_config_unavailable;monitor_error;notification_config_unavailable;future_warning;',
+            auto_disabled_channels: [
+              {
+                channel_id: 9,
+                channel_name: 'paused',
+                consecutive: 3,
+                attempted: false,
+                succeeded: false,
+                reason: 'monitor_error',
+              },
+            ],
+          },
+        },
+      ],
+    },
+  })
+  renderPanel()
+
+  expect(await screen.findByText('Monitoring warnings')).toBeVisible()
+  const warning = screen.getByRole('alert')
+  for (const message of [
+    'Channel names could not be loaded.',
+    'Channel error samples are incomplete; automatic disabling was skipped.',
+    'The user spend query failed.',
+    'The monitor task could not verify its lease; automatic disabling was skipped.',
+    'The monitor task was cancelled before automatic disabling.',
+    'Notification settings could not be loaded.',
+    'Monitor state could not be read; automatic disabling was skipped.',
+    'future_warning',
+    'Monitoring issues only raise alerts; automatic channel disabling is skipped.',
+  ]) {
+    expect(within(warning).getByText(message)).toBeVisible()
+  }
+  expect(
+    within(warning).getAllByText('Notification settings could not be loaded.')
+  ).toHaveLength(1)
+  expect(screen.getByText(/Disable not attempted/)).toBeVisible()
+  expect(screen.queryByText('Disabled successfully')).not.toBeInTheDocument()
+  expect(screen.getByText('No streamed requests in the window.')).toBeVisible()
+  expect(screen.getByText('Alert failed')).toBeVisible()
+})
+
+it('keeps skip and failure reasons readable in results from older backends without totals', async () => {
+  const reasons = [
+    [
+      'mixed_keys',
+      'Errors involved multiple keys; automatic disabling was skipped.',
+    ],
+    [
+      'missing_key',
+      'The affected key could not be identified; automatic disabling was skipped.',
+    ],
+    [
+      'unreliable_or_changed',
+      'Error samples were incomplete or channel settings changed; automatic disabling was skipped.',
+    ],
+    [
+      'channel_lookup_failed',
+      'Channel status could not be loaded; automatic disabling was skipped.',
+    ],
+    [
+      'channel_state_changed',
+      'Channel status or settings changed before automatic disabling.',
+    ],
+    ['disable_failed', 'The channel status update failed.'],
+  ]
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      total: 1,
+      data: [
+        {
+          ...alertRun,
+          result: {
+            ...alertRun.result,
+            notification: 'none',
+            auto_disabled_channels: reasons.map(([reason], index) => ({
+              channel_id: index + 1,
+              channel_name: `channel-${reason}`,
+              consecutive: 3,
+              attempted: reason === 'disable_failed',
+              succeeded: false,
+              reason,
+            })),
+          },
+        },
+      ],
+    },
+  })
+  renderPanel()
+  expect(
+    await screen.findByText('Automatic disable results: 6 of 6')
+  ).toBeVisible()
+  for (const [, message] of reasons) {
+    expect(screen.getByText(message, { exact: false })).toBeVisible()
+  }
+  expect(screen.getByText(/Could not disable channel/)).toBeVisible()
+  expect(screen.getByText('No alert')).toBeVisible()
+})
+
+it.each([
+  ['zhCN', '1,000.123456'],
+  ['zhTW', '1,000.123456'],
+  ['en', '1,000.123456'],
+  ['fr', '1\u202f000,123456'],
+  ['ru', '1\u00a0000,123456'],
+  ['ja', '1,000.123456'],
+  ['vi', '1.000,123456'],
+  ['invalid_locale_!', '1,000.123456'],
+])(
+  'formats historical currency amounts after changing the interface language to %s',
+  async (language, amount) => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        total: 1,
+        data: [
+          {
+            ...alertRun,
+            result: {
+              ...alertRun.result,
+              high_spend_users: [
+                {
+                  user_id: 1,
+                  username: 'spender',
+                  amount: '1000.123456',
+                  threshold: '100',
+                  currency: 'CNY',
+                  currency_symbol: '¥',
+                },
+              ],
+            },
+          },
+        ],
+      },
+    })
+    renderPanel()
+    expect(await screen.findByText(/spender.*¥1,000\.123456/)).toBeVisible()
+    await act(() => i18next.changeLanguage(language))
+    expect(
+      screen.getByText(
+        (_, element) =>
+          element?.tagName === 'LI' &&
+          Boolean(element.textContent?.includes(`¥${amount}`))
+      )
+    ).toBeVisible()
+  }
+)

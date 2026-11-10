@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
@@ -779,6 +780,16 @@ func hasEnabledMultiKey(keys []string, statusList map[int]int) bool {
 }
 
 func UpdateChannelStatus(channelId int, usingKey string, status int, reason string) bool {
+	return updateChannelStatus(context.Background(), channelId, usingKey, status, reason, nil, nil)
+}
+
+// AutoDisableChannelForAlert uses the existing status/cache/recovery flow, but
+// requires the monitor's observed configuration and final sample check to hold.
+func AutoDisableChannelForAlert(ctx context.Context, expected ChannelAlertDisableState, usingKey, reason string, confirm func() bool) bool {
+	return updateChannelStatus(ctx, expected.ID, usingKey, common.ChannelStatusAutoDisabled, reason, &expected, confirm)
+}
+
+func updateChannelStatus(ctx context.Context, channelId int, usingKey string, status int, reason string, expected *ChannelAlertDisableState, confirm func() bool) bool {
 	if common.MemoryCacheEnabled {
 		channelStatusLock.Lock()
 		defer channelStatusLock.Unlock()
@@ -792,8 +803,9 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 	defer pollingLock.Unlock()
 
 	shouldUpdateAbilities := false
+	statusPersisted := false
 	defer func() {
-		if shouldUpdateAbilities {
+		if shouldUpdateAbilities && statusPersisted {
 			err := UpdateAbilityStatus(channelId, status == common.ChannelStatusEnabled)
 			if err != nil {
 				common.SysLog(fmt.Sprintf("failed to update ability status: channel_id=%d, error=%v", channelId, err))
@@ -804,6 +816,26 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 	if err != nil {
 		return false
 	} else {
+		if expected != nil && (ctx.Err() != nil || channel.Status != common.ChannelStatusEnabled ||
+			!channel.GetAutoBan() || channel.Key != expected.Key || channel.ChannelInfo.IsMultiKey != expected.ChannelInfo.IsMultiKey) {
+			return false
+		}
+		if status == common.ChannelStatusAutoDisabled {
+			if channel.Status == common.ChannelStatusManuallyDisabled {
+				return false
+			}
+			if channel.ChannelInfo.IsMultiKey && usingKey != "" {
+				for i, key := range channel.GetKeys() {
+					if key != usingKey {
+						continue
+					}
+					if channel.ChannelInfo.MultiKeyStatusList[i] == common.ChannelStatusManuallyDisabled {
+						return false
+					}
+					break
+				}
+			}
+		}
 		if channel.Status == status && !channel.ChannelInfo.IsMultiKey {
 			return false
 		}
@@ -842,11 +874,32 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 			channel.Status = status
 			shouldUpdateAbilities = true
 		}
-		err = channel.saveStatusState()
+		if expected == nil {
+			err = channel.saveStatusState()
+		} else {
+			if confirm == nil || !confirm() || ctx.Err() != nil {
+				return false
+			}
+			updates := map[string]any{"status": channel.Status, "other_info": channel.OtherInfo}
+			if channel.ChannelInfo.IsMultiKey {
+				updates["channel_info"] = channel.ChannelInfo
+			}
+			// A concurrent manual disable or credential/AutoBan edit must win.
+			result := DB.WithContext(ctx).Model(&Channel{}).Where(map[string]any{
+				"id": channelId, "status": common.ChannelStatusEnabled, "auto_ban": 1, "key": expected.Key,
+			}).Updates(updates)
+			err = result.Error
+			if err == nil && result.RowsAffected != 1 {
+				shouldUpdateAbilities = false
+				return false
+			}
+		}
 		if err != nil {
+			shouldUpdateAbilities = false
 			common.SysLog(fmt.Sprintf("failed to update channel status: channel_id=%d, status=%d, error=%v", channel.Id, status, err))
 			return false
 		}
+		statusPersisted = true
 		if common.MemoryCacheEnabled {
 			// Persist first, then update the in-memory snapshot. Updating the cache
 			// before a failed database write made successful health probes appear to

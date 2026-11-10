@@ -311,6 +311,21 @@ func validateOptionValue(key string, value string) error {
 	if key == operation_setting.ChannelLatencyAlertEnabledOptionKey {
 		return operation_setting.ValidateChannelLatencyAlertEnabled(value)
 	}
+	if key == operation_setting.ChannelErrorAutoDisableEnabledOptionKey {
+		return operation_setting.ValidateChannelErrorAutoDisableEnabled(value)
+	}
+	if key == operation_setting.ChannelErrorAutoDisableConsecutiveOptionKey {
+		return operation_setting.ValidateChannelErrorAutoDisableConsecutive(value)
+	}
+	if key == operation_setting.UserSpendAlertEnabledOptionKey {
+		return operation_setting.ValidateUserSpendAlertEnabled(value)
+	}
+	if key == operation_setting.UserSpendAlertWindowMinutesOptionKey {
+		return operation_setting.ValidateUserSpendAlertWindowMinutes(value)
+	}
+	if key == operation_setting.UserSpendAlertThresholdOptionKey {
+		return operation_setting.ValidateUserSpendAlertThreshold(value)
+	}
 	if key == "MaxTokenAutoGroups" {
 		return setting.ValidateMaxTokenAutoGroups(value)
 	}

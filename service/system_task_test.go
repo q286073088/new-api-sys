@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,7 +17,10 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	channellatency "github.com/QuantumNous/new-api/pkg/channel_latency"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 
 	"github.com/stretchr/testify/assert"
@@ -334,7 +338,7 @@ func TestChannelLatencyAlertCheckOnlyReportsChannelsWithRequests(t *testing.T) {
 
 	enabled := true
 	weComURL := "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=wecom-test-key"
-	_, err := model.SaveBusinessReportNotificationConfig(model.BusinessReportNotificationPatch{
+	_, err := model.SaveChannelAlertNotificationConfig(model.ChannelAlertNotificationPatch{
 		WeComEnabled: &enabled, WeComWebhook: &weComURL,
 	})
 	require.NoError(t, err)
@@ -360,7 +364,7 @@ func TestChannelLatencyAlertCheckOnlyReportsChannelsWithRequests(t *testing.T) {
 		content, _ := markdown["content"].(string)
 		assert.Contains(t, content, "#11")
 		assert.Contains(t, content, "slow-channel")
-		assert.Contains(t, content, "最近 11 分钟 · 首字阈值 10 秒")
+		assert.Contains(t, content, "首字异常（最近 11 分钟）")
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"errcode":0}`)), Header: make(http.Header)}, nil
 	})}
 
@@ -429,4 +433,453 @@ func TestChannelLatencyAlertCheckOnlyReportsChannelsWithRequests(t *testing.T) {
 	assert.Equal(t, int32(1), delivered.Load())
 
 	require.NoError(t, model.FinishSystemTask(task.TaskID, "runner-latency", model.SystemTaskStatusSucceeded, result, ""))
+}
+
+func TestChannelAlertOnlyCountsChannelFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  *types.NewAPIError
+		want bool
+	}{
+		{name: "upstream response", err: types.NewError(errors.New("upstream failed"), types.ErrorCodeBadResponse), want: true},
+		{name: "invalid request", err: types.NewError(errors.New("invalid request"), types.ErrorCodeInvalidRequest), want: false},
+		{name: "user quota", err: types.NewError(errors.New("quota exceeded"), types.ErrorCodeInsufficientUserQuota), want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, isChannelAlertFailure(tc.err))
+		})
+	}
+}
+
+func TestChannelAlertCountsEachAttemptFailureOnce(t *testing.T) {
+	for _, errorFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("error_first_%t", errorFirst), func(t *testing.T) {
+			resetChannelAlertStateForTest(t)
+			setting := operation_setting.GetMonitorSetting()
+			previous := *setting
+			setting.ChannelErrorAutoDisableEnabled = true
+			t.Cleanup(func() { *setting = previous })
+			channel := &model.Channel{Id: 303}
+			c := &gin.Context{}
+			c.Set("channel_id", channel.Id)
+			state := RequestPolicy(c)
+			stream := relaycommon.NewStreamStatus()
+			stream.SetEndReason(relaycommon.StreamEndReasonScannerErr, errors.New("upstream disconnected"))
+			info := &relaycommon.RelayInfo{StreamStatus: stream}
+			apiErr := types.NewError(errors.New("upstream failed"), types.ErrorCodeBadResponse)
+			for attempt := range 2 {
+				state.BeginAttempt(channel, "default")
+				if errorFirst {
+					RecordChannelAlertError(c, types.ChannelError{ChannelId: channel.Id}, apiErr, info)
+					MarkRequestPolicySuccess(c, info)
+				} else {
+					MarkRequestPolicySuccess(c, info)
+					RecordChannelAlertError(c, types.ChannelError{ChannelId: channel.Id}, apiErr, info)
+				}
+				require.Eventually(t, func() bool { return channelAlertPending.Load() == 0 }, time.Second, time.Millisecond)
+				snapshots := currentChannelErrorSnapshots(time.Now())
+				require.Len(t, snapshots, 1)
+				assert.EqualValues(t, attempt+1, snapshots[0].Consecutive)
+			}
+			state.BeginAttempt(channel, "default")
+			MarkRequestPolicySuccess(c, &relaycommon.RelayInfo{PerformanceBusinessRejection: true})
+			snapshots := currentChannelErrorSnapshots(time.Now())
+			require.Len(t, snapshots, 1)
+			assert.EqualValues(t, 2, snapshots[0].Consecutive, "content safety rejections are ignored, not successes")
+			state.BeginAttempt(channel, "default")
+			MarkRequestPolicySuccess(c, nil)
+			RecordChannelAlertError(c, types.ChannelError{ChannelId: channel.Id}, apiErr, info)
+			require.Eventually(t, func() bool { return channelAlertPending.Load() == 0 }, time.Second, time.Millisecond)
+			snapshots = currentChannelErrorSnapshots(time.Now())
+			require.Len(t, snapshots, 1)
+			assert.EqualValues(t, 1, snapshots[0].Consecutive, "an earlier log outcome must not hide a later real failure")
+		})
+	}
+}
+
+func TestChannelAlertMonitorResetsSuccessAndExpiresIdleState(t *testing.T) {
+	resetChannelAlertStateForTest(t)
+	setting := operation_setting.GetMonitorSetting()
+	previous := *setting
+	setting.ChannelErrorAutoDisableEnabled = true
+	t.Cleanup(func() { *setting = previous })
+	now := time.Now()
+	generation := channelAlertGeneration.Load()
+	channelAlertStateMu.Lock()
+	for _, id := range []int{301, 302} {
+		channelAlertStates[id] = channelAlertMemoryState{
+			channelAlertEvent: channelAlertEvent{ChannelID: id, ChannelName: fmt.Sprintf("channel-%d", id), At: now, Generation: generation},
+			Count:             2,
+		}
+	}
+	channelAlertStateMu.Unlock()
+	processChannelAlertEvent(channelAlertEvent{ChannelID: 301, Success: true, At: now, Generation: generation})
+
+	snapshots := currentChannelErrorSnapshots(now)
+	require.Len(t, snapshots, 1)
+	assert.Equal(t, 302, snapshots[0].ChannelID, "a success clears only that channel's streak")
+
+	processChannelAlertEvent(channelAlertEvent{ChannelID: 302, UsingKey: "rotated-key", At: now, Generation: generation})
+	snapshots = currentChannelErrorSnapshots(now)
+	require.Len(t, snapshots, 1)
+	assert.EqualValues(t, 1, snapshots[0].Consecutive, "single-key rotation starts a new error streak")
+
+	channelAlertStateMu.Lock()
+	state := channelAlertStates[302]
+	state.At = now.Add(-channelAlertStateTTL - time.Second)
+	channelAlertStates[302] = state
+	channelAlertStateMu.Unlock()
+	assert.Empty(t, currentChannelErrorSnapshots(now), "an idle channel's error streak expires")
+}
+
+func TestChannelAlertAutoDisableIsSkippedWhenMonitoringIsUnreliable(t *testing.T) {
+	truncate(t)
+	resetChannelAlertStateForTest(t)
+	setting := operation_setting.GetMonitorSetting()
+	previousSetting := *setting
+	setting.ChannelErrorAutoDisableEnabled = true
+	setting.ChannelErrorAutoDisableConsecutive = 3
+	t.Cleanup(func() { *setting = previousSetting })
+	previousAutoDisable := common.AutomaticDisableChannelEnabled
+	common.AutomaticDisableChannelEnabled = true
+	t.Cleanup(func() { common.AutomaticDisableChannelEnabled = previousAutoDisable })
+
+	autoBan := 1
+	channel := model.Channel{Id: 401, Name: "healthy-state", Key: "test-key", Status: common.ChannelStatusEnabled, AutoBan: &autoBan}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	now := time.Now()
+	generation := channelAlertGeneration.Load()
+	channelAlertStateMu.Lock()
+	channelAlertStates[channel.Id] = channelAlertMemoryState{
+		channelAlertEvent: channelAlertEvent{ChannelID: channel.Id, ChannelName: channel.Name, UsingKey: channel.Key, AutoBan: true, At: now, Generation: generation},
+		Count:             3,
+		Version:           1,
+	}
+	channelAlertStateMu.Unlock()
+
+	channelErrors, disableResults, warning := channelErrorResults(context.Background(), nil, "", setting, now, false)
+	require.Empty(t, warning)
+	require.Len(t, channelErrors, 1)
+	require.Len(t, disableResults, 1)
+	assert.True(t, channelErrors[0].ThresholdReached)
+	assert.False(t, disableResults[0].Attempted)
+	assert.Equal(t, "monitor_error", disableResults[0].Reason)
+
+	unchanged, err := model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, common.ChannelStatusEnabled, unchanged.Status)
+}
+
+func TestChannelAlertPreflightsAllChannelsBeforeDisabling(t *testing.T) {
+	truncate(t)
+	resetChannelAlertStateForTest(t)
+	setting := operation_setting.GetMonitorSetting()
+	previousSetting := *setting
+	setting.ChannelErrorAutoDisableEnabled = true
+	setting.ChannelErrorAutoDisableConsecutive = 3
+	t.Cleanup(func() { *setting = previousSetting })
+	previousAutoDisable := common.AutomaticDisableChannelEnabled
+	common.AutomaticDisableChannelEnabled = true
+	t.Cleanup(func() { common.AutomaticDisableChannelEnabled = previousAutoDisable })
+
+	autoBan := 1
+	channel := model.Channel{Id: 402, Name: "preflight-channel", Key: "test-key", Status: common.ChannelStatusEnabled, AutoBan: &autoBan}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	now := time.Now()
+	generation := channelAlertGeneration.Load()
+	channelAlertStateMu.Lock()
+	for _, id := range []int{channel.Id, 403} {
+		channelAlertStates[id] = channelAlertMemoryState{
+			channelAlertEvent: channelAlertEvent{ChannelID: id, ChannelName: fmt.Sprintf("channel-%d", id), UsingKey: channel.Key, AutoBan: true, At: now, Generation: generation},
+			Count:             3,
+			Version:           1,
+		}
+	}
+	channelAlertStateMu.Unlock()
+
+	_, disableResults, warning := channelErrorResults(context.Background(), nil, "", setting, now, true)
+	assert.Equal(t, "channel_lookup_failed", warning)
+	require.Len(t, disableResults, 2)
+	for _, result := range disableResults {
+		assert.False(t, result.Attempted, "no channel is disabled when any candidate cannot be verified")
+	}
+
+	unchanged, err := model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, common.ChannelStatusEnabled, unchanged.Status)
+}
+
+func TestChannelAlertDisablesAfterVerifiedConsecutiveErrors(t *testing.T) {
+	truncate(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Ability{}))
+	resetChannelAlertStateForTest(t)
+	setting := operation_setting.GetMonitorSetting()
+	previousSetting := *setting
+	setting.ChannelErrorAutoDisableEnabled = true
+	setting.ChannelErrorAutoDisableConsecutive = 3
+	t.Cleanup(func() { *setting = previousSetting })
+	previousAutoDisable := common.AutomaticDisableChannelEnabled
+	common.AutomaticDisableChannelEnabled = true
+	t.Cleanup(func() { common.AutomaticDisableChannelEnabled = previousAutoDisable })
+
+	autoBan := 1
+	channel := model.Channel{Id: 404, Name: "verified-channel", Key: "test-key", Status: common.ChannelStatusEnabled, AutoBan: &autoBan}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	now := time.Now()
+	generation := channelAlertGeneration.Load()
+	channelAlertStateMu.Lock()
+	channelAlertStates[channel.Id] = channelAlertMemoryState{
+		channelAlertEvent: channelAlertEvent{ChannelID: channel.Id, ChannelName: channel.Name, UsingKey: channel.Key, AutoBan: true, At: now, Generation: generation},
+		Count:             3,
+		Version:           1,
+	}
+	channelAlertStateMu.Unlock()
+
+	task := newChannelAlertTaskForTest(t)
+	_, disableResults, warning := channelErrorResults(context.Background(), task, "channel-alert-test", setting, now, true)
+	require.Empty(t, warning)
+	require.Len(t, disableResults, 1)
+	assert.True(t, disableResults[0].Attempted)
+	assert.True(t, disableResults[0].Succeeded)
+
+	updated, err := model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, common.ChannelStatusAutoDisabled, updated.Status)
+
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).Updates(map[string]any{"status": common.ChannelStatusEnabled, "key": "rotated-key"}).Error)
+	channelAlertStateMu.Lock()
+	state := channelAlertStates[channel.Id]
+	state.Attempted = false
+	channelAlertStates[channel.Id] = state
+	channelAlertStateMu.Unlock()
+	_, disableResults, warning = channelErrorResults(context.Background(), task, "channel-alert-test", setting, now, true)
+	assert.Equal(t, "channel_state_changed", warning)
+	require.Len(t, disableResults, 1)
+	assert.False(t, disableResults[0].Attempted, "old credential failures cannot disable a channel after key rotation")
+	updated, err = model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, common.ChannelStatusEnabled, updated.Status)
+}
+
+func TestChannelAlertDoesNotDisableWithoutTaskLease(t *testing.T) {
+	truncate(t)
+	resetChannelAlertStateForTest(t)
+	setting := operation_setting.GetMonitorSetting()
+	previousSetting := *setting
+	setting.ChannelErrorAutoDisableEnabled = true
+	setting.ChannelErrorAutoDisableConsecutive = 3
+	t.Cleanup(func() { *setting = previousSetting })
+	previousAutoDisable := common.AutomaticDisableChannelEnabled
+	common.AutomaticDisableChannelEnabled = true
+	t.Cleanup(func() { common.AutomaticDisableChannelEnabled = previousAutoDisable })
+
+	autoBan := 1
+	channel := model.Channel{Id: 405, Name: "lease-channel", Key: "test-key", Status: common.ChannelStatusEnabled, AutoBan: &autoBan}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	task, err := model.CreateSystemTask(model.SystemTaskTypeChannelLatency, nil, nil)
+	require.NoError(t, err)
+	now := time.Now()
+	generation := channelAlertGeneration.Load()
+	channelAlertStateMu.Lock()
+	channelAlertStates[channel.Id] = channelAlertMemoryState{
+		channelAlertEvent: channelAlertEvent{ChannelID: channel.Id, ChannelName: channel.Name, UsingKey: channel.Key, AutoBan: true, At: now, Generation: generation},
+		Count:             3,
+		Version:           1,
+	}
+	channelAlertStateMu.Unlock()
+
+	_, disableResults, warning := channelErrorResults(context.Background(), task, "runner-without-lease", setting, now, true)
+	assert.Equal(t, "task_lease_unavailable", warning)
+	require.Len(t, disableResults, 1)
+	assert.False(t, disableResults[0].Attempted)
+	assert.Equal(t, "monitor_error", disableResults[0].Reason)
+
+	unchanged, err := model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, common.ChannelStatusEnabled, unchanged.Status)
+}
+
+func resetChannelAlertStateForTest(t *testing.T) {
+	t.Helper()
+	previousResetNeeded := channelAlertResetNeeded.Swap(false)
+	previousMaster := common.IsMasterNode
+	common.IsMasterNode = true
+	channelAlertStateMu.Lock()
+	previousStates := channelAlertStates
+	previousUnreliableTo := channelAlertUnreliableTo.Load()
+	previousPending := channelAlertPending.Load()
+	channelAlertStates = make(map[int]channelAlertMemoryState)
+	channelAlertUnreliableTo.Store(0)
+	channelAlertPending.Store(0)
+	channelAlertGeneration.Add(1)
+	channelAlertStateMu.Unlock()
+	channelErrorAlertDedupe.Lock()
+	previousErrorDedupe := channelErrorAlertDedupe.entries
+	channelErrorAlertDedupe.entries = make(map[string]userSpendAlertReservation)
+	channelErrorAlertDedupe.Unlock()
+	userSpendAlertDedupe.Lock()
+	previousSpendDedupe := userSpendAlertDedupe.entries
+	userSpendAlertDedupe.entries = make(map[string]userSpendAlertReservation)
+	userSpendAlertDedupe.Unlock()
+	t.Cleanup(func() {
+		common.IsMasterNode = previousMaster
+		channelAlertResetNeeded.Store(previousResetNeeded)
+		channelAlertStateMu.Lock()
+		channelAlertStates = previousStates
+		channelAlertUnreliableTo.Store(previousUnreliableTo)
+		channelAlertPending.Store(previousPending)
+		channelAlertGeneration.Add(1)
+		channelAlertStateMu.Unlock()
+		channelErrorAlertDedupe.Lock()
+		channelErrorAlertDedupe.entries = previousErrorDedupe
+		channelErrorAlertDedupe.Unlock()
+		userSpendAlertDedupe.Lock()
+		userSpendAlertDedupe.entries = previousSpendDedupe
+		userSpendAlertDedupe.Unlock()
+	})
+}
+
+func newChannelAlertTaskForTest(t *testing.T) *model.SystemTask {
+	t.Helper()
+	task, err := model.CreateSystemTask(model.SystemTaskTypeChannelLatency, nil, nil)
+	require.NoError(t, err)
+	_, claimed, err := model.ClaimSystemTask(task.ID, task.Type, "channel-alert-test", common.GetTimestamp()+60)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	return task
+}
+
+func TestChannelAlertCombinedNotificationAndFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		webhook      bool
+		incomplete   bool
+		logDBFailed  bool
+		configFailed bool
+		wantDisabled bool
+		wantNotice   string
+	}{
+		{name: "combined", webhook: true, wantDisabled: true, wantNotice: "sent"},
+		{name: "no webhook", wantDisabled: true, wantNotice: "skipped"},
+		{name: "incomplete samples", webhook: true, incomplete: true, wantNotice: "sent"},
+		{name: "log query failed", webhook: true, logDBFailed: true, wantNotice: "sent"},
+		{name: "notification config failed", webhook: true, configFailed: true, wantNotice: "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			resetChannelAlertStateForTest(t)
+			resetChannelLatencyCooldowns()
+			t.Cleanup(resetChannelLatencyCooldowns)
+			require.NoError(t, model.DB.AutoMigrate(&model.Ability{}))
+			previousSetting := *operation_setting.GetMonitorSetting()
+			setting := operation_setting.GetMonitorSetting()
+			setting.ChannelLatencyAlertEnabled = true
+			setting.ChannelLatencyAlertConsecutive = 3
+			setting.ChannelErrorAutoDisableEnabled = true
+			setting.ChannelErrorAutoDisableConsecutive = 3
+			setting.UserSpendAlertEnabled = true
+			setting.UserSpendAlertWindowMinutes = 10
+			setting.UserSpendAlertThreshold = 100
+			previousAutoDisable, previousQuotaUnit := common.AutomaticDisableChannelEnabled, common.QuotaPerUnit
+			previousGeneral := *operation_setting.GetGeneralSetting()
+			common.AutomaticDisableChannelEnabled, common.QuotaPerUnit = true, 1000
+			operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+			t.Cleanup(func() {
+				*operation_setting.GetMonitorSetting() = previousSetting
+				*operation_setting.GetGeneralSetting() = previousGeneral
+				common.AutomaticDisableChannelEnabled, common.QuotaPerUnit = previousAutoDisable, previousQuotaUnit
+			})
+			autoBan := 1
+			channel := model.Channel{Id: 601, Name: "combined-channel", Key: "private-channel-key", Status: common.ChannelStatusEnabled, AutoBan: &autoBan}
+			require.NoError(t, model.DB.Create(&channel).Error)
+			now := time.Now()
+			require.NoError(t, model.DB.Create(&model.User{Id: 602, Username: "top-spender"}).Error)
+			require.NoError(t, model.LOG_DB.Create(&model.Log{UserId: 602, CreatedAt: now.Add(-time.Minute).Unix(), Type: model.LogTypeConsume, Quota: 101000}).Error)
+			channelAlertStateMu.Lock()
+			channelAlertStates[channel.Id] = channelAlertMemoryState{
+				channelAlertEvent: channelAlertEvent{ChannelID: channel.Id, ChannelName: channel.Name, UsingKey: channel.Key, AutoBan: true, At: now, Generation: channelAlertGeneration.Load()},
+				Count:             3, Version: 1,
+			}
+			channelAlertStateMu.Unlock()
+			enabled := true
+			webhook := ""
+			if tc.webhook {
+				webhook = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=combined-fixture"
+			}
+			_, err := model.SaveChannelAlertNotificationConfig(model.ChannelAlertNotificationPatch{WeComEnabled: &enabled, WeComWebhook: &webhook})
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				require.NoError(t, model.DB.Where("key = ?", model.ChannelAlertNotificationConfigKey).Delete(&model.Option{}).Error)
+			})
+			if tc.configFailed {
+				require.NoError(t, model.DB.Model(&model.Option{}).Where("key = ?", model.ChannelAlertNotificationConfigKey).Update("value", "invalid").Error)
+			}
+			if tc.incomplete {
+				markChannelAlertUnreliable(now)
+			}
+			if tc.logDBFailed {
+				previousLogDB := model.LOG_DB
+				model.LOG_DB = nil
+				t.Cleanup(func() { model.LOG_DB = previousLogDB })
+			}
+			sent := 0
+			client := &http.Client{Transport: reportRobotRoundTripper(func(request *http.Request) (*http.Response, error) {
+				sent++
+				body, err := io.ReadAll(request.Body)
+				require.NoError(t, err)
+				assert.Contains(t, string(body), "首字异常")
+				assert.Contains(t, string(body), "连续报错")
+				assert.NotContains(t, string(body), "private-channel-key")
+				if !tc.logDBFailed {
+					assert.Contains(t, string(body), "top-spender")
+					assert.Contains(t, string(body), "101.00")
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"errcode":0}`)), Header: make(http.Header)}, nil
+			})}
+			snapshot := channellatency.WindowSnapshot{Channels: []channellatency.ChannelStat{{ChannelID: channel.Id, Requests: 3, Slow: 3, ConsecutiveSlow: 3}}}
+			task := newChannelAlertTaskForTest(t)
+			result, err := runChannelLatencyAlertCheck(context.Background(), task, "channel-alert-test", now, snapshot, client)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantNotice, result.Notification)
+			require.Len(t, result.AutoDisabledChannels, 1)
+			assert.Equal(t, tc.wantDisabled, result.AutoDisabledChannels[0].Succeeded)
+			reloaded, err := model.GetChannelById(channel.Id, true)
+			require.NoError(t, err)
+			wantStatus := common.ChannelStatusEnabled
+			if tc.wantDisabled {
+				wantStatus = common.ChannelStatusAutoDisabled
+			}
+			assert.Equal(t, wantStatus, reloaded.Status)
+			if tc.wantNotice == "sent" {
+				assert.Equal(t, 1, sent, "all alert categories use one merged message")
+			}
+		})
+	}
+}
+
+func TestChannelAlertSpendDisplayUnitsAndWindowDedupe(t *testing.T) {
+	previousGeneral := *operation_setting.GetGeneralSetting()
+	previousUnit, previousRate := common.QuotaPerUnit, operation_setting.USDExchangeRate
+	t.Cleanup(func() {
+		*operation_setting.GetGeneralSetting() = previousGeneral
+		common.QuotaPerUnit, operation_setting.USDExchangeRate = previousUnit, previousRate
+	})
+	common.QuotaPerUnit, operation_setting.USDExchangeRate = 1000, 7
+	for _, tc := range []struct{ currency, want string }{
+		{operation_setting.QuotaDisplayTypeUSD, "1"},
+		{operation_setting.QuotaDisplayTypeCNY, "7"},
+		{operation_setting.QuotaDisplayTypeCustom, "2.5"},
+		{operation_setting.QuotaDisplayTypeTokens, "1000"},
+	} {
+		operation_setting.GetGeneralSetting().QuotaDisplayType = tc.currency
+		operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate = 2.5
+		assert.Equal(t, tc.want, quotaToDisplayAmount(1000, tc.currency).String())
+	}
+	now := time.Unix(6000, 0)
+	key := userSpendAlertKey(now, 991, 10)
+	assert.True(t, reserveUserSpendAlertInMemory(key, "fixture", now, 10*time.Minute))
+	assert.False(t, reserveUserSpendAlertInMemory(key, "fixture2", now.Add(time.Minute), 10*time.Minute))
+	releaseUserSpendAlerts([]userSpendAlertReservation{{key: key, token: "fixture"}})
+	assert.True(t, reserveUserSpendAlertInMemory(key, "retry", now, 10*time.Minute), "failed delivery can retry")
+	releaseUserSpendAlerts([]userSpendAlertReservation{{key: key, token: "retry"}})
 }

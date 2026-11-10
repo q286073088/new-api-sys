@@ -72,7 +72,7 @@ func IsRequestPolicyOption(key string) bool {
 		return true
 	}
 	switch key {
-	case "CheckSensitiveEnabled", "CheckSensitiveOnPromptEnabled", "SensitiveWords", "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "monitor_setting.channel_test_prompt", "monitor_setting.channel_test_max_tokens", "monitor_setting.channel_latency_alert_enabled", "monitor_setting.channel_latency_threshold_seconds", "monitor_setting.channel_latency_alert_consecutive", "monitor_setting.channel_latency_alert_cooldown_minutes", "perf_metrics_setting.exclude_errors_enabled", "perf_metrics_setting.excluded_status_codes", "RetryTimes", "ModelRetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
+	case "CheckSensitiveEnabled", "CheckSensitiveOnPromptEnabled", "SensitiveWords", "AutomaticEnableChannelEnabled", "ChannelDisableThreshold", "monitor_setting.auto_test_channel_enabled", "monitor_setting.auto_test_channel_minutes", "monitor_setting.channel_test_concurrency", "monitor_setting.channel_test_mode", "monitor_setting.channel_test_prompt", "monitor_setting.channel_test_max_tokens", "monitor_setting.channel_latency_alert_enabled", "monitor_setting.channel_latency_threshold_seconds", "monitor_setting.channel_latency_alert_consecutive", "monitor_setting.channel_latency_alert_cooldown_minutes", "monitor_setting.channel_error_auto_disable_enabled", "monitor_setting.channel_error_auto_disable_consecutive", "monitor_setting.user_spend_alert_enabled", "monitor_setting.user_spend_alert_window_minutes", "monitor_setting.user_spend_alert_threshold", "perf_metrics_setting.exclude_errors_enabled", "perf_metrics_setting.excluded_status_codes", "RetryTimes", "ModelRetryTimes", "AutomaticRetryStatusCodes", "AutomaticDisableChannelEnabled", "AutomaticDisableStatusCodes", "AutomaticDisableKeywords":
 		return true
 	}
 	return false
@@ -146,7 +146,7 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 		return nil, err
 	}
 	snapshot.DisableKeywords = strings.Split(raw["AutomaticDisableKeywords"], "\n")
-	for _, key := range []string{"CheckSensitiveEnabled", "CheckSensitiveOnPromptEnabled", "AutomaticEnableChannelEnabled", "monitor_setting.auto_test_channel_enabled", "monitor_setting.channel_latency_alert_enabled"} {
+	for _, key := range []string{"CheckSensitiveEnabled", "CheckSensitiveOnPromptEnabled", "AutomaticEnableChannelEnabled", "monitor_setting.auto_test_channel_enabled", "monitor_setting.channel_latency_alert_enabled", "monitor_setting.channel_error_auto_disable_enabled", "monitor_setting.user_spend_alert_enabled"} {
 		if _, err := strconv.ParseBool(raw[key]); err != nil {
 			return nil, fmt.Errorf("invalid boolean: %s", key)
 		}
@@ -173,6 +173,15 @@ func BuildRequestPolicy(options map[string]string) (*RequestPolicySnapshot, erro
 		return nil, err
 	}
 	if err := operation_setting.ValidateChannelLatencyAlertCooldownMinutes(raw["monitor_setting.channel_latency_alert_cooldown_minutes"]); err != nil {
+		return nil, err
+	}
+	if err := operation_setting.ValidateChannelErrorAutoDisableConsecutive(raw["monitor_setting.channel_error_auto_disable_consecutive"]); err != nil {
+		return nil, err
+	}
+	if err := operation_setting.ValidateUserSpendAlertWindowMinutes(raw["monitor_setting.user_spend_alert_window_minutes"]); err != nil {
+		return nil, err
+	}
+	if err := operation_setting.ValidateUserSpendAlertThreshold(raw["monitor_setting.user_spend_alert_threshold"]); err != nil {
 		return nil, err
 	}
 	if _, err := perf_metrics_setting.ParseExcludedStatusCodes(raw["perf_metrics_setting.excluded_status_codes"]); err != nil {

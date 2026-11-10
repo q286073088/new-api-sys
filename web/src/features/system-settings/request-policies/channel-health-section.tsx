@@ -59,6 +59,7 @@ import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useResetForm } from '../hooks/use-reset-form'
 import { safeNumberFieldProps } from '../utils/numeric-field'
+import { ChannelAlertNotificationSettings } from './channel-alert-notification-settings'
 import type { HealthSettings } from './defaults'
 import { useSavePolicy } from './use-save-policy'
 
@@ -156,6 +157,25 @@ const createChannelHealthSchema = (
           .int(t('Enter a positive integer'))
           .min(1, t('Alert cooldown must be between 1 and 1,440 minutes'))
           .max(1_440, t('Alert cooldown must be between 1 and 1,440 minutes')),
+        channel_error_auto_disable_enabled: z.boolean(),
+        channel_error_auto_disable_consecutive: z.coerce
+          .number()
+          .int(t('Enter a positive integer'))
+          .min(1, t('Consecutive errors must be between 1 and 100'))
+          .max(100, t('Consecutive errors must be between 1 and 100')),
+        user_spend_alert_enabled: z.boolean(),
+        user_spend_alert_window_minutes: z.coerce
+          .number()
+          .int(t('Enter a positive integer'))
+          .min(1, t('Spend alert window must be between 1 and 1,440 minutes'))
+          .max(
+            1440,
+            t('Spend alert window must be between 1 and 1,440 minutes')
+          ),
+        user_spend_alert_threshold: z.coerce
+          .number()
+          .positive(t('Spend alert threshold must be greater than 0'))
+          .max(1000000, t('Spend alert threshold must not exceed 1,000,000')),
       }),
     })
     .superRefine((values, ctx) => {
@@ -203,6 +223,11 @@ type NormalizedChannelHealthValues = {
   'monitor_setting.channel_latency_threshold_seconds': number
   'monitor_setting.channel_latency_alert_consecutive': number
   'monitor_setting.channel_latency_alert_cooldown_minutes': number
+  'monitor_setting.channel_error_auto_disable_enabled': boolean
+  'monitor_setting.channel_error_auto_disable_consecutive': number
+  'monitor_setting.user_spend_alert_enabled': boolean
+  'monitor_setting.user_spend_alert_window_minutes': number
+  'monitor_setting.user_spend_alert_threshold': number
 }
 
 function normalizeChannelTestMode(value?: string): ChannelTestMode {
@@ -251,6 +276,16 @@ const buildFormDefaults = (
       defaults['monitor_setting.channel_latency_alert_consecutive'],
     channel_latency_alert_cooldown_minutes:
       defaults['monitor_setting.channel_latency_alert_cooldown_minutes'],
+    channel_error_auto_disable_enabled:
+      defaults['monitor_setting.channel_error_auto_disable_enabled'],
+    channel_error_auto_disable_consecutive:
+      defaults['monitor_setting.channel_error_auto_disable_consecutive'],
+    user_spend_alert_enabled:
+      defaults['monitor_setting.user_spend_alert_enabled'],
+    user_spend_alert_window_minutes:
+      defaults['monitor_setting.user_spend_alert_window_minutes'],
+    user_spend_alert_threshold:
+      defaults['monitor_setting.user_spend_alert_threshold'],
   },
 })
 
@@ -292,6 +327,16 @@ const normalizeDefaults = (
     defaults['monitor_setting.channel_latency_alert_consecutive'],
   'monitor_setting.channel_latency_alert_cooldown_minutes':
     defaults['monitor_setting.channel_latency_alert_cooldown_minutes'],
+  'monitor_setting.channel_error_auto_disable_enabled':
+    defaults['monitor_setting.channel_error_auto_disable_enabled'],
+  'monitor_setting.channel_error_auto_disable_consecutive':
+    defaults['monitor_setting.channel_error_auto_disable_consecutive'],
+  'monitor_setting.user_spend_alert_enabled':
+    defaults['monitor_setting.user_spend_alert_enabled'],
+  'monitor_setting.user_spend_alert_window_minutes':
+    defaults['monitor_setting.user_spend_alert_window_minutes'],
+  'monitor_setting.user_spend_alert_threshold':
+    defaults['monitor_setting.user_spend_alert_threshold'],
 })
 
 const normalizeFormValues = (
@@ -330,6 +375,16 @@ const normalizeFormValues = (
     values.monitor_setting.channel_latency_alert_consecutive,
   'monitor_setting.channel_latency_alert_cooldown_minutes':
     values.monitor_setting.channel_latency_alert_cooldown_minutes,
+  'monitor_setting.channel_error_auto_disable_enabled':
+    values.monitor_setting.channel_error_auto_disable_enabled,
+  'monitor_setting.channel_error_auto_disable_consecutive':
+    values.monitor_setting.channel_error_auto_disable_consecutive,
+  'monitor_setting.user_spend_alert_enabled':
+    values.monitor_setting.user_spend_alert_enabled,
+  'monitor_setting.user_spend_alert_window_minutes':
+    values.monitor_setting.user_spend_alert_window_minutes,
+  'monitor_setting.user_spend_alert_threshold':
+    values.monitor_setting.user_spend_alert_threshold,
 })
 
 export function ChannelHealthSection({
@@ -656,7 +711,7 @@ export function ChannelHealthSection({
             <h4 className='text-sm font-medium'>{t('First-byte alerts')}</h4>
             <p className='text-muted-foreground text-xs'>
               {t(
-                'Checks streamed requests every 10 minutes, including any delay since the previous check, and sends an alert through the business report robot when a channel keeps missing its first-byte target. Channels without requests are ignored.'
+                'Checks streamed requests every 10 minutes and sends alerts through the separately configured WeCom robot when a channel keeps missing its first-byte target. Channels without requests are ignored.'
               )}
             </p>
             <SettingsFormGrid>
@@ -669,7 +724,7 @@ export function ChannelHealthSection({
                       <FormLabel>{t('Channel first-byte alerts')}</FormLabel>
                       <FormDescription>
                         {t(
-                          'Runs in the background on the master node and never affects client requests.'
+                          'The master node runs this check every 10 minutes in the background; client requests are never blocked.'
                         )}
                       </FormDescription>
                     </SettingsSwitchContent>
@@ -699,7 +754,7 @@ export function ChannelHealthSection({
                     </FormControl>
                     <FormDescription>
                       {t(
-                        'A streamed request is slow when its first byte takes longer than this value.'
+                        'A streamed request is slow when its first byte takes longer than this value. Slow first-byte requests only trigger alerts, not automatic disabling.'
                       )}
                     </FormDescription>
                     <FormMessage />
@@ -749,6 +804,142 @@ export function ChannelHealthSection({
                       {t(
                         'Minimum time before the same channel can trigger another alert.'
                       )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </SettingsFormGrid>
+          </div>
+
+          <Separator />
+
+          <div className='flex min-w-0 flex-col gap-4'>
+            <h4 className='text-sm font-medium'>
+              {t('Consecutive channel errors')}
+            </h4>
+            <SettingsFormGrid>
+              <FormField
+                control={form.control}
+                name='monitor_setting.channel_error_auto_disable_enabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>
+                        {t('Auto-disable after consecutive errors')}
+                      </FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Only consecutive upstream failures count; success resets the count. Disabling also requires global auto-disable and channel AutoBan. Monitoring anomalies only alert and never disable channels.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='monitor_setting.channel_error_auto_disable_consecutive'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      {t('Consecutive errors before disabling')}
+                    </FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={1}
+                        max={100}
+                        step={1}
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Runs every 10 minutes on the master node. Only channels with requests are checked; monitoring anomalies only alert and never disable channels.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </SettingsFormGrid>
+          </div>
+
+          <Separator />
+
+          <div className='flex min-w-0 flex-col gap-4'>
+            <h4 className='text-sm font-medium'>{t('User spend alerts')}</h4>
+            <SettingsFormGrid>
+              <FormField
+                control={form.control}
+                name='monitor_setting.user_spend_alert_enabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Alert on high user spend')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Alerts with the top 3 users whose settled net spend exceeds the threshold. Windows shorter than 10 minutes may be missed between checks.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='monitor_setting.user_spend_alert_window_minutes'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Spend alert window (minutes)')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={1}
+                        max={1440}
+                        step={1}
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Window for calculating settled net spend (1-1,440 minutes).'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='monitor_setting.user_spend_alert_threshold'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Spend alert threshold')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min={0.000001}
+                        max={1000000}
+                        step='any'
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t('Uses the site’s current quota display unit.')}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -919,6 +1110,13 @@ export function ChannelHealthSection({
           </div>
         </SettingsForm>
       </Form>
+      <Separator />
+      <div className='flex min-w-0 flex-col gap-4'>
+        <h4 className='text-sm font-medium'>
+          {t('Channel alert notifications')}
+        </h4>
+        <ChannelAlertNotificationSettings />
+      </div>
     </SettingsSection>
   )
 }

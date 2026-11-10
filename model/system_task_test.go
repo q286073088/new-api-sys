@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"os"
 	"testing"
 
@@ -40,14 +41,20 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 			sqlDB, err := db.DB()
 			require.NoError(t, err)
 			sqlDB.SetMaxOpenConns(1)
-			previousDB := DB
-			DB = db
+			previousDB, previousLogDB := DB, LOG_DB
+			previousMainType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
+			DB, LOG_DB = db, db
+			common.SetDatabaseTypes(common.DatabaseType(dialect), common.DatabaseType(dialect))
+			initCol()
 			t.Cleanup(func() {
-				DB = previousDB
-				require.NoError(t, db.Migrator().DropTable(&SystemTask{}, &Option{}, &Channel{}))
+				DB, LOG_DB = previousDB, previousLogDB
+				common.SetDatabaseTypes(previousMainType, previousLogType)
+				initCol()
+				require.NoError(t, db.Migrator().DropTable(&SystemTask{}, &Option{}, &Channel{}, &Ability{}, &User{}, "logs"))
 				require.NoError(t, sqlDB.Close())
 			})
-			require.NoError(t, db.AutoMigrate(&SystemTask{}, &Option{}, &Channel{}))
+			require.NoError(t, db.AutoMigrate(&SystemTask{}, &Option{}, &Channel{}, &Ability{}, &User{}))
+			require.NoError(t, db.Table("logs").AutoMigrate(&Log{}))
 			var version string
 			versionQuery := "SELECT version()"
 			if dialect == "sqlite" {
@@ -80,6 +87,83 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 			summary, err := common.Marshal(persisted.Masked())
 			require.NoError(t, err)
 			assert.NotContains(t, string(summary), "wecom-test-key", "API summaries must never expose webhook tokens")
+
+			alertURL := "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=separate-alert-key"
+			alertConfig, err := SaveChannelAlertNotificationConfig(ChannelAlertNotificationPatch{WeComEnabled: &enabled, WeComWebhook: &alertURL})
+			require.NoError(t, err)
+			assert.True(t, alertConfig.Masked()["wecom_webhook_configured"])
+			alertConfig, err = SaveChannelAlertNotificationConfig(ChannelAlertNotificationPatch{WeComEnabled: &enabled})
+			require.NoError(t, err)
+			assert.Equal(t, alertURL, alertConfig.WeComWebhook, "omitted alert credentials are preserved")
+			_, err = SaveChannelAlertNotificationConfig(ChannelAlertNotificationPatch{WeComWebhook: &invalidURL})
+			require.Error(t, err)
+			alertConfig, err = GetChannelAlertNotificationConfig()
+			require.NoError(t, err)
+			assert.Equal(t, alertURL, alertConfig.WeComWebhook)
+			summary, err = common.Marshal(alertConfig.Masked())
+			require.NoError(t, err)
+			assert.NotContains(t, string(summary), "separate-alert-key")
+			emptyURL := ""
+			alertConfig, err = SaveChannelAlertNotificationConfig(ChannelAlertNotificationPatch{WeComWebhook: &emptyURL})
+			require.NoError(t, err)
+			assert.False(t, alertConfig.Masked()["wecom_webhook_configured"])
+			weeklyConfig, err := GetBusinessReportNotificationConfig()
+			require.NoError(t, err)
+			assert.Equal(t, wecomURL, weeklyConfig.WeComWebhook, "clearing alert settings never changes weekly reports")
+
+			logs := []Log{
+				{UserId: 1, Type: LogTypeConsume, Quota: 900, CreatedAt: 100},
+				{UserId: 1, Type: LogTypeRefund, Quota: -100, CreatedAt: 110},
+				{UserId: 2, Type: LogTypeConsume, Quota: 1200, CreatedAt: 120, ModelName: "image-task"},
+				{UserId: 2, Type: LogTypeRefund, Quota: 100, CreatedAt: 130},
+				{UserId: 3, Type: LogTypeConsume, Quota: 1000, CreatedAt: 140, ModelName: "video-task"},
+				{UserId: 4, Type: LogTypeConsume, Quota: 700, CreatedAt: 150},
+				{UserId: 5, Type: LogTypeConsume, Quota: 500, CreatedAt: 160},
+				{UserId: 6, Type: LogTypeConsume, Quota: 9000, CreatedAt: 99},
+				{UserId: 7, Type: LogTypeConsume, Quota: 9000, CreatedAt: 200},
+				{UserId: 8, Type: LogTypeTopup, Quota: 9000, CreatedAt: 150},
+			}
+			require.NoError(t, db.Table("logs").Create(&logs).Error)
+			spend, err := QueryUserSpendAggregates(context.Background(), 100, 200, 500)
+			require.NoError(t, err)
+			assert.Equal(t, []UserSpendAggregate{{UserID: 2, Quota: 1100}, {UserID: 3, Quota: 1000}, {UserID: 1, Quota: 800}}, spend,
+				"only the three highest settled net spenders within the window are returned")
+			spend, err = QueryUserSpendAggregates(context.Background(), 100, 200, 1100)
+			require.NoError(t, err)
+			assert.Empty(t, spend, "spend equal to the threshold does not alert")
+
+			autoBan := 1
+			guardedChannel := Channel{Id: 75, Name: "guarded", Status: common.ChannelStatusEnabled, Key: "fixture-key", AutoBan: &autoBan}
+			require.NoError(t, db.Create(&guardedChannel).Error)
+			states, err := LoadChannelAlertDisableStates(context.Background(), []int{75})
+			require.NoError(t, err)
+			require.Contains(t, states, 75)
+			assert.False(t, AutoDisableChannelForAlert(context.Background(), states[75], "", "errors", func() bool { return false }),
+				"incomplete monitor samples cannot change channel state")
+			reloaded, err := GetChannelById(75, true)
+			require.NoError(t, err)
+			assert.Equal(t, common.ChannelStatusEnabled, reloaded.Status)
+			assert.True(t, AutoDisableChannelForAlert(context.Background(), states[75], "", "errors", func() bool { return true }))
+			reloaded, err = GetChannelById(75, true)
+			require.NoError(t, err)
+			assert.Equal(t, common.ChannelStatusAutoDisabled, reloaded.Status)
+			require.NoError(t, db.Model(&Channel{}).Where("id = ?", 75).Update("status", common.ChannelStatusManuallyDisabled).Error)
+			assert.False(t, AutoDisableChannelForAlert(context.Background(), states[75], "", "errors", func() bool { return true }))
+			assert.False(t, UpdateChannelStatus(75, "", common.ChannelStatusAutoDisabled, "errors"), "manual disabling is never overwritten")
+			require.NoError(t, db.Where("id = ?", 75).Delete(&Channel{}).Error)
+			multiChannel := Channel{Id: 76, Name: "multi-key", Status: common.ChannelStatusEnabled, Key: "failed-key\nhealthy-key\nmanual-key", AutoBan: &autoBan,
+				ChannelInfo: ChannelInfo{IsMultiKey: true, MultiKeySize: 3, MultiKeyStatusList: map[int]int{2: common.ChannelStatusManuallyDisabled}}}
+			require.NoError(t, db.Create(&multiChannel).Error)
+			states, err = LoadChannelAlertDisableStates(context.Background(), []int{76})
+			require.NoError(t, err)
+			assert.True(t, AutoDisableChannelForAlert(context.Background(), states[76], "failed-key", "errors", func() bool { return true }))
+			reloaded, err = GetChannelById(76, true)
+			require.NoError(t, err)
+			assert.Equal(t, common.ChannelStatusEnabled, reloaded.Status, "healthy keys keep the multi-key channel available")
+			assert.Equal(t, common.ChannelStatusAutoDisabled, reloaded.ChannelInfo.MultiKeyStatusList[0])
+			assert.Equal(t, common.ChannelStatusManuallyDisabled, reloaded.ChannelInfo.MultiKeyStatusList[2])
+			assert.False(t, UpdateChannelStatus(76, "manual-key", common.ChannelStatusAutoDisabled, "errors"))
+			require.NoError(t, db.Where("id = ?", 76).Delete(&Channel{}).Error)
 
 			tasks := []SystemTask{
 				{TaskID: "model-failed-old", Type: SystemTaskTypeModelUpdate, Status: SystemTaskStatusFailed},
@@ -218,6 +302,49 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 			require.NoError(t, db.Where("type = ?", SystemTaskTypeChannelLatency).Delete(&SystemTask{}).Error)
 		})
 	}
+}
+
+func TestChannelAlertSpendQueryClickHouse(t *testing.T) {
+	if os.Getenv("TEST_CLICKHOUSE_DSN") == "" {
+		t.Skip("set TEST_CLICKHOUSE_DSN to an empty disposable ClickHouse database")
+	}
+	db, kind, err := chooseDB("TEST_CLICKHOUSE_DSN", true)
+	require.NoError(t, err)
+	require.Equal(t, common.DatabaseTypeClickHouse, kind)
+	var tables []string
+	require.NoError(t, db.Raw("SHOW TABLES").Scan(&tables).Error)
+	require.Empty(t, tables, "ClickHouse tests require an empty disposable database")
+	previousLogDB, previousLogType := LOG_DB, common.LogDatabaseType()
+	LOG_DB = db
+	common.SetLogDatabaseType(kind)
+	initCol()
+	t.Cleanup(func() {
+		assert.NoError(t, db.Exec("DROP TABLE IF EXISTS logs").Error)
+		sqlDB, err := db.DB()
+		if assert.NoError(t, err) {
+			assert.NoError(t, sqlDB.Close())
+		}
+		LOG_DB = previousLogDB
+		common.SetLogDatabaseType(previousLogType)
+		initCol()
+	})
+	var version string
+	require.NoError(t, db.Raw("SELECT version()").Scan(&version).Error)
+	t.Logf("ClickHouse %s", version)
+	require.NoError(t, migrateClickHouseLogDB())
+	logs := []Log{
+		{UserId: 11, Type: LogTypeConsume, Quota: 1200, CreatedAt: 120},
+		{UserId: 11, Type: LogTypeRefund, Quota: -200, CreatedAt: 130},
+		{UserId: 12, Type: LogTypeConsume, Quota: 900, CreatedAt: 140},
+		{UserId: 13, Type: LogTypeConsume, Quota: 1000, CreatedAt: 150},
+		{UserId: 14, Type: LogTypeConsume, Quota: 700, CreatedAt: 160},
+	}
+	for i := range logs {
+		require.NoError(t, createLog(&logs[i]))
+	}
+	results, err := QueryUserSpendAggregates(context.Background(), 100, 200, 500)
+	require.NoError(t, err)
+	assert.Equal(t, []UserSpendAggregate{{UserID: 11, Quota: 1000}, {UserID: 13, Quota: 1000}, {UserID: 12, Quota: 900}}, results)
 }
 
 type testSystemTaskPayload struct {
