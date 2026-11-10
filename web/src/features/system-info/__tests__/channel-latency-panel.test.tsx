@@ -420,7 +420,7 @@ it('shows combined alert totals, capped disable results and only the top three s
   expect(await screen.findByText('First-byte results: 2 of 12')).toBeVisible()
   expect(screen.getByText('Consecutive channel errors: 1 of 5')).toBeVisible()
   expect(screen.getByText('Automatic disable results: 2 of 7')).toBeVisible()
-  expect(screen.getByText('Top 3 of 9 high-spend users')).toBeVisible()
+  expect(screen.getByText('Top 3 high-spend users')).toBeVisible()
   expect(
     screen.getByText(/One or more result lists are capped at 100 entries/)
   ).toBeVisible()
@@ -482,11 +482,12 @@ it('explains semicolon-separated monitoring warnings without reporting a disable
     'The monitor task was cancelled before automatic disabling.',
     'Notification settings could not be loaded.',
     'Monitor state could not be read; automatic disabling was skipped.',
-    'future_warning',
+    'An unknown monitoring issue occurred.',
     'Monitoring issues only raise alerts; automatic channel disabling is skipped.',
   ]) {
     expect(within(warning).getByText(message)).toBeVisible()
   }
+  expect(within(warning).queryByText('future_warning')).not.toBeInTheDocument()
   expect(
     within(warning).getAllByText('Notification settings could not be loaded.')
   ).toHaveLength(1)

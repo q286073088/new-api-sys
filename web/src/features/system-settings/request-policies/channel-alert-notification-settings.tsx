@@ -108,7 +108,7 @@ type NotificationFormValues = z.infer<
   ReturnType<typeof createNotificationSchema>
 >
 
-async function readSettings(fallback: string) {
+async function readSettings(fallback: string): Promise<NotificationSettings> {
   const response = await api.get<SettingsResponse>(SETTINGS_URL)
   if (!response.data.success || !response.data.data) {
     throw createServerError(response.data, fallback)
@@ -116,7 +116,10 @@ async function readSettings(fallback: string) {
   return response.data.data
 }
 
-async function saveSettings(payload: UpdatePayload, fallback: string) {
+async function saveSettings(
+  payload: UpdatePayload,
+  fallback: string
+): Promise<NotificationSettings> {
   const response = await api.put<SettingsResponse>(SETTINGS_URL, payload)
   if (!response.data.success || !response.data.data) {
     throw createServerError(response.data, fallback)
@@ -194,7 +197,7 @@ function NotificationForm(props: { settings: NotificationSettings }) {
     },
   })
 
-  function handleSubmit(values: NotificationFormValues) {
+  function handleSubmit(values: NotificationFormValues): void {
     if (saveMutation.isPending) return
     const payload: UpdatePayload = {}
     if (

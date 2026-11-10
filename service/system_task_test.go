@@ -532,6 +532,41 @@ func TestChannelAlertMonitorResetsSuccessAndExpiresIdleState(t *testing.T) {
 	assert.Empty(t, currentChannelErrorSnapshots(now), "an idle channel's error streak expires")
 }
 
+func TestChannelAlertMonitorDropsStaleGenerationStateAndEvents(t *testing.T) {
+	resetChannelAlertStateForTest(t)
+	setting := operation_setting.GetMonitorSetting()
+	previous := *setting
+	setting.ChannelErrorAutoDisableEnabled = true
+	t.Cleanup(func() { *setting = previous })
+
+	now := time.Now()
+	staleGeneration := channelAlertGeneration.Load()
+	channelAlertStateMu.Lock()
+	channelAlertStates[303] = channelAlertMemoryState{
+		channelAlertEvent: channelAlertEvent{
+			ChannelID: 303, ChannelName: "stale-channel", At: now, Generation: staleGeneration,
+		},
+		Count: 3,
+	}
+	channelAlertStateMu.Unlock()
+
+	channelAlertGeneration.Add(1)
+	assert.Empty(t, currentChannelErrorSnapshots(now), "states from an unreliable sample generation are ignored")
+	channelAlertStateMu.Lock()
+	_, staleStateRetained := channelAlertStates[303]
+	channelAlertStateMu.Unlock()
+	assert.False(t, staleStateRetained, "stale generation state is pruned")
+
+	processChannelAlertEvent(channelAlertEvent{
+		ChannelID: 303, ChannelName: "stale-channel", At: now, Generation: staleGeneration,
+	})
+	channelAlertStateMu.Lock()
+	_, staleEventRetained := channelAlertStates[303]
+	channelAlertStateMu.Unlock()
+	assert.False(t, staleEventRetained, "late events from an earlier generation cannot restore state")
+	assert.Empty(t, currentChannelErrorSnapshots(now), "late events from an earlier generation cannot restore stale state")
+}
+
 func TestChannelAlertAutoDisableIsSkippedWhenMonitoringIsUnreliable(t *testing.T) {
 	truncate(t)
 	resetChannelAlertStateForTest(t)
@@ -828,7 +863,11 @@ func TestChannelAlertCombinedNotificationAndFallback(t *testing.T) {
 				body, err := io.ReadAll(request.Body)
 				require.NoError(t, err)
 				assert.Contains(t, string(body), "首字异常")
-				assert.Contains(t, string(body), "连续报错")
+				if tc.incomplete {
+					assert.NotContains(t, string(body), "连续报错")
+				} else {
+					assert.Contains(t, string(body), "连续报错")
+				}
 				assert.NotContains(t, string(body), "private-channel-key")
 				if !tc.logDBFailed {
 					assert.Contains(t, string(body), "top-spender")
@@ -841,8 +880,13 @@ func TestChannelAlertCombinedNotificationAndFallback(t *testing.T) {
 			result, err := runChannelLatencyAlertCheck(context.Background(), task, "channel-alert-test", now, snapshot, client)
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantNotice, result.Notification)
-			require.Len(t, result.AutoDisabledChannels, 1)
-			assert.Equal(t, tc.wantDisabled, result.AutoDisabledChannels[0].Succeeded)
+			if tc.incomplete {
+				assert.Empty(t, result.ErrorChannels, "stale streaks are excluded after samples become incomplete")
+				assert.Empty(t, result.AutoDisabledChannels)
+			} else {
+				require.Len(t, result.AutoDisabledChannels, 1)
+				assert.Equal(t, tc.wantDisabled, result.AutoDisabledChannels[0].Succeeded)
+			}
 			reloaded, err := model.GetChannelById(channel.Id, true)
 			require.NoError(t, err)
 			wantStatus := common.ChannelStatusEnabled

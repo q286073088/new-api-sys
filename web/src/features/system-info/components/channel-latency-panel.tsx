@@ -136,7 +136,7 @@ function channelAlertReasonText(
     case 'disable_failed':
       return t('The channel status update failed.')
     default:
-      return reason
+      return t('An unknown monitoring issue occurred.')
   }
 }
 
@@ -338,9 +338,6 @@ export function ChannelLatencyPanel() {
                       result?.total_disable_results ?? disabledChannels.length
                     }
                     spendUsers={spendUsers}
-                    totalHighSpendUsers={
-                      result?.total_high_spend_users ?? spendUsers.length
-                    }
                     locale={locale}
                   />
                 </div>
@@ -387,7 +384,6 @@ function AlertRows(props: {
   >
   totalDisableResults: number
   spendUsers: NonNullable<ChannelLatencyRunResult['high_spend_users']>
-  totalHighSpendUsers: number
   locale?: string
 }) {
   const { t } = useTranslation()
@@ -468,7 +464,7 @@ function AlertRows(props: {
       {props.spendUsers.length > 0 && (
         <div>
           <p className='font-medium'>
-            {t('Top {{shown}} of {{total}} high-spend users', {
+            {t('Top {{shown}} high-spend users', {
               shown: formatNumber(
                 Math.min(
                   props.spendUsers.length,
@@ -476,7 +472,6 @@ function AlertRows(props: {
                 ),
                 props.locale
               ),
-              total: formatNumber(props.totalHighSpendUsers, props.locale),
             })}
           </p>
           <ul className='text-muted-foreground mt-1 space-y-1'>

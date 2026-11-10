@@ -70,7 +70,6 @@ type channelLatencyAlertResult struct {
 	TotalChannels        int                          `json:"total_channels"`
 	TotalErrorChannels   int                          `json:"total_error_channels"`
 	TotalDisableResults  int                          `json:"total_disable_results"`
-	TotalHighSpendUsers  int                          `json:"total_high_spend_users"`
 	ResultLimit          int                          `json:"result_limit"`
 	Truncated            bool                         `json:"truncated"`
 	AlertedCount         int                          `json:"alerted_count"`
@@ -184,7 +183,7 @@ func runChannelLatencyAlertCheck(ctx context.Context, task *model.SystemTask, ru
 		result.MonitorWarning = strings.Trim(strings.Join([]string{result.MonitorWarning, "channel_error_samples_incomplete"}, ";"), ";")
 	}
 	var err error
-	result.HighSpendUsers, result.TotalHighSpendUsers, err = userSpendResults(ctx, now, setting)
+	result.HighSpendUsers, err = userSpendResults(ctx, now, setting)
 	if err != nil {
 		result.MonitorWarning = appendChannelMonitorWarning(result.MonitorWarning, "user_spend_query_failed")
 	}
@@ -414,9 +413,9 @@ func channelErrorResults(ctx context.Context, task *model.SystemTask, runnerID s
 	return errors, disabled, warning
 }
 
-func userSpendResults(ctx context.Context, now time.Time, setting *operation_setting.MonitorSetting) ([]userSpendAlert, int, error) {
+func userSpendResults(ctx context.Context, now time.Time, setting *operation_setting.MonitorSetting) ([]userSpendAlert, error) {
 	if !setting.UserSpendAlertEnabled {
-		return nil, 0, nil
+		return nil, nil
 	}
 	window := time.Duration(setting.UserSpendAlertWindowMinutes) * time.Minute
 	end := now.Unix() + 1
@@ -427,7 +426,7 @@ func userSpendResults(ctx context.Context, now time.Time, setting *operation_set
 	if currency != operation_setting.QuotaDisplayTypeTokens {
 		if common.QuotaPerUnit <= 0 || math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) ||
 			operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate) <= 0 || math.IsNaN(operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)) || math.IsInf(operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate), 0) {
-			return nil, 0, fmt.Errorf("invalid quota display conversion")
+			return nil, fmt.Errorf("invalid quota display conversion")
 		}
 		minimumQuotaExclusive = threshold.Mul(decimal.NewFromFloat(common.QuotaPerUnit)).Div(
 			decimal.NewFromFloat(operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)),
@@ -435,13 +434,13 @@ func userSpendResults(ctx context.Context, now time.Time, setting *operation_set
 	}
 	minimumQuota := minimumQuotaExclusive.Floor().BigInt()
 	if !minimumQuota.IsInt64() {
-		return nil, 0, fmt.Errorf("user spend alert threshold is out of range")
+		return nil, fmt.Errorf("user spend alert threshold is out of range")
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	aggregates, err := model.QueryUserSpendAggregates(queryCtx, start, end, minimumQuota.Int64())
 	if err != nil || len(aggregates) == 0 {
-		return nil, 0, err
+		return nil, err
 	}
 	ids := make([]int, 0, len(aggregates))
 	for _, aggregate := range aggregates {
@@ -449,7 +448,7 @@ func userSpendResults(ctx context.Context, now time.Time, setting *operation_set
 	}
 	usernames, err := model.LoadUsernamesByID(queryCtx, ids)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	result := make([]userSpendAlert, 0, len(aggregates))
 	for _, aggregate := range aggregates {
@@ -462,7 +461,7 @@ func userSpendResults(ctx context.Context, now time.Time, setting *operation_set
 			Threshold: formatDisplayAmount(threshold, currency), Currency: currency, CurrencySymbol: operation_setting.GetCurrencySymbol(),
 		})
 	}
-	return result, len(result), nil
+	return result, nil
 }
 
 func quotaToDisplayAmount(quota int64, currency string) decimal.Decimal {

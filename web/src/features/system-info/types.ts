@@ -141,7 +141,6 @@ export type ChannelLatencyRunResult = {
   total_channels?: number
   total_error_channels?: number
   total_disable_results?: number
-  total_high_spend_users?: number
   result_limit?: number
   truncated?: boolean
   monitor_warning?: string

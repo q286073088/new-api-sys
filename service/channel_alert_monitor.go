@@ -198,6 +198,9 @@ func processChannelAlertEvent(event channelAlertEvent) {
 	}
 	channelAlertStateMu.Lock()
 	defer channelAlertStateMu.Unlock()
+	if event.Generation != channelAlertGeneration.Load() {
+		return
+	}
 	if event.Success {
 		delete(channelAlertStates, event.ChannelID)
 		deleteChannelErrorAlertDedupe(event.ChannelID)
@@ -227,8 +230,9 @@ func processChannelAlertEvent(event channelAlertEvent) {
 }
 
 func pruneChannelAlertMemoryLocked(now time.Time) {
+	generation := channelAlertGeneration.Load()
 	for id, state := range channelAlertStates {
-		if now.Sub(state.At) >= channelAlertStateTTL {
+		if state.Generation != generation || now.Sub(state.At) >= channelAlertStateTTL {
 			delete(channelAlertStates, id)
 		}
 	}
@@ -240,14 +244,25 @@ func currentChannelErrorSnapshots(now time.Time) []channelErrorSnapshot {
 	}
 	channelAlertStateMu.Lock()
 	defer channelAlertStateMu.Unlock()
+	generation := channelAlertGeneration.Load()
 	pruneChannelAlertMemoryLocked(now)
+	if generation != channelAlertGeneration.Load() {
+		generation = channelAlertGeneration.Load()
+		pruneChannelAlertMemoryLocked(now)
+	}
 	result := make([]channelErrorSnapshot, 0, len(channelAlertStates))
 	for id, state := range channelAlertStates {
+		if state.Generation != generation {
+			continue
+		}
 		result = append(result, channelErrorSnapshot{
 			ChannelID: id, ChannelName: state.ChannelName, Consecutive: state.Count,
 			UsingKey: state.UsingKey, AutoBan: state.AutoBan, IsMultiKey: state.IsMultiKey,
 			MixedKeys: state.MixedKeys, Attempted: state.Attempted, Generation: state.Generation, Version: state.Version,
 		})
+	}
+	if generation != channelAlertGeneration.Load() {
+		return nil
 	}
 	sort.Slice(result, func(i, j int) bool {
 		if result[i].Consecutive != result[j].Consecutive {
