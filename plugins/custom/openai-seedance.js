@@ -19,6 +19,34 @@ function trimmed(value) {
   return String(value || "").trim();
 }
 
+function videoUrls(body) {
+  const metadata = body && body.metadata;
+  const content = body && body.content;
+  const firstData = body && Array.isArray(body.data) ? body.data[0] : undefined;
+  return [
+    content && content.video_url,
+    body && body.video_url,
+    firstData && firstData.url,
+    firstData && firstData.result_url,
+    body && body.url,
+    body && body.result_url,
+    metadata && metadata.url,
+  ].map(trimmed).filter(Boolean);
+}
+
+function isVolcengineVideoUrl(value) {
+  const raw = trimmed(value);
+  if (!raw || /[\s\\#]/.test(raw)) return false;
+  const match = /^https?:\/\/([^/?#]+)(?:[/?#]|$)/i.exec(raw);
+  if (!match) return false;
+  // Match Volcengine TOS media hosts, not API hosts on the same parent domain.
+  return /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*tos-[a-z0-9-]+\.volces\.com$/i.test(match[1]);
+}
+
+function volcengineVideoUrl(body) {
+  return videoUrls(body).find(isVolcengineVideoUrl) || "";
+}
+
 function normalizeResolution(value) {
   const raw = trimmed(value).toLowerCase();
   if (["480p", "720p", "1080p", "4k"].includes(raw)) return raw;
@@ -155,7 +183,7 @@ export const meta = {
     en: "Relay Seedance video tasks via standard /v1/videos protocol with official resolution pricing",
     zh: "通过标准 /v1/videos 协议转发 Seedance 视频生成任务，支持官方分辨率阶梯定价",
   },
-  version: "1.0.0",
+  version: "1.0.1",
   author: { name: "QuantumNous" },
   models: Object.keys(VIDEO_MODELS),
   fetchMode: "per_task",
@@ -239,11 +267,7 @@ export function parseTaskResult(ctx, body) {
         : mapped === "SUCCESS"
         ? "100%"
         : "50%",
-    url:
-      (body && body.content && body.content.video_url) ||
-      (body && body.video_url) ||
-      (body && body.data && body.data[0] && body.data[0].url) ||
-      "",
+    url: mapped === "SUCCESS" ? volcengineVideoUrl(body) : "",
   };
 
   const usage = (body && body.usage) || {};
@@ -308,6 +332,8 @@ export function listArtifacts(task) {
 
 export function buildContentRequest(ctx) {
   if (ctx.artifactKey !== "video") throw new Error("artifact_not_found");
+  const direct = volcengineVideoUrl(ctx.data || {});
+  if (direct) return { url: direct, method: ctx.clientRequest.method, credentialless: true };
   return {
     url: ctx.baseUrl + "/v1/videos/" + encodeURIComponent(ctx.upstreamTaskId) + "/content",
     method: ctx.clientRequest.method,
@@ -393,6 +419,9 @@ export const protocols = {
         SUCCESS: "completed",
         FAILURE: "failed",
       };
+      const direct = task.status === "SUCCESS" ? volcengineVideoUrl(task.data || {}) : "";
+      const contentUrl =
+        ctx.contentUrl || "/v1/videos/" + encodeURIComponent(task.task_id) + "/content";
       return {
         id: task.task_id,
         object: "video",
@@ -401,7 +430,7 @@ export const protocols = {
         progress: Number(String(task.progress || "0").replace("%", "")),
         created_at: Number(task.created_at || 0),
         completed_at: Number(task.finished_at || 0) || undefined,
-        url: task.properties ? task.properties.video_url : undefined,
+        url: task.status === "SUCCESS" ? direct || contentUrl : undefined,
       };
     },
   },
