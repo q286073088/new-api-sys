@@ -46,3 +46,4 @@ go.work
 go.work.sum
 
 /deploy/
+/.tmp-*.sql
