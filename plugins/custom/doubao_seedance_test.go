@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	taskplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayhelper "github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -79,6 +80,7 @@ func TestDoubaoSeedanceOpenAIVideoContract(t *testing.T) {
 	})
 
 	t.Run("gateway sends the video reference unchanged to the configured upstream", func(t *testing.T) {
+		const alias = "doubao-seedance-2-0"
 		gin.SetMode(gin.TestMode)
 		service.InitHttpClient()
 		type capturedRequest struct {
@@ -106,7 +108,7 @@ func TestDoubaoSeedanceOpenAIVideoContract(t *testing.T) {
 		defer upstream.Close()
 
 		intent, err := decode(map[string]any{"kind": "json", "value": map[string]any{
-			"model": model, "prompt": "未来感雨夜列车进站，镜头沿站台边缘横移", "seconds": "4", "size": "1280x720", "resolution_name": "720p", "ratio": "16:9",
+			"model": alias, "prompt": "未来感雨夜列车进站，镜头沿站台边缘横移", "seconds": "4", "size": "1280x720", "resolution_name": "720p", "ratio": "16:9",
 			"content": []any{map[string]any{
 				"type": "video_url", "video_url": map[string]any{"url": videoURL}, "role": "reference_video",
 			}},
@@ -114,13 +116,17 @@ func TestDoubaoSeedanceOpenAIVideoContract(t *testing.T) {
 		require.NoError(t, err)
 		adaptor := taskplugin.New(plugin)
 		info := &relaycommon.RelayInfo{
-			ChannelMeta:     &relaycommon.ChannelMeta{ChannelBaseUrl: upstream.URL, ApiKey: "test-key", UpstreamModelName: model},
-			OriginModelName: model,
+			ChannelMeta:     &relaycommon.ChannelMeta{ChannelBaseUrl: upstream.URL, ApiKey: "test-key", UpstreamModelName: alias},
+			OriginModelName: alias,
 			TaskRelayInfo:   &relaycommon.TaskRelayInfo{PublicTaskID: "task-local"},
 		}
 		adaptor.Init(info)
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+		modelMapping, err := common.Marshal(map[string]string{alias: model})
+		require.NoError(t, err)
+		c.Set("model_mapping", string(modelMapping))
+		require.NoError(t, relayhelper.ModelMappedHelper(c, info, nil))
 		c.Set("task_request", intent["requestBody"])
 		body, err := adaptor.BuildRequestBody(c, info)
 		require.NoError(t, err)
@@ -146,20 +152,33 @@ func TestDoubaoSeedanceOpenAIVideoContract(t *testing.T) {
 		}, request.body)
 	})
 
-	t.Run("model aliases use the verified provider model", func(t *testing.T) {
-		for _, name := range []string{"doubao-seedance-2-0", "doubao-seedance-2-0-260128", model} {
-			t.Run(name, func(t *testing.T) {
+	t.Run("channel model mapping is authoritative", func(t *testing.T) {
+		const alias = "doubao-seedance-2-0"
+		for _, tc := range []struct {
+			name         string
+			upstream     string
+			requestModel string
+			want         string
+		}{
+			{"configured mapping", model, alias, model},
+			{"future provider model", "provider-next-model", alias, "provider-next-model"},
+			{"declared alias target", "doubao-seedance-2-0-fast", alias, "doubao-seedance-2-0-fast"},
+			{"without mapping", alias, alias, alias},
+			{"request model fallback", "", model, model},
+			{"context model fallback", "", "", alias},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
 				value, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
-					"model": name, "upstreamModel": name, "baseUrl": "https://example.invalid/v1/", "apiKey": "test-key",
+					"model": alias, "upstreamModel": tc.upstream, "baseUrl": "https://example.invalid/v1/", "apiKey": "test-key",
 					"requestBody": map[string]any{
-						"model": name, "prompt": "A running fox", "seconds": 4, "size": "1280x720",
+						"model": tc.requestModel, "prompt": "A running fox", "seconds": 4, "size": "1280x720",
 						"content": []any{map[string]any{"type": "video_url", "video_url": map[string]any{"url": videoURL}, "role": "reference_video"}},
 					},
 				})
 				require.NoError(t, err)
 				request := seedanceObject(t, value)
 				assert.Equal(t, "https://example.invalid/v1/videos", request["url"])
-				assert.Equal(t, model, request["body"].(map[string]any)["model"])
+				assert.Equal(t, tc.want, request["body"].(map[string]any)["model"])
 			})
 		}
 	})

@@ -6,13 +6,6 @@
 const PROFILE_20 = { resolutions: ["480p", "720p", "1080p", "4k"], videoInput: true };
 const PROFILE_20_LIMITED = { resolutions: ["480p", "720p"], videoInput: true };
 const PROFILE_25 = { resolutions: ["480p", "720p", "1080p"], videoInput: true };
-const MODEL_ALIASES = {
-  "doubao-seedance-2-0": "millu-sd-x-2-0-260801",
-  "doubao-seedance-2-0-260128": "millu-sd-x-2-0-260801",
-  "doubao-seedance-2-0-fast": "doubao-seedance-2-0-fast-260128",
-  "doubao-seedance-2-0-mini": "doubao-seedance-2-0-mini-260615",
-  "doubao-seedance-2-5": "doubao-seedance-2-5-260628",
-};
 const MODELS = {
   "millu-sd-x-2-0-260801": PROFILE_20,
   "doubao-seedance-2-0-260128": PROFILE_20,
@@ -43,15 +36,13 @@ function objectValue(value) {
 
 function profileFor(ctx) {
   for (const name of [trimmed(ctx && ctx.model), trimmed(ctx && ctx.upstreamModel)]) {
-    const model = MODEL_ALIASES[name] || name;
-    if (Object.prototype.hasOwnProperty.call(MODELS, model)) return MODELS[model];
+    if (Object.prototype.hasOwnProperty.call(MODELS, name)) return MODELS[name];
   }
   return DEFAULT_PROFILE;
 }
 
 function modelName(ctx, req) {
-  const name = trimmed((ctx && ctx.upstreamModel) || (req && req.model) || (ctx && ctx.model));
-  return MODEL_ALIASES[name] || name;
+  return trimmed((ctx && ctx.upstreamModel) || (req && req.model) || (ctx && ctx.model));
 }
 
 function normalizeResolution(value) {
@@ -308,7 +299,7 @@ export const meta = {
     en: "Doubao Seedance video generation via the Millu OpenAI-compatible API with image, video, and audio references",
     zh: "通过 Millu OpenAI 兼容接口生成视频，支持图像、视频和音频参考素材",
   },
-  version: "1.0.3",
+  version: "1.0.4",
   author: { name: "QuantumNous" },
   models: Object.keys(MODELS),
   fetchMode: "per_task",
