@@ -221,6 +221,31 @@ func TestRespondRelayErrorAddsRequestIDToProtocolMessage(t *testing.T) {
 	}
 }
 
+func TestRespondRelayErrorExplainsOversizedRequestBody(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	ctx.Set(common.RequestIdKey, "body-too-large-id")
+
+	apiErr := types.NewErrorWithStatusCode(
+		fmt.Errorf("request body exceeds 32 MiB: %w", common.ErrRequestBodyTooLarge),
+		types.ErrorCodeReadRequestBodyFailed,
+		http.StatusRequestEntityTooLarge,
+		types.ErrOptionWithSkipRetry(),
+	)
+	respondRelayError(ctx, types.RelayFormatOpenAI, nil, apiErr)
+
+	var payload struct {
+		Error types.OpenAIError `json:"error"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+	assert.Equal(t, http.StatusRequestEntityTooLarge, recorder.Code)
+	assert.Equal(t, string(types.ErrorCodeReadRequestBodyFailed), payload.Error.Code)
+	assert.Contains(t, payload.Error.Message, "request body exceeds 32 MiB")
+	assert.Contains(t, payload.Error.Message, "reduce its size and retry")
+	assert.Contains(t, payload.Error.Message, "request id: body-too-large-id")
+}
+
 func TestChannelSelectionFailureReturnsClientErrorWithoutRelayRetry(t *testing.T) {
 	database := setupRelayErrorLogDatabase(t)
 	require.NoError(t, database.AutoMigrate(&model.Ability{}))

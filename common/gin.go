@@ -20,7 +20,7 @@ import (
 const KeyRequestBody = "key_request_body"
 const KeyBodyStorage = "key_body_storage"
 
-var ErrRequestBodyTooLarge = errors.New("request body too large")
+var ErrRequestBodyTooLarge = errors.New("request body is too large; reduce its size and retry")
 
 func IsRequestBodyTooLargeError(err error) bool {
 	if err == nil {
@@ -73,7 +73,7 @@ func GetRequestBody(c *gin.Context) (io.Seeker, error) {
 
 	if err != nil {
 		if IsRequestBodyTooLargeError(err) {
-			return nil, errors.Wrap(ErrRequestBodyTooLarge, fmt.Sprintf("request body exceeds %d MB", maxMB))
+			return nil, errors.Wrap(ErrRequestBodyTooLarge, fmt.Sprintf("request body exceeds %d MiB", maxMB))
 		}
 		return nil, err
 	}
