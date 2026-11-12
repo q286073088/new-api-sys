@@ -7,12 +7,14 @@ const PROFILE_20 = { resolutions: ["480p", "720p", "1080p", "4k"], videoInput: t
 const PROFILE_20_LIMITED = { resolutions: ["480p", "720p"], videoInput: true };
 const PROFILE_25 = { resolutions: ["480p", "720p", "1080p"], videoInput: true };
 const MODEL_ALIASES = {
-  "doubao-seedance-2-0": "doubao-seedance-2-0-260128",
+  "doubao-seedance-2-0": "millu-sd-x-2-0-260801",
+  "doubao-seedance-2-0-260128": "millu-sd-x-2-0-260801",
   "doubao-seedance-2-0-fast": "doubao-seedance-2-0-fast-260128",
   "doubao-seedance-2-0-mini": "doubao-seedance-2-0-mini-260615",
   "doubao-seedance-2-5": "doubao-seedance-2-5-260628",
 };
 const MODELS = {
+  "millu-sd-x-2-0-260801": PROFILE_20,
   "doubao-seedance-2-0-260128": PROFILE_20,
   "doubao-seedance-2-0-fast-260128": PROFILE_20_LIMITED,
   "doubao-seedance-2-0-mini-260615": PROFILE_20_LIMITED,
@@ -26,6 +28,7 @@ const MODELS = {
 const ALL_RESOLUTIONS = ["480p", "720p", "1080p", "4k"];
 const DEFAULT_PROFILE = { resolutions: ALL_RESOLUTIONS, videoInput: true };
 const RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
+const DEFAULT_SECONDS = 4;
 const MIN_SECONDS = 1;
 const MAX_SECONDS = 15;
 const MAX_PROMPT_LENGTH = 3000;
@@ -82,7 +85,7 @@ function secondsValue(req) {
     : req.duration !== undefined ? req.duration
     : metadata.seconds !== undefined ? metadata.seconds
     : metadata.duration;
-  const seconds = raw === undefined || raw === null || raw === "" ? 5 : Number(raw);
+  const seconds = raw === undefined || raw === null || raw === "" ? DEFAULT_SECONDS : Number(raw);
   if (!Number.isInteger(seconds) || seconds < MIN_SECONDS || seconds > MAX_SECONDS) {
     throw new Error("seconds must be an integer between " + MIN_SECONDS + " and " + MAX_SECONDS);
   }
@@ -268,8 +271,8 @@ function usageSchema(profile) {
 }
 
 function usageExamples(profile) {
-  const specs = profile.resolutions.map((resolution) => ({ label: resolution + " · 5s", resolution: resolution, seconds: 5 }));
-  if (profile.videoInput) specs.push({ label: "720p · 5s (+4s 输入视频)", resolution: "720p", seconds: 9, video_input: "video" });
+  const specs = profile.resolutions.map((resolution) => ({ label: resolution + " · " + DEFAULT_SECONDS + "s", resolution: resolution, seconds: DEFAULT_SECONDS }));
+  if (profile.videoInput) specs.push({ label: "720p · 4s (+4s 输入视频)", resolution: "720p", seconds: 8, video_input: "video" });
   return specs.map((spec) => ({
     label: spec.label,
     facts: {
@@ -302,10 +305,10 @@ export const meta = {
   key: "doubao-seedance",
   name: "Doubao Seedance",
   description: {
-    en: "Doubao Seedance video generation with reference media content support",
-    zh: "适配 Doubao Seedance 视频接口，支持图像、视频和音频参考素材",
+    en: "Doubao Seedance video generation via the Millu OpenAI-compatible API with image, video, and audio references",
+    zh: "通过 Millu OpenAI 兼容接口生成视频，支持图像、视频和音频参考素材",
   },
-  version: "1.0.2",
+  version: "1.0.3",
   author: { name: "QuantumNous" },
   models: Object.keys(MODELS),
   fetchMode: "per_task",
@@ -328,7 +331,7 @@ function payload(body) {
 
 export function buildSubmitRequest(ctx) {
   const request = generationRequest(ctx, ctx.requestBody || {});
-  const body = { model: request.model, prompt: request.prompt, seconds: request.seconds, size: request.size };
+  const body = { model: request.model, prompt: request.prompt, seconds: String(request.seconds), size: request.size };
   if (request.content) body.content = request.content;
   return {
     url: apiRoot(ctx) + "/v1/videos",
