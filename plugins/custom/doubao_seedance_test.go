@@ -76,7 +76,49 @@ func TestDoubaoSeedanceOpenAIVideoContract(t *testing.T) {
 			"model": model, "prompt": "A running fox", "seconds": "4", "size": "1280x720",
 			"content": []any{map[string]any{"type": "video_url", "video_url": map[string]any{"url": videoURL}, "role": "reference_video"}},
 		}, body)
-		assert.Equal(t, map[string]any{"tokens": float64(86400), "resolution": "720p", "video_input": "video"}, facts)
+		assert.Equal(t, map[string]any{"tokens": float64(302400), "resolution": "720p", "video_input": "video"}, facts)
+	})
+
+	t.Run("API reference URLs select the reservation multiplier", func(t *testing.T) {
+		for _, tc := range []struct {
+			name       string
+			input      map[string]any
+			wantTokens float64
+			wantVideo  string
+		}{
+			{"video content", map[string]any{"content": []any{map[string]any{"type": "video_url", "video_url": map[string]any{"url": videoURL}, "role": "reference_video"}}}, 302400, "video"},
+			{"multiple video URLs", map[string]any{"reference_videos": []string{videoURL, "https://cdn.example.com/second.mp4"}}, 302400, "video"},
+			{"audio without video", map[string]any{"reference_audios": []string{"https://cdn.example.com/reference.mp3"}}, 86400, "none"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tc.input["model"] = model
+				tc.input["prompt"] = "A running fox"
+				intent, err := decode(map[string]any{"kind": "json", "value": tc.input})
+				require.NoError(t, err)
+				body, facts := submit(intent["requestBody"].(map[string]any))
+				assert.Equal(t, "4", body["seconds"])
+				assert.Equal(t, map[string]any{"tokens": tc.wantTokens, "resolution": "720p", "video_input": tc.wantVideo}, facts)
+			})
+		}
+	})
+
+	t.Run("completion bills upstream tokens without the reservation multiplier", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			usage map[string]any
+		}{
+			{"completion tokens", map[string]any{"completion_tokens": 303299, "total_tokens": 303299}},
+			{"total tokens fallback", map[string]any{"total_tokens": 303299}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				facts, err := plugin.Engine.Call(t.Context(), "extractUsageOnComplete",
+					map[string]any{"model": model, "action": "reference_to_video"},
+					map[string]any{"status": "SUCCESS"},
+					map[string]any{"status": "completed", "usage": tc.usage})
+				require.NoError(t, err)
+				assert.Equal(t, map[string]any{"tokens": float64(303299)}, seedanceObject(t, facts))
+			})
+		}
 	})
 
 	t.Run("gateway sends the video reference unchanged to the configured upstream", func(t *testing.T) {
@@ -244,6 +286,7 @@ func TestDoubaoSeedanceOpenAIVideoContract(t *testing.T) {
 				body, facts := submit(intent["requestBody"].(map[string]any))
 				assert.Equal(t, []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example.com/reference.jpg"}, "role": tc.wantRole}}, body["content"])
 				assert.Equal(t, "none", facts["video_input"])
+				assert.Equal(t, float64(86400), facts["tokens"])
 			})
 		}
 		_, err := decode(map[string]any{"kind": "json", "value": map[string]any{

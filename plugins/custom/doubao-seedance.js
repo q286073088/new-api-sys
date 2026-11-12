@@ -22,6 +22,8 @@ const ALL_RESOLUTIONS = ["480p", "720p", "1080p", "4k"];
 const DEFAULT_PROFILE = { resolutions: ALL_RESOLUTIONS, videoInput: true };
 const RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 const DEFAULT_SECONDS = 4;
+// Only pre-consume estimates use this multiplier; settlement uses upstream token usage.
+const REFERENCE_VIDEO_PRECONSUME_MULTIPLIER = 3.5;
 const MIN_SECONDS = 1;
 const MAX_SECONDS = 15;
 const MAX_PROMPT_LENGTH = 3000;
@@ -242,9 +244,10 @@ function resolutionMaxPixels(resolution) {
   return [1280, 720];
 }
 
-function estimateTokens(seconds, resolution) {
+function estimateTokens(seconds, resolution, hasVideoInput) {
   const dimensions = resolutionMaxPixels(resolution);
-  return Math.round((seconds * dimensions[0] * dimensions[1] * 24) / 1024);
+  const tokens = Math.round((seconds * dimensions[0] * dimensions[1] * 24) / 1024);
+  return hasVideoInput ? Math.round(tokens * REFERENCE_VIDEO_PRECONSUME_MULTIPLIER) : tokens;
 }
 
 function usageSchema(profile) {
@@ -263,11 +266,11 @@ function usageSchema(profile) {
 
 function usageExamples(profile) {
   const specs = profile.resolutions.map((resolution) => ({ label: resolution + " · " + DEFAULT_SECONDS + "s", resolution: resolution, seconds: DEFAULT_SECONDS }));
-  if (profile.videoInput) specs.push({ label: "720p · 4s (+4s 输入视频)", resolution: "720p", seconds: 8, video_input: "video" });
+  if (profile.videoInput) specs.push({ label: "720p · " + DEFAULT_SECONDS + "s (参考视频)", resolution: "720p", seconds: DEFAULT_SECONDS, video_input: "video" });
   return specs.map((spec) => ({
     label: spec.label,
     facts: {
-      tokens: estimateTokens(spec.seconds, spec.resolution),
+      tokens: estimateTokens(spec.seconds, spec.resolution, spec.video_input === "video"),
       resolution: spec.resolution,
       video_input: spec.video_input || "none",
     },
@@ -299,7 +302,7 @@ export const meta = {
     en: "Doubao Seedance video generation via the Millu OpenAI-compatible API with image, video, and audio references",
     zh: "通过 Millu OpenAI 兼容接口生成视频，支持图像、视频和音频参考素材",
   },
-  version: "1.0.4",
+  version: "1.0.5",
   author: { name: "QuantumNous" },
   models: Object.keys(MODELS),
   fetchMode: "per_task",
@@ -394,10 +397,11 @@ export function parseTaskResult(ctx, body) {
 export function extractUsage(ctx) {
   if (ctx.usagePurpose === "billing_ratios") return null;
   const body = generationRequest(ctx, ctx.requestBody || {});
+  const hasVideoInput = (body.content || []).some((item) => item.type === "video_url");
   return {
-    tokens: estimateTokens(body.seconds, body.resolution_name),
+    tokens: estimateTokens(body.seconds, body.resolution_name, hasVideoInput),
     resolution: body.resolution_name,
-    video_input: (body.content || []).some((item) => item.type === "video_url") ? "video" : "none",
+    video_input: hasVideoInput ? "video" : "none",
   };
 }
 
