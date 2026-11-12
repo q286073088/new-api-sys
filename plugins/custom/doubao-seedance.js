@@ -3,17 +3,30 @@
  * Converts workbench metadata.content references into the provider's top-level content array.
  */
 
+const PROFILE_20 = { resolutions: ["480p", "720p", "1080p", "4k"], videoInput: true };
+const PROFILE_20_LIMITED = { resolutions: ["480p", "720p"], videoInput: true };
+const PROFILE_25 = { resolutions: ["480p", "720p", "1080p"], videoInput: true };
+const MODEL_ALIASES = {
+  "doubao-seedance-2-0": "doubao-seedance-2-0-260128",
+  "doubao-seedance-2-0-fast": "doubao-seedance-2-0-fast-260128",
+  "doubao-seedance-2-0-mini": "doubao-seedance-2-0-mini-260615",
+  "doubao-seedance-2-5": "doubao-seedance-2-5-260628",
+};
 const MODELS = {
-  "doubao-seedance-2-0": { resolutions: ["480p", "720p", "1080p", "4k"], videoInput: true },
-  "doubao-seedance-2-0-fast": { resolutions: ["480p", "720p"], videoInput: true },
-  "doubao-seedance-2-0-mini": { resolutions: ["480p", "720p"], videoInput: true },
-  "doubao-seedance-2-5": { resolutions: ["480p", "720p", "1080p"], videoInput: true },
+  "doubao-seedance-2-0-260128": PROFILE_20,
+  "doubao-seedance-2-0-fast-260128": PROFILE_20_LIMITED,
+  "doubao-seedance-2-0-mini-260615": PROFILE_20_LIMITED,
+  "doubao-seedance-2-5-260628": PROFILE_25,
+  "doubao-seedance-2-0": PROFILE_20,
+  "doubao-seedance-2-0-fast": PROFILE_20_LIMITED,
+  "doubao-seedance-2-0-mini": PROFILE_20_LIMITED,
+  "doubao-seedance-2-5": PROFILE_25,
 };
 
 const ALL_RESOLUTIONS = ["480p", "720p", "1080p", "4k"];
 const DEFAULT_PROFILE = { resolutions: ALL_RESOLUTIONS, videoInput: true };
 const RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
-const MIN_SECONDS = 4;
+const MIN_SECONDS = 1;
 const MAX_SECONDS = 15;
 const MAX_PROMPT_LENGTH = 3000;
 
@@ -27,18 +40,22 @@ function objectValue(value) {
 
 function profileFor(ctx) {
   for (const name of [trimmed(ctx && ctx.model), trimmed(ctx && ctx.upstreamModel)]) {
-    if (Object.prototype.hasOwnProperty.call(MODELS, name)) return MODELS[name];
+    const model = MODEL_ALIASES[name] || name;
+    if (Object.prototype.hasOwnProperty.call(MODELS, model)) return MODELS[model];
   }
   return DEFAULT_PROFILE;
 }
 
 function modelName(ctx, req) {
-  return trimmed((ctx && ctx.upstreamModel) || (req && req.model) || (ctx && ctx.model));
+  const name = trimmed((ctx && ctx.upstreamModel) || (req && req.model) || (ctx && ctx.model));
+  return MODEL_ALIASES[name] || name;
 }
 
 function normalizeResolution(value) {
   const raw = trimmed(value).toLowerCase();
   if (ALL_RESOLUTIONS.includes(raw)) return raw;
+  if (["480", "720", "1080"].includes(raw)) return raw + "p";
+  if (raw === "2160") return "4k";
   const parts = raw.replace("*", "x").split("x");
   if (parts.length !== 2 || !Number(parts[0]) || !Number(parts[1])) return "";
   const max = Math.max(Number(parts[0]), Number(parts[1]));
@@ -148,7 +165,8 @@ function contentReferences(req) {
   addValues(metadata.reference_images, "image");
   if (req.input_reference !== undefined) {
     const input = req.input_reference;
-    addValues(input, mediaTypeForMime(objectValue(input).mimeType) || mediaTypeForUrl(input));
+    if (objectValue(input).image_url !== undefined) addValues(objectValue(input).image_url, "image");
+    else addValues(input, mediaTypeForMime(objectValue(input).mimeType) || mediaTypeForUrl(input));
   }
   addValues(req.image, "image");
   addValues(req.images, "image");
@@ -164,7 +182,8 @@ function contentReferences(req) {
   const firstFrames = result.filter((item) => item.role === "first_frame").length;
   const lastFrames = result.filter((item) => item.role === "last_frame").length;
   const hasReference = result.some((item) => item.role.startsWith("reference_"));
-  if (firstFrames !== lastFrames) throw new Error("first_frame and last_frame must be provided together");
+  if (firstFrames > 1 || lastFrames > 1) throw new Error("first_frame and last_frame must each appear at most once");
+  if (lastFrames && !firstFrames) throw new Error("last_frame requires first_frame");
   if (firstFrames && hasReference) throw new Error("first/last frame inputs cannot be mixed with reference media");
   return result;
 }
@@ -182,12 +201,32 @@ function generationRequest(ctx, req) {
   if (req.n !== undefined && Number(req.n) !== 1) throw new Error("n must be 1");
 
   const resolution = resolutionValue(ctx, req);
-  const size = trimmed(req.size || metadata.size) || sizeForResolution(resolution);
+  const requestedSize = trimmed(req.size || metadata.size);
+  const size = /^\d{3,4}p?$/i.test(requestedSize)
+    ? sizeForResolution(normalizeResolution(requestedSize))
+    : requestedSize || sizeForResolution(resolution);
+  const supportedSizes = {
+    "854x480": { resolution: "480p", ratio: "16:9" },
+    "480x854": { resolution: "480p", ratio: "9:16" },
+    "1280x720": { resolution: "720p", ratio: "16:9" },
+    "720x1280": { resolution: "720p", ratio: "9:16" },
+  };
+  const sizeProfile = supportedSizes[size];
+  if (!sizeProfile) throw new Error("size must be 854x480, 480x854, 1280x720, or 720x1280");
+  if (resolution !== sizeProfile.resolution) throw new Error("resolution must be " + sizeProfile.resolution + " for size " + size);
   const ratio = trimmed(req.ratio || metadata.ratio || req.aspect_ratio || metadata.aspect_ratio);
   if (ratio && !RATIOS.includes(ratio)) throw new Error("ratio must be one of " + RATIOS.join(", "));
+  const content = contentReferences(req);
+  if (ratio && !content.some((item) => item.role === "first_frame") && ratio !== sizeProfile.ratio) {
+    throw new Error("ratio does not match size " + size);
+  }
   const generateAudio = booleanValue(req.generate_audio === undefined ? metadata.generate_audio : req.generate_audio, "generate_audio", true);
   const watermark = booleanValue(req.watermark === undefined ? metadata.watermark : req.watermark, "watermark", false);
-  const content = contentReferences(req);
+  if (!generateAudio) throw new Error("generate_audio=false is not supported by the channel's documented OpenAI video API");
+  if (watermark) throw new Error("watermark=true is not supported by the channel's documented OpenAI video API");
+  if (req.prompt_extend !== undefined || metadata.prompt_extend !== undefined) {
+    throw new Error("prompt_extend is not supported by the channel's documented OpenAI video API");
+  }
   const body = {
     model: modelName(ctx, req),
     prompt: prompt,
@@ -198,9 +237,6 @@ function generationRequest(ctx, req) {
     watermark: watermark,
   };
   if (ratio) body.ratio = ratio;
-  if (req.prompt_extend !== undefined || metadata.prompt_extend !== undefined) {
-    body.prompt_extend = booleanValue(req.prompt_extend === undefined ? metadata.prompt_extend : req.prompt_extend, "prompt_extend", false);
-  }
   if (content.length) body.content = content;
   return body;
 }
@@ -269,7 +305,7 @@ export const meta = {
     en: "Doubao Seedance video generation with reference media content support",
     zh: "适配 Doubao Seedance 视频接口，支持图像、视频和音频参考素材",
   },
-  version: "1.0.0",
+  version: "1.0.2",
   author: { name: "QuantumNous" },
   models: Object.keys(MODELS),
   fetchMode: "per_task",
@@ -291,11 +327,14 @@ function payload(body) {
 }
 
 export function buildSubmitRequest(ctx) {
+  const request = generationRequest(ctx, ctx.requestBody || {});
+  const body = { model: request.model, prompt: request.prompt, seconds: request.seconds, size: request.size };
+  if (request.content) body.content = request.content;
   return {
     url: apiRoot(ctx) + "/v1/videos",
     method: "POST",
     headers: { Authorization: "Bearer " + ctx.apiKey, "Content-Type": "application/json" },
-    body: generationRequest(ctx, ctx.requestBody || {}),
+    body: body,
   };
 }
 
@@ -474,10 +513,12 @@ export const protocols = {
       }
       if (req.metadata !== undefined && typeof req.metadata === "string") req.metadata = parseObjectField(req.metadata, "metadata");
       const body = generationRequest(ctx, req);
+      const hasVideoReference = body.content && body.content.some((item) => item.type === "video_url");
+      const hasImageReference = body.content && body.content.some((item) => item.type === "image_url");
       return {
         kind: "submit",
         model: ctx.model,
-        action: body.content && body.content.some((item) => item.type === "image_url" || item.type === "video_url") ? "image_to_video" : "text_to_video",
+        action: hasVideoReference ? "reference_to_video" : hasImageReference ? "image_to_video" : "text_to_video",
         requestBody: body,
       };
     },

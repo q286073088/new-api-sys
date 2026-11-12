@@ -1,0 +1,244 @@
+package custom_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	taskplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func seedanceObject(t *testing.T, value any) map[string]any {
+	t.Helper()
+	data, err := common.Marshal(value)
+	require.NoError(t, err)
+	var result map[string]any
+	require.NoError(t, common.Unmarshal(data, &result))
+	return result
+}
+
+func TestDoubaoSeedanceOpenAIVideoContract(t *testing.T) {
+	source, err := os.ReadFile("doubao-seedance.js")
+	require.NoError(t, err)
+	plugin, err := jsplugin.NewRegistry().RegisterFactory(string(source), jsplugin.Options{Key: "doubao-seedance"})
+	require.NoError(t, err)
+	const model = "doubao-seedance-2-0-260128"
+	const videoURL = "https://cdn.example.com/reference.mp4?signature=example"
+
+	decode := func(body map[string]any) (map[string]any, error) {
+		value, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+			"model": model, "body": body,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return seedanceObject(t, value), nil
+	}
+	submit := func(request map[string]any) (map[string]any, map[string]any) {
+		ctx := map[string]any{
+			"model": model, "upstreamModel": model, "baseUrl": "https://example.invalid", "apiKey": "test-key", "requestBody": request,
+		}
+		value, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+		require.NoError(t, err)
+		body := seedanceObject(t, value)["body"].(map[string]any)
+		facts, err := plugin.Engine.Call(t.Context(), "extractUsage", ctx)
+		require.NoError(t, err)
+		return body, seedanceObject(t, facts)
+	}
+
+	t.Run("workbench video reference", func(t *testing.T) {
+		intent, err := decode(map[string]any{
+			"kind": "multipart", "fields": map[string][]string{
+				"model": {model}, "prompt": {"A running fox"}, "seconds": {"1"}, "size": {"854x480"},
+				"ratio": {"16:9"}, "resolution_name": {"480p"}, "mode": {"reference"},
+				"metadata": {`{"resolution":"480p","ratio":"16:9","content":[{"type":"video_url","video_url":{"url":"` + videoURL + `"},"role":"reference_video"}]}`},
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "reference_to_video", intent["action"])
+		body, facts := submit(intent["requestBody"].(map[string]any))
+		assert.Equal(t, map[string]any{
+			"model": model, "prompt": "A running fox", "seconds": float64(1), "size": "854x480",
+			"content": []any{map[string]any{"type": "video_url", "video_url": map[string]any{"url": videoURL}, "role": "reference_video"}},
+		}, body)
+		assert.Equal(t, map[string]any{"tokens": float64(9608), "resolution": "480p", "video_input": "video"}, facts)
+	})
+
+	t.Run("gateway sends the video reference unchanged to the configured upstream", func(t *testing.T) {
+		gin.SetMode(gin.TestMode)
+		service.InitHttpClient()
+		type capturedRequest struct {
+			method        string
+			path          string
+			authorization string
+			contentType   string
+			body          map[string]any
+			err           error
+		}
+		captured := make(chan capturedRequest, 1)
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			data, readErr := io.ReadAll(r.Body)
+			var body map[string]any
+			if readErr == nil {
+				readErr = json.Unmarshal(data, &body)
+			}
+			captured <- capturedRequest{
+				method: r.Method, path: r.URL.Path, authorization: r.Header.Get("Authorization"),
+				contentType: r.Header.Get("Content-Type"), body: body, err: readErr,
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"task-local"}`)
+		}))
+		defer upstream.Close()
+
+		intent, err := decode(map[string]any{"kind": "json", "value": map[string]any{
+			"model": model, "prompt": "A running fox", "seconds": 1, "size": "854x480", "resolution_name": "480p", "ratio": "16:9",
+			"content": []any{map[string]any{
+				"type": "video_url", "video_url": map[string]any{"url": videoURL}, "role": "reference_video",
+			}},
+		}})
+		require.NoError(t, err)
+		adaptor := taskplugin.New(plugin)
+		info := &relaycommon.RelayInfo{
+			ChannelMeta:     &relaycommon.ChannelMeta{ChannelBaseUrl: upstream.URL, ApiKey: "test-key", UpstreamModelName: model},
+			OriginModelName: model,
+			TaskRelayInfo:   &relaycommon.TaskRelayInfo{PublicTaskID: "task-local"},
+		}
+		adaptor.Init(info)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+		c.Set("task_request", intent["requestBody"])
+		body, err := adaptor.BuildRequestBody(c, info)
+		require.NoError(t, err)
+		submitURL, err := adaptor.BuildRequestURL(info)
+		require.NoError(t, err)
+		assert.Equal(t, upstream.URL+"/v1/videos", submitURL)
+		response, err := adaptor.DoRequest(c, info, body)
+		require.NoError(t, err)
+		_, _ = io.Copy(io.Discard, response.Body)
+		require.NoError(t, response.Body.Close())
+
+		request := <-captured
+		require.NoError(t, request.err)
+		assert.Equal(t, http.MethodPost, request.method)
+		assert.Equal(t, "/v1/videos", request.path)
+		assert.Equal(t, "Bearer test-key", request.authorization)
+		assert.Equal(t, "application/json", request.contentType)
+		assert.Equal(t, map[string]any{
+			"model": model, "prompt": "A running fox", "seconds": float64(1), "size": "854x480",
+			"content": []any{map[string]any{
+				"type": "video_url", "video_url": map[string]any{"url": videoURL}, "role": "reference_video",
+			}},
+		}, request.body)
+	})
+
+	t.Run("legacy model alias maps to the versioned upstream model", func(t *testing.T) {
+		value, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+			"model": "doubao-seedance-2-0", "upstreamModel": "doubao-seedance-2-0", "baseUrl": "https://example.invalid", "apiKey": "test-key",
+			"requestBody": map[string]any{
+				"model": "doubao-seedance-2-0", "prompt": "A running fox", "seconds": 1, "size": "854x480",
+				"content": []any{map[string]any{"type": "video_url", "video_url": map[string]any{"url": videoURL}, "role": "reference_video"}},
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, model, seedanceObject(t, value)["body"].(map[string]any)["model"])
+	})
+
+	t.Run("async submission returns a task id for GET polling", func(t *testing.T) {
+		value, err := plugin.Engine.Call(t.Context(), "parseSubmitResponse", map[string]any{}, map[string]any{
+			"body": map[string]any{"id": "video-task-123", "status": "queued"},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "video-task-123", seedanceObject(t, value)["taskId"])
+
+		query, err := plugin.Engine.Call(t.Context(), "buildQueryRequest", map[string]any{
+			"baseUrl": "https://example.invalid", "apiKey": "test-key", "taskId": "video-task-123",
+		})
+		require.NoError(t, err)
+		request := seedanceObject(t, query)
+		assert.Equal(t, "GET", request["method"])
+		assert.Equal(t, "https://example.invalid/v1/videos/video-task-123", request["url"])
+	})
+
+	t.Run("image references and frames", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			input    map[string]any
+			wantRole string
+		}{
+			{"single image shorthand", map[string]any{"input_reference": map[string]any{"image_url": "https://cdn.example.com/reference.jpg"}}, "reference_image"},
+			{"single first frame", map[string]any{"content": []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example.com/reference.jpg"}, "role": "first_frame"}}}, "first_frame"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tc.input["model"] = model
+				tc.input["prompt"] = "A running fox"
+				intent, err := decode(map[string]any{"kind": "json", "value": tc.input})
+				require.NoError(t, err)
+				body, facts := submit(intent["requestBody"].(map[string]any))
+				assert.Equal(t, []any{map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example.com/reference.jpg"}, "role": tc.wantRole}}, body["content"])
+				assert.Equal(t, "none", facts["video_input"])
+			})
+		}
+		_, err := decode(map[string]any{"kind": "json", "value": map[string]any{
+			"model": model, "prompt": "A running fox", "last_frame": "https://cdn.example.com/end.jpg",
+		}})
+		assert.ErrorContains(t, err, "last_frame")
+	})
+
+	t.Run("size and billing stay aligned", func(t *testing.T) {
+		intent, err := decode(map[string]any{"kind": "json", "value": map[string]any{
+			"model": model, "prompt": "A running fox", "seconds": 6, "size": "720x1280", "ratio": "9:16",
+		}})
+		require.NoError(t, err)
+		body, facts := submit(intent["requestBody"].(map[string]any))
+		assert.Equal(t, "720x1280", body["size"])
+		assert.Equal(t, "720p", facts["resolution"])
+		assert.Equal(t, float64(129600), facts["tokens"])
+
+		for _, size := range []string{"720x720", "1920x1080", "3840x2160", "1792x1024", "1024x1792"} {
+			_, err := decode(map[string]any{"kind": "json", "value": map[string]any{
+				"model": model, "prompt": "A running fox", "size": size,
+			}})
+			assert.ErrorContains(t, err, "size", size)
+		}
+		_, err = decode(map[string]any{"kind": "json", "value": map[string]any{
+			"model": model, "prompt": "A running fox", "size": "1280x720", "resolution_name": "1080p",
+		}})
+		assert.ErrorContains(t, err, "resolution")
+		_, err = decode(map[string]any{"kind": "json", "value": map[string]any{
+			"model": model, "prompt": "A running fox", "size": "1280x720", "ratio": "9:16",
+		}})
+		assert.ErrorContains(t, err, "ratio")
+
+		intent, err = decode(map[string]any{"kind": "json", "value": map[string]any{
+			"model": model, "prompt": "A running fox", "seconds": 1, "resolution_name": "480", "size": "480",
+		}})
+		require.NoError(t, err)
+		body, facts = submit(intent["requestBody"].(map[string]any))
+		assert.Equal(t, "854x480", body["size"])
+		assert.Equal(t, "480p", facts["resolution"])
+		assert.Equal(t, float64(9608), facts["tokens"])
+	})
+
+	t.Run("undocumented nondefault controls do not silently change output", func(t *testing.T) {
+		for _, field := range []map[string]any{{"generate_audio": false}, {"watermark": true}, {"prompt_extend": true}} {
+			for name := range field {
+				field["model"] = model
+				field["prompt"] = "A running fox"
+				_, err := decode(map[string]any{"kind": "json", "value": field})
+				assert.ErrorContains(t, err, name)
+				break
+			}
+		}
+	})
+}
