@@ -26,7 +26,7 @@ class ImageIdentityTests(unittest.TestCase):
     @contextlib.contextmanager
     def release_fixture(self, unrelated_config=False, image_index=False, missing_environment=False,
                         missing_release=False, recovery_drift=None, no_dependencies=False, role_management=None,
-                        node_name=None):
+                        node_name=None, max_request_body_mb=None):
         with tempfile.TemporaryDirectory(prefix="new-api-image-test-") as directory:
             root = Path(directory)
             bundle = root / "bundle"
@@ -64,6 +64,8 @@ class ImageIdentityTests(unittest.TestCase):
                 environment["AUTHZ_ROLE_MANAGEMENT_ENABLED"] = role_management
             if node_name is not None:
                 environment["NODE_NAME"] = node_name
+            if max_request_body_mb is not None:
+                environment["MAX_REQUEST_BODY_MB"] = max_request_body_mb
             configuration = {"services": {"new-api": {"image": "sha256:old", "environment": environment,
                 "networks": {"default": None}, "volumes": [{"type": "volume", "source": "data", "target": "/data"}]}},
                 "networks": {"default": {"name": "fixture_default"}}, "volumes": {"data": {"name": "fixture_data"}}}
@@ -155,11 +157,21 @@ class ImageIdentityTests(unittest.TestCase):
                 expected = json.loads(json.dumps(before))
                 application = expected["services"]["new-api"]
                 application.update({"image": image["Id"], "pull_policy": "never"})
+                application["environment"].setdefault("MAX_REQUEST_BODY_MB", "32")
                 application["environment"].update({"NODE_TYPE": "master", "VERSION": release["Version"]})
                 self.assertEqual(after, expected)
                 self.assertEqual(before["services"]["new-api"]["environment"].get("AUTHZ_ROLE_MANAGEMENT_ENABLED"), previous)
                 rollback = json.loads(Path(state["rollback"]).read_text(encoding="utf-8"))
                 self.assertNotIn("environment", rollback["services"]["new-api"])
+
+    def test_release_defaults_missing_or_blank_request_body_limit_and_preserves_explicit(self):
+        for configured, expected in ((None, "32"), ("", "32"), ("64", "64")):
+            with self.subTest(configured=configured), self.release_fixture(max_request_body_mb=configured) as (bundle, _, _):
+                state = deployment.prepare_master(bundle, "fixture-master")
+                after = json.loads((Path(state["snapshot"]) / "compose.resolved.upgrade.json").read_text(encoding="utf-8"))
+                base = json.loads((Path(state["runtime_directory"]) / "compose.base.json").read_text(encoding="utf-8"))
+                self.assertEqual(after["services"]["new-api"]["environment"]["MAX_REQUEST_BODY_MB"], expected)
+                self.assertEqual(base["services"]["new-api"]["environment"]["MAX_REQUEST_BODY_MB"], expected)
 
     def test_master_preserves_its_node_name_and_accepts_an_explicit_override(self):
         for current, requested, expected in (

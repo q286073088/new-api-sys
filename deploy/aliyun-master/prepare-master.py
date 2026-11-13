@@ -16,6 +16,8 @@ import tempfile
 import time
 import uuid
 
+DEFAULT_MAX_REQUEST_BODY_MB = "32"
+
 
 def docker(*arguments):
     return subprocess.check_output(["docker", *arguments], text=True).strip()
@@ -236,6 +238,10 @@ def prepare_master(bundle, container_name, source_compose=None, source_env=None,
     snapshot.mkdir(mode=0o700, parents=True)
     (snapshot / "container.before.json").write_text(json.dumps(container, indent=2), encoding="utf-8")
     (snapshot / "compose.resolved.before.json").write_text(json.dumps(configuration, indent=2), encoding="utf-8")
+    service_environment = configuration["services"][service].get("environment") or {}
+    if not str(service_environment.get("MAX_REQUEST_BODY_MB") or "").strip():
+        service_environment["MAX_REQUEST_BODY_MB"] = DEFAULT_MAX_REQUEST_BODY_MB
+    configuration["services"][service]["environment"] = service_environment
     # Keep runtime inputs under the original Compose project, independent of
     # upload bundles and backup retention. Store resolved JSON so no previous
     # release's interpolation environment or overlay is needed on the next run.
