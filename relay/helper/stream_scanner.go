@@ -318,6 +318,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				} `json:"message"`
 			}
 			eventType := "data"
+			messageStopEvent := false
 			if common.Unmarshal([]byte(data), &event) == nil {
 				switch event.Type {
 				case "response.created", "response.in_progress", "response.output_item.added", "response.output_item.done", "response.content_part.added", "response.content_part.done", "response.output_text.delta", "response.output_text.done", "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done", "message_start", "message_delta", "content_block_start", "content_block_delta", "content_block_stop", "ping", "error":
@@ -325,6 +326,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				case "response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled", "response.canceled", "message_stop":
 					eventType = event.Type
 					terminalEventSeen = true
+					messageStopEvent = event.Type == "message_stop"
 				}
 				for _, usage := range []json.RawMessage{event.Usage, event.UsageMetadata, event.Response.Usage, event.Message.Usage} {
 					if value := strings.TrimSpace(string(usage)); value != "" && value != "null" {
@@ -353,6 +355,12 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				case <-ctx.Done():
 					return
 				case <-stopChan:
+					return
+				}
+				if messageStopEvent {
+					// Anthropic's message_stop is the protocol terminal. Do not let a
+					// later transport reset invalidate the completed response.
+					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 					return
 				}
 			} else {
