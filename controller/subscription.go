@@ -136,6 +136,23 @@ func AdminListSubscriptionPlans(c *gin.Context) {
 	common.ApiSuccess(c, result)
 }
 
+func AdminGetSubscriptionUsage(c *gin.Context) {
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	planId, _ := strconv.Atoi(c.Query("plan_id"))
+	usage, err := model.GetAdminSubscriptionUsage(model.AdminSubscriptionUsageFilter{
+		Search:   c.Query("search"),
+		PlanId:   planId,
+		Page:     page,
+		PageSize: pageSize,
+	})
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, usage)
+}
+
 type AdminUpsertSubscriptionPlanRequest struct {
 	Plan model.SubscriptionPlan `json:"plan"`
 }

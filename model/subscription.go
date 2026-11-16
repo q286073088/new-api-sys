@@ -314,6 +314,134 @@ type SubscriptionSummary struct {
 	Subscription  *UserSubscription         `json:"subscription"`
 }
 
+type SubscriptionUsageTotals struct {
+	SubscriptionCount          int64 `json:"subscription_count"`
+	UserCount                  int64 `json:"user_count"`
+	AmountUsed                 int64 `json:"amount_used"`
+	LimitedAmountTotal         int64 `json:"limited_amount_total"`
+	LimitedAmountUsed          int64 `json:"limited_amount_used"`
+	LimitedAmountRemaining     int64 `json:"limited_amount_remaining"`
+	UnlimitedSubscriptionCount int64 `json:"unlimited_subscription_count"`
+}
+
+type SubscriptionPlanUsage struct {
+	PlanId int    `json:"plan_id"`
+	Title  string `json:"title"`
+	SubscriptionUsageTotals
+}
+
+type SubscriptionUserUsage struct {
+	UserId   int    `json:"user_id"`
+	Username string `json:"username"`
+	SubscriptionUsageTotals
+}
+
+type AdminSubscriptionUsageFilter struct {
+	Search   string
+	PlanId   int
+	Page     int
+	PageSize int
+}
+
+type AdminSubscriptionUsage struct {
+	Summary    SubscriptionUsageTotals `json:"summary"`
+	Plans      []SubscriptionPlanUsage `json:"plans"`
+	Users      []SubscriptionUserUsage `json:"users"`
+	TotalUsers int64                   `json:"total_users"`
+	Page       int                     `json:"page"`
+	PageSize   int                     `json:"page_size"`
+}
+
+type subscriptionUsageAggregateRow struct {
+	SubscriptionCount          int64 `gorm:"column:subscription_count"`
+	UserCount                  int64 `gorm:"column:user_count"`
+	AmountUsed                 int64 `gorm:"column:amount_used"`
+	LimitedAmountTotal         int64 `gorm:"column:limited_amount_total"`
+	LimitedAmountUsed          int64 `gorm:"column:limited_amount_used"`
+	LimitedAmountRemaining     int64 `gorm:"column:limited_amount_remaining"`
+	UnlimitedSubscriptionCount int64 `gorm:"column:unlimited_subscription_count"`
+}
+
+type subscriptionPlanUsageRow struct {
+	PlanId                     int    `gorm:"column:plan_id"`
+	Title                      string `gorm:"column:title"`
+	SubscriptionCount          int64  `gorm:"column:subscription_count"`
+	UserCount                  int64  `gorm:"column:user_count"`
+	AmountUsed                 int64  `gorm:"column:amount_used"`
+	LimitedAmountTotal         int64  `gorm:"column:limited_amount_total"`
+	LimitedAmountUsed          int64  `gorm:"column:limited_amount_used"`
+	LimitedAmountRemaining     int64  `gorm:"column:limited_amount_remaining"`
+	UnlimitedSubscriptionCount int64  `gorm:"column:unlimited_subscription_count"`
+}
+
+type subscriptionUserUsageRow struct {
+	UserId                     int    `gorm:"column:user_id"`
+	Username                   string `gorm:"column:username"`
+	SubscriptionCount          int64  `gorm:"column:subscription_count"`
+	UserCount                  int64  `gorm:"column:user_count"`
+	AmountUsed                 int64  `gorm:"column:amount_used"`
+	LimitedAmountTotal         int64  `gorm:"column:limited_amount_total"`
+	LimitedAmountUsed          int64  `gorm:"column:limited_amount_used"`
+	LimitedAmountRemaining     int64  `gorm:"column:limited_amount_remaining"`
+	UnlimitedSubscriptionCount int64  `gorm:"column:unlimited_subscription_count"`
+}
+
+func (row subscriptionPlanUsageRow) totals() SubscriptionUsageTotals {
+	return SubscriptionUsageTotals{
+		SubscriptionCount:          row.SubscriptionCount,
+		UserCount:                  row.UserCount,
+		AmountUsed:                 row.AmountUsed,
+		LimitedAmountTotal:         row.LimitedAmountTotal,
+		LimitedAmountUsed:          row.LimitedAmountUsed,
+		LimitedAmountRemaining:     row.LimitedAmountRemaining,
+		UnlimitedSubscriptionCount: row.UnlimitedSubscriptionCount,
+	}
+}
+
+func (row subscriptionUserUsageRow) totals() SubscriptionUsageTotals {
+	return SubscriptionUsageTotals{
+		SubscriptionCount:          row.SubscriptionCount,
+		UserCount:                  row.UserCount,
+		AmountUsed:                 row.AmountUsed,
+		LimitedAmountTotal:         row.LimitedAmountTotal,
+		LimitedAmountUsed:          row.LimitedAmountUsed,
+		LimitedAmountRemaining:     row.LimitedAmountRemaining,
+		UnlimitedSubscriptionCount: row.UnlimitedSubscriptionCount,
+	}
+}
+
+func (row subscriptionUsageAggregateRow) totals() SubscriptionUsageTotals {
+	return SubscriptionUsageTotals{
+		SubscriptionCount:          row.SubscriptionCount,
+		UserCount:                  row.UserCount,
+		AmountUsed:                 row.AmountUsed,
+		LimitedAmountTotal:         row.LimitedAmountTotal,
+		LimitedAmountUsed:          row.LimitedAmountUsed,
+		LimitedAmountRemaining:     row.LimitedAmountRemaining,
+		UnlimitedSubscriptionCount: row.UnlimitedSubscriptionCount,
+	}
+}
+
+func adminSubscriptionUsageUserQuery(filter AdminSubscriptionUsageFilter, now int64) *gorm.DB {
+	query := DB.Model(&UserSubscription{}).
+		Joins("LEFT JOIN users ON users.id = user_subscriptions.user_id").
+		Where("user_subscriptions.status = ? AND user_subscriptions.end_time > ?", "active", now)
+	if filter.PlanId > 0 {
+		query = query.Where("user_subscriptions.plan_id = ?", filter.PlanId)
+	}
+	search := strings.TrimSpace(filter.Search)
+	if search == "" {
+		return query
+	}
+
+	pattern := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(search)
+	pattern = "%" + strings.ToLower(pattern) + "%"
+	if userId, err := strconv.Atoi(search); err == nil && userId > 0 {
+		return query.Where("(LOWER(users.username) LIKE ? ESCAPE '!' OR users.id = ?)", pattern, userId)
+	}
+	return query.Where("LOWER(users.username) LIKE ? ESCAPE '!'", pattern)
+}
+
 type SubscriptionResetResult struct {
 	PlanId           int    `json:"plan_id"`
 	MatchedCount     int    `json:"matched_count"`
@@ -879,6 +1007,111 @@ func GetAllActiveUserSubscriptions(userId int) ([]SubscriptionSummary, error) {
 		return nil, err
 	}
 	return buildSubscriptionSummaries(subs)
+}
+
+// GetAdminSubscriptionUsage summarizes current active subscriptions without reading usage logs.
+func GetAdminSubscriptionUsage(filter AdminSubscriptionUsageFilter) (*AdminSubscriptionUsage, error) {
+	if filter.Page <= 0 {
+		filter.Page = 1
+	}
+	if filter.PageSize <= 0 {
+		filter.PageSize = 20
+	}
+	filter.PageSize = min(filter.PageSize, 100)
+	maxInt := int(^uint(0) >> 1)
+	filter.Page = min(filter.Page, maxInt/filter.PageSize)
+	now := common.GetTimestamp()
+
+	var summary subscriptionUsageAggregateRow
+	if err := DB.Model(&UserSubscription{}).
+		Where("status = ? AND end_time > ?", "active", now).
+		Select(`
+			COUNT(*) AS subscription_count,
+			COUNT(DISTINCT user_id) AS user_count,
+			COALESCE(SUM(amount_used), 0) AS amount_used,
+			COALESCE(SUM(CASE WHEN amount_total > 0 THEN amount_total ELSE 0 END), 0) AS limited_amount_total,
+			COALESCE(SUM(CASE WHEN amount_total > 0 THEN amount_used ELSE 0 END), 0) AS limited_amount_used,
+			COALESCE(SUM(CASE WHEN amount_total > amount_used AND amount_total > 0 THEN amount_total - amount_used ELSE 0 END), 0) AS limited_amount_remaining,
+			COALESCE(SUM(CASE WHEN amount_total <= 0 THEN 1 ELSE 0 END), 0) AS unlimited_subscription_count`).
+		Scan(&summary).Error; err != nil {
+		return nil, err
+	}
+
+	var planRows []subscriptionPlanUsageRow
+	if err := DB.Model(&UserSubscription{}).
+		Joins("LEFT JOIN subscription_plans ON subscription_plans.id = user_subscriptions.plan_id").
+		Where("user_subscriptions.status = ? AND user_subscriptions.end_time > ?", "active", now).
+		Select(`
+			user_subscriptions.plan_id AS plan_id,
+			COALESCE(subscription_plans.title, '') AS title,
+			COUNT(*) AS subscription_count,
+			COUNT(DISTINCT user_subscriptions.user_id) AS user_count,
+			COALESCE(SUM(user_subscriptions.amount_used), 0) AS amount_used,
+			COALESCE(SUM(CASE WHEN user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_total ELSE 0 END), 0) AS limited_amount_total,
+			COALESCE(SUM(CASE WHEN user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_used ELSE 0 END), 0) AS limited_amount_used,
+			COALESCE(SUM(CASE WHEN user_subscriptions.amount_total > user_subscriptions.amount_used AND user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_total - user_subscriptions.amount_used ELSE 0 END), 0) AS limited_amount_remaining,
+			COALESCE(SUM(CASE WHEN user_subscriptions.amount_total <= 0 THEN 1 ELSE 0 END), 0) AS unlimited_subscription_count`).
+		Group("user_subscriptions.plan_id, subscription_plans.title").
+		Order("subscription_count DESC, user_subscriptions.plan_id ASC").
+		Scan(&planRows).Error; err != nil {
+		return nil, err
+	}
+
+	userQuery := adminSubscriptionUsageUserQuery(filter, now)
+
+	var totalUsers int64
+	if err := userQuery.Distinct("user_subscriptions.user_id").Count(&totalUsers).Error; err != nil {
+		return nil, err
+	}
+
+	users := make([]SubscriptionUserUsage, 0)
+	if totalUsers > 0 && int64(filter.Page-1)*int64(filter.PageSize) < totalUsers {
+		var userRows []subscriptionUserUsageRow
+		if err := adminSubscriptionUsageUserQuery(filter, now).
+			Select(`
+				user_subscriptions.user_id AS user_id,
+				COALESCE(users.username, '') AS username,
+				COUNT(*) AS subscription_count,
+				COUNT(DISTINCT user_subscriptions.user_id) AS user_count,
+				COALESCE(SUM(user_subscriptions.amount_used), 0) AS amount_used,
+				COALESCE(SUM(CASE WHEN user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_total ELSE 0 END), 0) AS limited_amount_total,
+				COALESCE(SUM(CASE WHEN user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_used ELSE 0 END), 0) AS limited_amount_used,
+				COALESCE(SUM(CASE WHEN user_subscriptions.amount_total > user_subscriptions.amount_used AND user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_total - user_subscriptions.amount_used ELSE 0 END), 0) AS limited_amount_remaining,
+				COALESCE(SUM(CASE WHEN user_subscriptions.amount_total <= 0 THEN 1 ELSE 0 END), 0) AS unlimited_subscription_count`).
+			Group("user_subscriptions.user_id, users.username").
+			Order("amount_used DESC, user_subscriptions.user_id ASC").
+			Limit(filter.PageSize).
+			Offset((filter.Page - 1) * filter.PageSize).
+			Scan(&userRows).Error; err != nil {
+			return nil, err
+		}
+		users = make([]SubscriptionUserUsage, 0, len(userRows))
+		for _, row := range userRows {
+			users = append(users, SubscriptionUserUsage{
+				UserId:                  row.UserId,
+				Username:                row.Username,
+				SubscriptionUsageTotals: row.totals(),
+			})
+		}
+	}
+
+	plans := make([]SubscriptionPlanUsage, 0, len(planRows))
+	for _, row := range planRows {
+		plans = append(plans, SubscriptionPlanUsage{
+			PlanId:                  row.PlanId,
+			Title:                   row.Title,
+			SubscriptionUsageTotals: row.totals(),
+		})
+	}
+
+	return &AdminSubscriptionUsage{
+		Summary:    summary.totals(),
+		Plans:      plans,
+		Users:      users,
+		TotalUsers: totalUsers,
+		Page:       filter.Page,
+		PageSize:   filter.PageSize,
+	}, nil
 }
 
 // HasActiveUserSubscription returns whether the user has any active subscription.

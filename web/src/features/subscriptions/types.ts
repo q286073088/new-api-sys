@@ -77,6 +77,42 @@ export interface UserSubscriptionRecord {
   subscription: UserSubscription
 }
 
+export interface SubscriptionUsageTotals {
+  subscription_count: number
+  user_count: number
+  amount_used: number
+  limited_amount_total: number
+  limited_amount_used: number
+  limited_amount_remaining: number
+  unlimited_subscription_count: number
+}
+
+export interface SubscriptionPlanUsage extends SubscriptionUsageTotals {
+  plan_id: number
+  title: string
+}
+
+export interface SubscriptionUserUsage extends SubscriptionUsageTotals {
+  user_id: number
+  username: string
+}
+
+export interface AdminSubscriptionUsage {
+  summary: SubscriptionUsageTotals
+  plans: SubscriptionPlanUsage[]
+  users: SubscriptionUserUsage[]
+  total_users: number
+  page: number
+  page_size: number
+}
+
+export interface AdminSubscriptionUsageParams {
+  search?: string
+  plan_id?: number
+  page: number
+  page_size: number
+}
+
 // ============================================================================
 // API Request/Response Types
 // ============================================================================

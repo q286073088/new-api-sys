@@ -30,6 +30,8 @@ import type {
   SubscriptionPayResponse,
   SubscriptionPayRequest,
   SelfSubscriptionData,
+  AdminSubscriptionUsage,
+  AdminSubscriptionUsageParams,
 } from './types'
 
 // ============================================================================
@@ -38,6 +40,13 @@ import type {
 
 export async function getAdminPlans(): Promise<ApiResponse<PlanRecord[]>> {
   const res = await api.get('/api/subscription/admin/plans')
+  return res.data
+}
+
+export async function getAdminSubscriptionUsage(
+  params: AdminSubscriptionUsageParams
+): Promise<ApiResponse<AdminSubscriptionUsage>> {
+  const res = await api.get('/api/subscription/admin/usage', { params })
   return res.data
 }
 

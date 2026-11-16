@@ -69,7 +69,7 @@ func TestAdministrativeRoutesDenyUnassignedEmployeeSessionsAndPATs(t *testing.T)
 		"GET /api/user/topup/details", "GET /api/user/topup/details/export", "POST /api/user/topup/complete",
 		"GET /api/user/invoice/admin", "GET /api/user/invoice/admin/export", "POST /api/user/invoice/1/review",
 		"GET /api/dashboard/business-report", "GET /api/dashboard/business-report/export", "GET /api/data/", "GET /api/data/flow", "GET /api/data/users",
-		"GET /api/subscription/admin/plans", "POST /api/subscription/admin/plans", "POST /api/subscription/admin/bind", "POST /api/subscription/admin/plans/1/subscriptions/reset",
+		"GET /api/subscription/admin/plans", "GET /api/subscription/admin/usage", "POST /api/subscription/admin/plans", "POST /api/subscription/admin/bind", "POST /api/subscription/admin/plans/1/subscriptions/reset",
 		"GET /api/subscription/admin/users/1/subscriptions", "POST /api/subscription/admin/users/1/subscriptions", "POST /api/subscription/admin/user_subscriptions/1/invalidate",
 		"GET /api/redemption/", "POST /api/redemption/", "PUT /api/redemption/", "DELETE /api/redemption/1",
 		"GET /api/channel/", "POST /api/channel/", "PUT /api/channel/", "DELETE /api/channel/1",
