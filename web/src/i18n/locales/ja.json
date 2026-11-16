@@ -6176,6 +6176,7 @@
     "Some historical orders have no verified RMB payment amount and cannot be invoiced.": "一部の過去の注文は請求できません。",
     "Some matching models are hidden or have no available channel.": "一致するモデルの一部は非表示、または利用可能なチャネルがありません。",
     "Some plugin information could not be read": "プラグイン情報の一部を読み取れません",
+    "Some pricing is not configured": "一部の料金が未設定です",
     "Something went wrong!": "問題が発生しました！",
     "Sonnet Model": "Sonnet モデル",
     "Sora": "Sora",

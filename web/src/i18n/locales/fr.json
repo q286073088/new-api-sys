@@ -6176,6 +6176,7 @@
     "Some historical orders have no verified RMB payment amount and cannot be invoiced.": "Certaines commandes historiques ne peuvent pas être facturées.",
     "Some matching models are hidden or have no available channel.": "Certains modèles correspondants sont masqués ou n’ont aucun canal disponible.",
     "Some plugin information could not be read": "Certaines informations du plugin sont illisibles",
+    "Some pricing is not configured": "Certains tarifs ne sont pas configurés",
     "Something went wrong!": "Quelque chose s'est mal passé !",
     "Sonnet Model": "Modèle Sonnet",
     "Sora": "Sora",

@@ -55,7 +55,6 @@ import {
   formatUptimePct,
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
-import { PluginIcon } from '@/features/task-plugins/components/plugin-icon'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
@@ -745,13 +744,6 @@ function PriceSection(props: {
     return (
       <section>
         <SectionTitle>{t('Base Price')}</SectionTitle>
-        {dynamicSummary.providerCount && (
-          <p className='text-muted-foreground mb-2 text-xs'>
-            {t('{{count}} providers', { count: dynamicSummary.providerCount })}
-            {dynamicSummary.hasUnconfiguredProviders &&
-              ` · ${t('Not configured for some providers')}`}
-          </p>
-        )}
         {dynamicSummary.isMixedBilling && (
           <p className='text-muted-foreground mb-2 text-xs'>
             {t('Token or per-call pricing')}
@@ -1003,50 +995,21 @@ function GroupPricingSection(props: GroupPricingSectionProps) {
   if (!variants?.length) {
     return <ProviderGroupPricingSection {...props} />
   }
+  const variant = variants[0]
+  const variantModel = withPluginPricing(props.model, variant)
+
   return (
     <section>
       <SectionTitle>{t('Pricing by Group')}</SectionTitle>
-      <Tabs key={props.model.model_name} defaultValue={variants[0].plugin_key}>
-        <TabsList
-          aria-label={t('Provider')}
-          className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'
-        >
-          {variants.map((variant) => (
-            <TabsTrigger
-              key={variant.plugin_key}
-              value={variant.plugin_key}
-              className='max-w-full min-w-0'
-            >
-              <PluginIcon
-                plugin={{
-                  key: variant.plugin_key,
-                  name: variant.plugin_name,
-                  icon: variant.icon,
-                }}
-                size={16}
-              />
-              <span className='truncate' title={variant.plugin_name}>
-                {variant.plugin_name}
-              </span>
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        {variants.map((variant) => (
-          <TabsContent key={variant.plugin_key} value={variant.plugin_key}>
-            {variant.billing_expr || variant.billing_mode === 'ratio' ? (
-              <ProviderGroupPricingSection
-                {...props}
-                model={withPluginPricing(props.model, variant)}
-                hideTitle
-              />
-            ) : (
-              <UnconfiguredTaskPricingNotice
-                model={withPluginPricing(props.model, variant)}
-              />
-            )}
-          </TabsContent>
-        ))}
-      </Tabs>
+      {variant.billing_expr || variant.billing_mode === 'ratio' ? (
+        <ProviderGroupPricingSection
+          {...props}
+          model={variantModel}
+          hideTitle
+        />
+      ) : (
+        <UnconfiguredTaskPricingNotice model={variantModel} />
+      )}
     </section>
   )
 }
@@ -1471,18 +1434,22 @@ export interface ModelDetailsContentProps {
 export function ModelDetailsContent(props: ModelDetailsContentProps) {
   const { t } = useTranslation()
   const showRechargePrice = props.showRechargePrice ?? false
+  const firstPluginVariant = props.model.billing_plugin_variants?.[0]
+  const pricingModel = firstPluginVariant
+    ? withPluginPricing(props.model, firstPluginVariant)
+    : props.model
 
   const isDynamic =
-    props.model.billing_mode === 'tiered_expr' &&
-    Boolean(props.model.billing_expr)
+    pricingModel.billing_mode === 'tiered_expr' &&
+    Boolean(pricingModel.billing_expr)
 
-  const simpleTaskPricing = hasSimpleTaskPricing(props.model)
+  const simpleTaskPricing = hasSimpleTaskPricing(pricingModel)
   const taskTiers = getTaskPricingDisplayTiers(
-    props.model.billing_expr,
-    props.model.billing_usage_schema
+    pricingModel.billing_expr,
+    pricingModel.billing_usage_schema
   )
   const showBasePrices =
-    !props.model.billing_usage_schema ||
+    !pricingModel.billing_usage_schema ||
     simpleTaskPricing ||
     taskTiers.length === 0
 
@@ -1514,7 +1481,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
             <SectionTitle>{t('Pricing')}</SectionTitle>
             {showBasePrices && (
               <PriceSection
-                model={props.model}
+                model={pricingModel}
                 priceRate={props.priceRate}
                 usdExchangeRate={props.usdExchangeRate}
                 tokenUnit={props.tokenUnit}
@@ -1523,8 +1490,8 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
             )}
             {isDynamic && !simpleTaskPricing && (
               <DynamicPricingBreakdown
-                billingExpr={props.model.billing_expr}
-                usageSchema={props.model.billing_usage_schema}
+                billingExpr={pricingModel.billing_expr}
+                usageSchema={pricingModel.billing_usage_schema}
                 taskPriceOptions={{
                   showRechargePrice,
                   priceRate: props.priceRate,

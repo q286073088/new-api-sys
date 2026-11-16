@@ -84,11 +84,8 @@ export function ModelPriceCell(props: {
     ]
   )
   let metrics: Array<{ label: string; value: string }>
-  const providerCaption = dynamic?.providerCount
-    ? t('{{count}} providers', { count: dynamic.providerCount })
-    : ''
   const unconfiguredCaption = dynamic?.hasUnconfiguredProviders
-    ? t('Not configured for some providers')
+    ? t('Some pricing is not configured')
     : ''
   let caption = t('{{currency}} / {{unit}} tokens', {
     currency: currencyLabel,
@@ -102,11 +99,9 @@ export function ModelPriceCell(props: {
           <span className='text-muted-foreground block truncate text-sm'>
             {t('Special billing expression')}
           </span>
-          {providerCaption && (
+          {unconfiguredCaption && (
             <span className='text-muted-foreground block text-xs'>
-              {[providerCaption, unconfiguredCaption]
-                .filter(Boolean)
-                .join(' · ')}
+              {unconfiguredCaption}
             </span>
           )}
           {props.showExpression !== false && (
@@ -147,12 +142,8 @@ export function ModelPriceCell(props: {
           {dynamic.hasUnconfiguredProviders
             ? t('Not configured')
             : t('Dynamic Pricing')}
-          {providerCaption && (
-            <span className='block text-xs'>
-              {[providerCaption, unconfiguredCaption]
-                .filter(Boolean)
-                .join(' · ')}
-            </span>
+          {unconfiguredCaption && (
+            <span className='block text-xs'>{unconfiguredCaption}</span>
           )}
         </span>
       )
@@ -162,7 +153,6 @@ export function ModelPriceCell(props: {
     if (dynamic.isMixedBilling) {
       caption += ` · ${t('Token or per-call pricing')}`
     }
-    if (providerCaption) caption += ` · ${providerCaption}`
     if (unconfiguredCaption) caption += ` · ${unconfiguredCaption}`
     if (dynamic.tierCount > 1) {
       caption += ` · ${t('{{count}} tiers', { count: dynamic.tierCount })}`
