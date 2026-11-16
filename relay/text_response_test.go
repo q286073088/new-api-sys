@@ -612,6 +612,119 @@ func TestTextResponseProtocolCompletion(t *testing.T) {
 	}
 }
 
+func TestTextResponseTerminalBeforeTransportFailure(t *testing.T) {
+	previousTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 1
+	t.Cleanup(func() { constant.StreamingTimeout = previousTimeout })
+
+	responsesText := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n"
+	responsesCompleted := "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":2,\"output_tokens\":3,\"total_tokens\":5}}}\n\n"
+	responsesInProgress := "data: {\"type\":\"response.in_progress\",\"response\":{\"status\":\"in_progress\",\"usage\":{\"input_tokens\":2,\"output_tokens\":3,\"total_tokens\":5}}}\n\n"
+	chatText := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n"
+	chatFinished := "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":2,\"completion_tokens\":3,\"total_tokens\":5}}\n\n"
+	claudeText := "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"model\":\"claude-test\",\"usage\":{\"input_tokens\":2,\"output_tokens\":0}}}\n\n" +
+		"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n" +
+		"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n"
+	claudeStop := "data: {\"type\":\"message_stop\"}\n\n"
+	claudeHandler := func(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
+		return claude.ClaudeStreamHandler(c, resp, info)
+	}
+	claudeResponsesHandler := func(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
+		return claude.ClaudeResponsesStreamHandler(c, resp, info)
+	}
+
+	for _, tc := range []struct {
+		name, body  string
+		format      types.RelayFormat
+		handler     func(*gin.Context, *relaycommon.RelayInfo, *http.Response) (*dto.Usage, *types.NewAPIError)
+		wantOutcome relaycommon.ResponseOutcome
+		wantFailure relaycommon.StreamEndReason
+		stall       bool
+	}{
+		{name: "responses completed then reset", body: responsesText + responsesCompleted, format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "responses done alias then reset", body: responsesText + strings.ReplaceAll(responsesCompleted, "response.completed", "response.done"), format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "responses completion without status", body: responsesText + strings.ReplaceAll(responsesCompleted, `"status":"completed",`, ""), format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "responses converted to chat", body: responsesText + responsesCompleted, format: types.RelayFormatOpenAI, handler: openai.OaiResponsesToChatStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "responses converted to claude", body: responsesText + responsesCompleted, format: types.RelayFormatClaude, handler: openai.OaiResponsesToChatStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "responses converted to gemini", body: responsesText + responsesCompleted, format: types.RelayFormatGemini, handler: openai.OaiResponsesToChatStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "claude completed then reset", body: claudeText + claudeStop, format: types.RelayFormatClaude, handler: claudeHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "claude converted to responses", body: claudeText + claudeStop, format: types.RelayFormatOpenAIResponses, handler: claudeResponsesHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "chat DONE then reset", body: chatText + chatFinished + "data: [DONE]\n\n", format: types.RelayFormatOpenAI, handler: openai.OaiStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "chat bare DONE then reset", body: chatText + chatFinished + "[DONE]\n\n", format: types.RelayFormatOpenAI, handler: openai.OaiStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "foreign claude event cannot cut off chat usage", body: chatText + claudeStop + chatFinished + "data: [DONE]\n\n", format: types.RelayFormatOpenAI, handler: openai.OaiStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "foreign responses event cannot cut off chat usage", body: chatText + responsesCompleted + chatFinished + "data: [DONE]\n\n", format: types.RelayFormatOpenAI, handler: openai.OaiStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "foreign claude event cannot cut off responses", body: responsesText + claudeStop + responsesCompleted, format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted},
+		{name: "completed response does not wait for EOF", body: responsesText + responsesCompleted, format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted, stall: true},
+		{name: "responses usage without terminal still fails", body: responsesText + responsesInProgress, format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantFailure: relaycommon.StreamEndReasonScannerErr},
+		{name: "claude usage without terminal still fails", body: claudeText, format: types.RelayFormatClaude, handler: claudeHandler, wantFailure: relaycommon.StreamEndReasonScannerErr},
+		{name: "chat finish reason retains transport failures", body: chatText + chatFinished, format: types.RelayFormatOpenAI, handler: openai.OaiStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted, wantFailure: relaycommon.StreamEndReasonScannerErr},
+		{name: "gemini finish reason retains transport failures", body: "data: {\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"hello\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":2,\"candidatesTokenCount\":3,\"totalTokenCount\":5}}\n\n", format: types.RelayFormatGemini, handler: gemini.GeminiChatStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted, wantFailure: relaycommon.StreamEndReasonScannerErr},
+		{name: "failed response remains failure", body: responsesText + strings.ReplaceAll(responsesCompleted, "completed", "failed"), format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantOutcome: relaycommon.ResponseOutcomeFailed, wantFailure: relaycommon.StreamEndReasonScannerErr},
+		{name: "cancelled response remains cancelled", body: responsesText + strings.ReplaceAll(responsesCompleted, "completed", "cancelled"), format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCancelled, wantFailure: relaycommon.StreamEndReasonScannerErr},
+		{name: "canceled alias remains cancelled", body: responsesText + strings.ReplaceAll(responsesCompleted, "response.completed", "response.canceled"), format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCancelled, wantFailure: relaycommon.StreamEndReasonScannerErr},
+		{name: "done with failed status still fails", body: responsesText + strings.ReplaceAll(strings.ReplaceAll(responsesCompleted, "response.completed", "response.done"), `"status":"completed"`, `"status":"failed"`), format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantOutcome: relaycommon.ResponseOutcomeFailed, wantFailure: relaycommon.StreamEndReasonScannerErr},
+		{name: "completion with timeout status still fails", body: responsesText + strings.ReplaceAll(responsesCompleted, `"status":"completed"`, `"status":"incomplete","incomplete_details":{"reason":"timeout"}`), format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantOutcome: relaycommon.ResponseOutcomeIncomplete, wantFailure: relaycommon.StreamEndReasonScannerErr},
+		{name: "completion without response still fails", body: responsesText + "data: {\"type\":\"response.completed\"}\n\n", format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantOutcome: relaycommon.ResponseOutcomeCompleted, wantFailure: relaycommon.StreamEndReasonScannerErr},
+		{name: "DONE prefix cannot complete chat", body: chatText + "data: [DONE]garbage\n\n", format: types.RelayFormatOpenAI, handler: openai.OaiStreamHandler, wantFailure: relaycommon.StreamEndReasonScannerErr},
+		{name: "responses idle timeout still fails", body: responsesText + responsesInProgress, format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, wantFailure: relaycommon.StreamEndReasonTimeout, stall: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader, writer := io.Pipe()
+			t.Cleanup(func() {
+				_ = reader.Close()
+				_ = writer.Close()
+			})
+			go func() {
+				_, _ = io.WriteString(writer, tc.body)
+				if !tc.stall {
+					_ = writer.CloseWithError(fmt.Errorf("stream error: stream ID 15; INTERNAL_ERROR; received from peer"))
+				}
+			}()
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			info := &relaycommon.RelayInfo{
+				RelayMode: relayconstant.RelayModeResponses, RelayFormat: tc.format, IsStream: true, DisablePing: true,
+				ChannelMeta:       &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"},
+				ClaudeConvertInfo: &relaycommon.ClaudeConvertInfo{},
+			}
+			info.SetEstimatePromptTokens(2)
+			finish := guardTextResponse(c)
+			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}}, Body: reader}
+
+			usage, apiErr := tc.handler(c, info, resp)
+			apiErr = finish(apiErr)
+
+			require.NotNil(t, info.StreamStatus)
+			require.NotNil(t, info.StreamStatus.Diagnostics)
+			assert.Equal(t, string(tc.wantOutcome), info.StreamStatus.ResponseOutcome())
+			failure, _ := info.StreamStatus.TransportFailure()
+			assert.Equal(t, tc.wantFailure, failure)
+			if tc.wantFailure != relaycommon.StreamEndReasonNone {
+				require.NotNil(t, apiErr)
+				assert.Nil(t, usage, "a transport failure must not enter normal settlement")
+				assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
+				assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
+				assert.False(t, info.StreamStatus.IsNormalEnd())
+				assert.True(t, types.IsSkipRetryError(apiErr), "delivered output must not be replayed")
+				assert.Equal(t, perfmetrics.OutcomeFailure, perfmetrics.ClassifyRelayOutcome(c.Request.Context(), info, apiErr))
+				assert.NotContains(t, recorder.Body.String(), "[DONE]\n\n", "no synthetic success terminal after failure")
+				return
+			}
+			require.Nil(t, apiErr)
+			require.NotNil(t, usage)
+			assert.Equal(t, 2, usage.PromptTokens)
+			assert.Equal(t, 3, usage.CompletionTokens)
+			assert.Equal(t, 5, usage.TotalTokens)
+			assert.Contains(t, recorder.Body.String(), "hello")
+			assert.Equal(t, relaycommon.StreamEndReasonDone, info.StreamStatus.EndReason)
+			assert.True(t, info.StreamStatus.IsNormalEnd())
+			assert.NoError(t, info.StreamStatus.Diagnostics.UpstreamReadError)
+			assert.Equal(t, perfmetrics.OutcomeSuccess, perfmetrics.ClassifyRelayOutcome(c.Request.Context(), info, apiErr))
+		})
+	}
+}
+
 type failedStreamReader struct{ panicOnRead bool }
 
 func (r failedStreamReader) Read(_ []byte) (int, error) {

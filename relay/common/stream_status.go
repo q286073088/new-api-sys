@@ -200,6 +200,24 @@ func (s *StreamStatus) RequiresTerminal() bool {
 	return s.expectsTerminal
 }
 
+// IsSuccessTerminalEvent recognizes success-terminal event types for the
+// declared upstream protocol. The handler still owns validation and the outcome;
+// recognizing an event here never marks the response completed.
+func (s *StreamStatus) IsSuccessTerminalEvent(eventType string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch s.protocol {
+	case types.RelayFormatClaude:
+		return eventType == "message_stop"
+	case types.RelayFormatOpenAIResponses:
+		return eventType == "response.completed" || eventType == "response.done"
+	}
+	return false
+}
+
 // ObserveDone accepts the Chat Completions sentinel only for that upstream
 // protocol. A bare [DONE] cannot complete a Responses or Claude response.
 func (s *StreamStatus) ObserveDone() {

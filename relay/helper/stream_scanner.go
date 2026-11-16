@@ -294,14 +294,11 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			}
 			logger.LogDebug(c, "stream scanner data: %s", data)
 
-			if len(data) < 6 {
-				continue
-			}
-			if data[:5] != "data:" && data[:6] != "[DONE]" {
-				continue
-			}
-			data = data[5:]
+			data, hasDataPrefix := strings.CutPrefix(data, "data:")
 			data = strings.TrimSpace(data)
+			if !hasDataPrefix && data != "[DONE]" {
+				continue
+			}
 			if data == "" {
 				continue
 			}
@@ -310,15 +307,16 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				Type          string          `json:"type"`
 				Usage         json.RawMessage `json:"usage"`
 				UsageMetadata json.RawMessage `json:"usageMetadata"`
-				Response      struct {
-					Usage json.RawMessage `json:"usage"`
+				Response      *struct {
+					Status string          `json:"status"`
+					Usage  json.RawMessage `json:"usage"`
 				} `json:"response"`
 				Message struct {
 					Usage json.RawMessage `json:"usage"`
 				} `json:"message"`
 			}
 			eventType := "data"
-			messageStopEvent := false
+			stopAfterEvent := false
 			if common.Unmarshal([]byte(data), &event) == nil {
 				switch event.Type {
 				case "response.created", "response.in_progress", "response.output_item.added", "response.output_item.done", "response.content_part.added", "response.content_part.done", "response.output_text.delta", "response.output_text.done", "response.reasoning_summary_text.delta", "response.reasoning_summary_text.done", "message_start", "message_delta", "content_block_start", "content_block_delta", "content_block_stop", "ping", "error":
@@ -326,15 +324,25 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				case "response.completed", "response.done", "response.incomplete", "response.failed", "response.cancelled", "response.canceled", "message_stop":
 					eventType = event.Type
 					terminalEventSeen = true
-					messageStopEvent = event.Type == "message_stop"
 				}
-				for _, usage := range []json.RawMessage{event.Usage, event.UsageMetadata, event.Response.Usage, event.Message.Usage} {
+				stopAfterEvent = info.StreamStatus.IsSuccessTerminalEvent(event.Type)
+				var responseUsage json.RawMessage
+				if event.Response != nil {
+					responseUsage = event.Response.Usage
+				}
+				if event.Type == "response.completed" || event.Type == "response.done" {
+					// Compatible providers may omit status, but an explicitly failed,
+					// incomplete or cancelled response must never take this shortcut.
+					stopAfterEvent = stopAfterEvent && event.Response != nil &&
+						(event.Response.Status == "" || event.Response.Status == "completed")
+				}
+				for _, usage := range []json.RawMessage{event.Usage, event.UsageMetadata, responseUsage, event.Message.Usage} {
 					if value := strings.TrimSpace(string(usage)); value != "" && value != "null" {
 						usageEventSeen = true
 					}
 				}
 			}
-			if strings.HasPrefix(data, "[DONE]") {
+			if data == "[DONE]" {
 				eventType = "[DONE]"
 				terminalEventSeen = true
 				info.StreamStatus.ObserveDone()
@@ -343,7 +351,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				recentEvents = recentEvents[1:]
 			}
 			recentEvents = append(recentEvents, relaycommon.StreamEventDiagnostic{At: lastReadAt.UTC(), Type: eventType, Bytes: len(data)})
-			if !strings.HasPrefix(data, "[DONE]") {
+			if data != "[DONE]" {
 				if firstDataAt.IsZero() {
 					firstDataAt = lastReadAt
 				}
@@ -357,9 +365,10 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				case <-stopChan:
 					return
 				}
-				if messageStopEvent {
-					// Anthropic's message_stop is the protocol terminal. Do not let a
-					// later transport reset invalidate the completed response.
+				if stopAfterEvent {
+					// Queue the terminal for the handler before stopping reads. A
+					// later transport reset cannot invalidate a completed response;
+					// queued handler errors and panics still retain their own failure.
 					info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 					return
 				}
