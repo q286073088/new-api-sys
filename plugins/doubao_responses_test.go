@@ -110,6 +110,34 @@ func TestDoubaoSeedanceFlashSubmission(t *testing.T) {
 			assert.Equal(t, map[string]any{"tokens": float64(648000), "resolution": "720p", "video_input": "video"}, alibabaObject(t, facts))
 		})
 	}
+
+	t.Run("first-frame tasks derive ratio from the image", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			content []any
+		}{
+			{"first frame", []any{map[string]any{
+				"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/first.png"}, "role": "first_frame",
+			}}},
+			{"first and last frame", []any{
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/first.png"}, "role": "first_frame"},
+				map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/last.png"}, "role": "last_frame"},
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				value, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+					"model": model, "upstreamModel": model, "baseUrl": doubaoBaseURL, "apiKey": "test-key",
+					"requestBody": map[string]any{
+						"model": model, "prompt": "a running fox", "seconds": 5,
+						"metadata": map[string]any{"ratio": "16:9", "resolution": "720p", "content": tc.content},
+					},
+				})
+				require.NoError(t, err)
+				submitBody := alibabaObject(t, value)["body"].(map[string]any)
+				assert.NotContains(t, submitBody, "ratio")
+			})
+		}
+	})
 }
 
 func newDoubaoPlugin(t *testing.T) (*jsplugin.Registry, *jsplugin.LoadedPlugin) {
