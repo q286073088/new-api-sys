@@ -55,6 +55,63 @@ func TestDoubaoResponsesProtocol(t *testing.T) {
 	})
 }
 
+func TestDoubaoSeedanceFlashSubmission(t *testing.T) {
+	registry, plugin := newDoubaoPlugin(t)
+	const model = "doubao-seedance-2-5-flash-261115"
+	const nativeRoute = "/doubao/api/v3/contents/generations/tasks"
+	for _, path := range []string{"/v1/videos", "/v1/responses"} {
+		binding, found := registry.Generation().LookupEndpoint(http.MethodPost, path, model)
+		require.True(t, found, path)
+		assert.Same(t, plugin, binding.Plugin)
+	}
+	nativeBinding, found := registry.Generation().LookupDeclaredRoute(http.MethodPost, nativeRoute)
+	require.True(t, found)
+	metadata := map[string]any{
+		"resolution": "720p", "ratio": "adaptive", "generate_audio": false, "watermark": false, "seed": 0,
+		"content": []any{map[string]any{"type": "video_url", "video_url": map[string]any{"url": "https://cdn.example/reference.mp4"}, "role": "reference_video"}},
+	}
+	body := map[string]any{"model": model, "prompt": "a running fox", "seconds": 30, "metadata": metadata}
+	nativeBody := maps.Clone(metadata)
+	nativeBody["model"] = model
+	nativeBody["duration"] = 30
+	nativeBody["content"] = append(slices.Clone(metadata["content"].([]any)), map[string]any{"type": "text", "text": "a running fox"})
+	metadataJSON, err := common.Marshal(metadata)
+	require.NoError(t, err)
+	responsesBody := maps.Clone(body)
+	delete(responsesBody, "prompt")
+	responsesBody["input"] = "a running fox"
+	for _, tc := range []struct {
+		name   string
+		export string
+		path   []string
+		body   map[string]any
+	}{
+		{"native", "native", []string{nativeBinding.Route.Decode}, map[string]any{"kind": "json", "value": nativeBody}},
+		{"video JSON", "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{"kind": "json", "value": body}},
+		{"video multipart", "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+			"kind": "multipart", "fields": map[string][]string{"model": {model}, "prompt": {"a running fox"}, "seconds": {"30"}, "metadata": {string(metadataJSON)}},
+		}},
+		{"Responses", "protocols", []string{"openai_responses", "decodeRequest"}, map[string]any{"kind": "json", "value": responsesBody}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			decoded, err := plugin.Engine.CallPath(t.Context(), tc.export, tc.path, map[string]any{"model": model, "body": tc.body})
+			require.NoError(t, err)
+			intent := alibabaObject(t, decoded)
+			ctx := map[string]any{"model": model, "upstreamModel": model, "baseUrl": doubaoBaseURL, "apiKey": "test-key", "requestBody": intent["requestBody"]}
+			value, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+			require.NoError(t, err)
+			submit := alibabaObject(t, value)
+			assert.Equal(t, doubaoBaseURL+"/api/v3/contents/generations/tasks", submit["url"])
+			assert.Equal(t, "POST", submit["method"])
+			expectedBody := alibabaObject(t, nativeBody)
+			assert.Equal(t, expectedBody, submit["body"])
+			facts, err := plugin.Engine.Call(t.Context(), "extractUsage", ctx)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]any{"tokens": float64(648000), "resolution": "720p", "video_input": "video"}, alibabaObject(t, facts))
+		})
+	}
+}
+
 func newDoubaoPlugin(t *testing.T) (*jsplugin.Registry, *jsplugin.LoadedPlugin) {
 	t.Helper()
 	source, err := builtinplugins.Source("doubao")
@@ -253,12 +310,13 @@ func TestDoubaoImageSubmission(t *testing.T) {
 func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 	_, plugin := newDoubaoPlugin(t)
 	const (
-		pro10  = "doubao-seedance-1-0-pro-250528"
-		pro15  = "doubao-seedance-1-5-pro-251215"
-		v20    = "doubao-seedance-2-0-260128"
-		fast20 = "doubao-seedance-2-0-fast-260128"
-		mini20 = "doubao-seedance-2-0-mini-260615"
-		v25    = "doubao-seedance-2-5-260628"
+		pro10   = "doubao-seedance-1-0-pro-250528"
+		pro15   = "doubao-seedance-1-5-pro-251215"
+		v20     = "doubao-seedance-2-0-260128"
+		fast20  = "doubao-seedance-2-0-fast-260128"
+		mini20  = "doubao-seedance-2-0-mini-260615"
+		v25     = "doubao-seedance-2-5-260628"
+		flash25 = "doubao-seedance-2-5-flash-261115"
 	)
 	families := []struct {
 		models      []string
@@ -268,7 +326,7 @@ func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 		{[]string{pro10, "doubao-seedance-1-0-lite-t2v", "doubao-seedance-1-0-lite-i2v"}, []string{"480p", "720p", "1080p"}, []string{"resolution", "tokens"}},
 		{[]string{pro15}, []string{"480p", "720p", "1080p"}, []string{"generate_audio", "resolution", "tokens"}},
 		{[]string{v20}, []string{"480p", "720p", "1080p", "4k"}, []string{"resolution", "tokens", "video_input"}},
-		{[]string{fast20, mini20}, []string{"480p", "720p"}, []string{"resolution", "tokens", "video_input"}},
+		{[]string{fast20, mini20, flash25}, []string{"480p", "720p"}, []string{"resolution", "tokens", "video_input"}},
 		{[]string{v25}, []string{"480p", "720p", "1080p"}, []string{"resolution", "tokens", "video_input"}},
 	}
 	profiled := make([]string, 0, len(plugin.Meta.Models))
@@ -317,6 +375,12 @@ func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 		{"mini rejects 1080p", mini20, map[string]any{"metadata": map[string]any{"resolution": "1080p"}}, nil, mini20 + " resolution must be one of 480p, 720p"},
 		{"mini rejects a 1080p size", mini20, map[string]any{"size": "1920x1080"}, nil, mini20 + " resolution must be one of 480p, 720p"},
 		{"fast rejects 4k", fast20, map[string]any{"metadata": map[string]any{"resolution": "4k"}}, nil, fast20 + " resolution must be one of 480p, 720p"},
+		{"2.5 flash defaults to 720p", flash25, map[string]any{},
+			map[string]any{"tokens": float64(108000), "resolution": "720p", "video_input": "none"}, ""},
+		{"2.5 flash accepts 480p", flash25, map[string]any{"metadata": map[string]any{"resolution": "480p"}},
+			map[string]any{"tokens": float64(48037.5), "resolution": "480p", "video_input": "none"}, ""},
+		{"2.5 flash rejects 1080p", flash25, map[string]any{"metadata": map[string]any{"resolution": "1080p"}}, nil, flash25 + " resolution must be one of 480p, 720p"},
+		{"2.5 flash rejects a 4k size", flash25, map[string]any{"size": "3840x2160"}, nil, flash25 + " resolution must be one of 480p, 720p"},
 		{"2.5 rejects 4k", v25, map[string]any{"metadata": map[string]any{"resolution": "4K"}}, nil, v25 + " resolution must be one of 480p, 720p, 1080p"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -360,6 +424,8 @@ func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 			resolution string
 			want       map[string]any
 		}{
+			{flash25, "1080p", map[string]any{"tokens": float64(90000)}},
+			{flash25, "720p", map[string]any{"tokens": float64(90000), "resolution": "720p"}},
 			{mini20, "1080p", map[string]any{"tokens": float64(90000)}},
 			{v25, "4k", map[string]any{"tokens": float64(90000)}},
 			{v20, "4k", map[string]any{"tokens": float64(90000), "resolution": "4k"}},
