@@ -500,19 +500,10 @@ export function SubscriptionPlansCard({
                       <div className='text-muted-foreground mt-1'>
                         {quotaLabel}:{' '}
                         {totalAmount > 0 ? (
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={<span className='cursor-help' />}
-                            >
-                              {formatQuota(usedAmount)}/
-                              {formatQuota(totalAmount)} · {t('Remaining')}{' '}
-                              {formatQuota(remainAmount)}
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              {t('Raw Quota')}: {usedAmount}/{totalAmount} ·{' '}
-                              {t('Remaining')} {remainAmount}
-                            </TooltipContent>
-                          </Tooltip>
+                          <span>
+                            {formatQuota(usedAmount)}/{formatQuota(totalAmount)}{' '}
+                            · {t('Remaining')} {formatQuota(remainAmount)}
+                          </span>
                         ) : (
                           t('Unlimited')
                         )}
