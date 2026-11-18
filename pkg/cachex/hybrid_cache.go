@@ -3,6 +3,7 @@ package cachex
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +41,7 @@ type HybridCache[V any] struct {
 	memOnce sync.Once
 	memInit func() *hot.HotCache[string, V]
 	mem     *hot.HotCache[string, V]
+	memMu   sync.Mutex
 }
 
 func NewHybridCache[V any](cfg HybridCacheConfig[V]) *HybridCache[V] {
@@ -124,8 +126,97 @@ func (c *HybridCache[V]) SetWithTTL(key string, v V, ttl time.Duration) error {
 		return c.redis.Set(ctx, full, raw, ttl).Err()
 	}
 
+	c.memMu.Lock()
+	defer c.memMu.Unlock()
 	c.memCache().SetWithTTL(full, v, ttl)
 	return nil
+}
+
+// CompareAndSet atomically writes next only when the current value matches
+// expected. A nil expected value means the key must be absent.
+func (c *HybridCache[V]) CompareAndSet(key string, expected *V, next V, ttl time.Duration) (bool, error) {
+	full := c.ns.FullKey(key)
+	if full == "" {
+		return false, nil
+	}
+
+	if c.redisOn() {
+		nextRaw, err := c.redisCodec.Encode(next)
+		if err != nil {
+			return false, err
+		}
+		expectedRaw := ""
+		expectedState := "missing"
+		if expected != nil {
+			expectedState = "value"
+			expectedRaw, err = c.redisCodec.Encode(*expected)
+			if err != nil {
+				return false, err
+			}
+		}
+
+		const script = `
+local current = redis.call('GET', KEYS[1])
+if ARGV[1] == 'missing' then
+  if current then return 0 end
+elseif current ~= ARGV[2] then
+  return 0
+end
+redis.call('SET', KEYS[1], ARGV[3], 'PX', ARGV[4])
+return 1
+`
+		ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+		defer cancel()
+		ttlMillis := max(ttl.Milliseconds(), 1)
+		result, err := c.redis.Eval(ctx, script, []string{full}, expectedState, expectedRaw, nextRaw, ttlMillis).Int()
+		return result == 1, err
+	}
+
+	c.memMu.Lock()
+	defer c.memMu.Unlock()
+	current, found, err := c.memCache().Get(full)
+	if err != nil {
+		return false, err
+	}
+	if (expected == nil && found) || (expected != nil && (!found || !reflect.DeepEqual(current, *expected))) {
+		return false, nil
+	}
+	c.memCache().SetWithTTL(full, next, ttl)
+	return true, nil
+}
+
+// CompareAndDelete removes a value only when it still matches expected.
+func (c *HybridCache[V]) CompareAndDelete(key string, expected V) (bool, error) {
+	full := c.ns.FullKey(key)
+	if full == "" {
+		return false, nil
+	}
+	if c.redisOn() {
+		expectedRaw, err := c.redisCodec.Encode(expected)
+		if err != nil {
+			return false, err
+		}
+		const script = `
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+return redis.call('DEL', KEYS[1])
+`
+		ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
+		defer cancel()
+		deleted, err := c.redis.Eval(ctx, script, []string{full}, expectedRaw).Int()
+		return deleted > 0, err
+	}
+
+	c.memMu.Lock()
+	defer c.memMu.Unlock()
+	current, found, err := c.memCache().Get(full)
+	if err != nil {
+		return false, err
+	}
+	if !found || !reflect.DeepEqual(current, expected) {
+		return false, nil
+	}
+	deleted := c.memCache().DeleteMany([]string{full})
+	return deleted[full], nil
 }
 
 // Keys returns keys with valid values. In Redis, it returns all matching keys.
@@ -169,6 +260,8 @@ func (c *HybridCache[V]) Purge() error {
 		return err
 	}
 
+	c.memMu.Lock()
+	defer c.memMu.Unlock()
 	c.memCache().Purge()
 	return nil
 }
@@ -267,6 +360,8 @@ func (c *HybridCache[V]) DeleteMany(keys []string) (map[string]bool, error) {
 		return res, nil
 	}
 
+	c.memMu.Lock()
+	defer c.memMu.Unlock()
 	return c.memCache().DeleteMany(fullKeys), nil
 }
 

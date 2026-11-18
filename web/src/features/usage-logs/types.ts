@@ -93,6 +93,8 @@ export interface ChannelAffinityInfo {
   key_fp?: string;
   cache_key_fp?: string;
   using_group?: string;
+  model?: string;
+  request_path?: string;
 }
 
 export const USAGE_BILLING_PATH = {

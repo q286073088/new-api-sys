@@ -105,3 +105,56 @@ func GetChannelAffinityUsageCacheStats(c *gin.Context) {
 		"data":    stats,
 	})
 }
+
+type updateChannelAffinityBindingRequest struct {
+	CacheKeyFingerprint string  `json:"cache_key_fp" binding:"required"`
+	ChannelID           int     `json:"channel_id" binding:"required,gt=0"`
+	ExpectedRevision    *uint64 `json:"expected_revision" binding:"required"`
+	Model               string  `json:"model" binding:"required"`
+	Group               string  `json:"group" binding:"required"`
+	RequestPath         string  `json:"request_path"`
+}
+
+func GetChannelAffinityBinding(c *gin.Context) {
+	fingerprint := strings.TrimSpace(c.Query("cache_key_fp"))
+	info, found, err := service.GetChannelAffinityBindingByFingerprint(
+		fingerprint,
+		c.Query("model"),
+		c.Query("group"),
+		c.Query("request_path"),
+	)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	if !found {
+		c.JSON(http.StatusOK, gin.H{"success": true, "data": nil})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": info})
+}
+
+func UpdateChannelAffinityBinding(c *gin.Context) {
+	var request updateChannelAffinityBindingRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	updated, err := service.SetChannelAffinityBindingByFingerprint(
+		request.CacheKeyFingerprint,
+		request.ChannelID,
+		*request.ExpectedRevision,
+		request.Model,
+		request.Group,
+		request.RequestPath,
+	)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	if !updated {
+		c.JSON(http.StatusConflict, gin.H{"success": false, "message": "binding changed while updating; refresh and retry"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"channel_id": request.ChannelID}})
+}

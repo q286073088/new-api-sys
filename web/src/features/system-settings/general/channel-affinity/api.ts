@@ -50,6 +50,57 @@ export async function clearRuleCache(
   return res.data
 }
 
+export interface AffinityBindingChannel {
+  id: number
+  name: string
+  status: number
+}
+
+export interface AffinityBinding {
+  channel_id: number
+  channel_name: string
+  channel_status: number
+  revision: number
+  manual: boolean
+  channels: AffinityBindingChannel[]
+}
+
+export async function getAffinityBinding(params: {
+  cache_key_fp: string
+  model?: string
+  group?: string
+  request_path?: string
+}): Promise<{
+  success: boolean
+  message?: string
+  data?: AffinityBinding | null
+}> {
+  const res = await api.get('/api/option/channel_affinity_cache/binding', {
+    params,
+    disableDuplicate: true,
+  } as Record<string, unknown>)
+  return res.data
+}
+
+export async function updateAffinityBinding(params: {
+  cache_key_fp: string
+  channel_id: number
+  expected_revision: number
+  model: string
+  group: string
+  request_path?: string
+}): Promise<{
+  success: boolean
+  message?: string
+  data?: { channel_id: number }
+}> {
+  const res = await api.patch(
+    '/api/option/channel_affinity_cache/binding',
+    params
+  )
+  return res.data
+}
+
 export async function clearAffinityBinding(
   cacheKeyFingerprint: string
 ): Promise<{

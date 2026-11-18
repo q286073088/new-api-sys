@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	filterdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/cachex"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -36,7 +37,7 @@ const (
 
 var (
 	channelAffinityCacheOnce sync.Once
-	channelAffinityCache     *cachex.HybridCache[int]
+	channelAffinityCache     *cachex.HybridCache[channelAffinityBinding]
 
 	channelAffinityUsageCacheStatsOnce  sync.Once
 	channelAffinityUsageCacheStatsCache *cachex.HybridCache[ChannelAffinityUsageCacheCounters]
@@ -44,20 +45,50 @@ var (
 	channelAffinityRegexCache sync.Map // map[string]*regexp.Regexp
 )
 
+type channelAffinityBinding struct {
+	ChannelID int    `json:"channel_id"`
+	Revision  uint64 `json:"revision"`
+	Manual    bool   `json:"manual,omitempty"`
+}
+
+type channelAffinityBindingCodec struct{}
+
+func (channelAffinityBindingCodec) Encode(binding channelAffinityBinding) (string, error) {
+	if binding.Revision == 0 && !binding.Manual {
+		return strconv.Itoa(binding.ChannelID), nil
+	}
+	data, err := common.Marshal(binding)
+	return string(data), err
+}
+
+func (channelAffinityBindingCodec) Decode(raw string) (channelAffinityBinding, error) {
+	var binding channelAffinityBinding
+	if err := common.UnmarshalJsonStr(raw, &binding); err == nil && binding.ChannelID > 0 {
+		return binding, nil
+	}
+	channelID, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || channelID <= 0 {
+		return channelAffinityBinding{}, fmt.Errorf("invalid channel affinity binding")
+	}
+	return channelAffinityBinding{ChannelID: channelID}, nil
+}
+
 type channelAffinityMeta struct {
-	CacheKey       string
-	TTLSeconds     int
-	RuleName       string
-	SkipRetry      bool
-	ParamTemplate  map[string]any
-	KeySourceType  string
-	KeySourceKey   string
-	KeySourcePath  string
-	KeyHint        string
-	KeyFingerprint string
-	UsingGroup     string
-	ModelName      string
-	RequestPath    string
+	CacheKey        string
+	TTLSeconds      int
+	RuleName        string
+	SkipRetry       bool
+	ParamTemplate   map[string]any
+	KeySourceType   string
+	KeySourceKey    string
+	KeySourcePath   string
+	KeyHint         string
+	KeyFingerprint  string
+	UsingGroup      string
+	ModelName       string
+	RequestPath     string
+	BindingObserved bool
+	ObservedBinding *channelAffinityBinding
 }
 
 type ChannelAffinityStatsContext struct {
@@ -82,7 +113,7 @@ type ChannelAffinityCacheStats struct {
 	CacheAlgo     string         `json:"cache_algo"`
 }
 
-func getChannelAffinityCache() *cachex.HybridCache[int] {
+func getChannelAffinityCache() *cachex.HybridCache[channelAffinityBinding] {
 	channelAffinityCacheOnce.Do(func() {
 		setting := operation_setting.GetChannelAffinitySetting()
 		capacity := setting.MaxEntries
@@ -94,15 +125,15 @@ func getChannelAffinityCache() *cachex.HybridCache[int] {
 			defaultTTLSeconds = 3600
 		}
 
-		channelAffinityCache = cachex.NewHybridCache[int](cachex.HybridCacheConfig[int]{
+		channelAffinityCache = cachex.NewHybridCache[channelAffinityBinding](cachex.HybridCacheConfig[channelAffinityBinding]{
 			Namespace: cachex.Namespace(channelAffinityCacheNamespace),
 			Redis:     common.RDB,
 			RedisEnabled: func() bool {
 				return common.RedisEnabled && common.RDB != nil
 			},
-			RedisCodec: cachex.IntCodec{},
-			Memory: func() *hot.HotCache[string, int] {
-				return hot.NewHotCache[string, int](hot.LRU, capacity).
+			RedisCodec: channelAffinityBindingCodec{},
+			Memory: func() *hot.HotCache[string, channelAffinityBinding] {
+				return hot.NewHotCache[string, channelAffinityBinding](hot.LRU, capacity).
 					WithTTL(time.Duration(defaultTTLSeconds) * time.Second).
 					WithJanitor().
 					Build()
@@ -249,19 +280,152 @@ func ClearChannelAffinityCacheByRuleName(ruleName string) (int, error) {
 	return deleted, nil
 }
 
-func ClearChannelAffinityCacheByFingerprint(fingerprint string) (bool, error) {
-	fingerprint = strings.TrimSpace(fingerprint)
-	if len(fingerprint) != sha256.Size*2 {
-		return false, fmt.Errorf("cache_key_fp 格式无效")
+type ChannelAffinityChannelOption struct {
+	ID     int    `json:"id"`
+	Name   string `json:"name"`
+	Status int    `json:"status"`
+}
+
+type ChannelAffinityBindingInfo struct {
+	ChannelID     int                            `json:"channel_id"`
+	ChannelName   string                         `json:"channel_name"`
+	ChannelStatus int                            `json:"channel_status"`
+	Revision      uint64                         `json:"revision"`
+	Manual        bool                           `json:"manual"`
+	Channels      []ChannelAffinityChannelOption `json:"channels"`
+}
+
+func GetChannelAffinityBindingByFingerprint(fingerprint, modelName, group, requestPath string) (ChannelAffinityBindingInfo, bool, error) {
+	cacheKey, found, err := findChannelAffinityCacheKeyByFingerprint(fingerprint)
+	if err != nil || !found {
+		return ChannelAffinityBindingInfo{}, found, err
 	}
-	if _, err := hex.DecodeString(fingerprint); err != nil {
-		return false, fmt.Errorf("cache_key_fp 格式无效")
+	binding, found, err := getChannelAffinityCache().Get(cacheKey)
+	if err != nil || !found {
+		return ChannelAffinityBindingInfo{}, found, err
 	}
 
-	cache := getChannelAffinityCache()
-	keys, err := cache.Keys()
+	info := ChannelAffinityBindingInfo{
+		ChannelID: binding.ChannelID,
+		Revision:  binding.Revision,
+		Manual:    binding.Manual,
+		Channels:  []ChannelAffinityChannelOption{},
+	}
+	if binding.ChannelID > 0 {
+		if channel, err := model.CacheGetChannel(binding.ChannelID); err == nil && channel != nil {
+			info.ChannelName = channel.Name
+			info.ChannelStatus = channel.Status
+			info.Channels = append(info.Channels, ChannelAffinityChannelOption{ID: channel.Id, Name: channel.Name, Status: channel.Status})
+		}
+	}
+
+	modelName, group = strings.TrimSpace(modelName), strings.TrimSpace(group)
+	if modelName == "" || group == "" {
+		return info, true, nil
+	}
+	channels, err := model.SearchChannels("", group, "", false)
 	if err != nil {
+		return ChannelAffinityBindingInfo{}, false, err
+	}
+	filters := []filterdto.ChannelFilter(nil)
+	if requestPath != "" {
+		filters = []filterdto.ChannelFilter{{Kind: filterdto.FilterRequestPath, RequestPath: requestPath}}
+	}
+	seen := make(map[int]struct{}, len(channels))
+	if binding.ChannelID > 0 {
+		seen[binding.ChannelID] = struct{}{}
+	}
+	for _, candidate := range channels {
+		if candidate == nil || candidate.Status != common.ChannelStatusEnabled || !model.IsChannelEnabledForGroupModel(group, modelName, candidate.Id) {
+			continue
+		}
+		if matches, _ := model.ChannelSatisfiesFilters(candidate, modelName, filters); !matches {
+			continue
+		}
+		if _, exists := seen[candidate.Id]; exists {
+			continue
+		}
+		seen[candidate.Id] = struct{}{}
+		info.Channels = append(info.Channels, ChannelAffinityChannelOption{ID: candidate.Id, Name: candidate.Name, Status: candidate.Status})
+	}
+	return info, true, nil
+}
+
+func SetChannelAffinityBindingByFingerprint(fingerprint string, channelID int, expectedRevision uint64, modelName, group, requestPath string) (bool, error) {
+	if channelID <= 0 || strings.TrimSpace(modelName) == "" || strings.TrimSpace(group) == "" {
+		return false, fmt.Errorf("channel, model and group are required")
+	}
+	channel, err := model.CacheGetChannel(channelID)
+	if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled {
+		return false, fmt.Errorf("channel is unavailable")
+	}
+	if !model.IsChannelEnabledForGroupModel(group, modelName, channelID) {
+		return false, fmt.Errorf("channel does not support this model and group")
+	}
+	if requestPath != "" {
+		filters := []filterdto.ChannelFilter{{Kind: filterdto.FilterRequestPath, RequestPath: requestPath}}
+		if ok, _ := model.ChannelSatisfiesFilters(channel, modelName, filters); !ok {
+			return false, fmt.Errorf("channel does not support this request path")
+		}
+	}
+	cacheKey, found, err := findChannelAffinityCacheKeyByFingerprint(fingerprint)
+	if err != nil || !found {
 		return false, err
+	}
+	ttlSeconds := channelAffinityTTLSecondsFromCacheKey(channelAffinityCacheNamespace + ":" + cacheKey)
+	if ttlSeconds <= 0 {
+		return false, fmt.Errorf("channel affinity TTL is invalid")
+	}
+	cache := getChannelAffinityCache()
+	for range 8 {
+		current, found, err := cache.Get(cacheKey)
+		if err != nil || !found {
+			return false, err
+		}
+		if current.Revision != expectedRevision {
+			return false, nil
+		}
+		next := channelAffinityBinding{ChannelID: channelID, Revision: current.Revision + 1, Manual: true}
+		updated, err := cache.CompareAndSet(cacheKey, &current, next, time.Duration(ttlSeconds)*time.Second)
+		if err != nil {
+			return false, err
+		}
+		if updated {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func channelAffinityTTLSecondsFromCacheKey(cacheKey string) int {
+	setting := operation_setting.GetChannelAffinitySetting()
+	if setting == nil {
+		return 3600
+	}
+	prefix := channelAffinityCacheNamespace + ":"
+	suffix, _ := strings.CutPrefix(cacheKey, prefix)
+	for _, rule := range setting.Rules {
+		if rule.IncludeRuleName && rule.TTLSeconds > 0 && strings.HasPrefix(suffix, strings.TrimSpace(rule.Name)+":") {
+			return rule.TTLSeconds
+		}
+	}
+	if setting.DefaultTTLSeconds > 0 {
+		return setting.DefaultTTLSeconds
+	}
+	return 3600
+}
+
+func findChannelAffinityCacheKeyByFingerprint(fingerprint string) (string, bool, error) {
+	fingerprint = strings.TrimSpace(fingerprint)
+	if len(fingerprint) != sha256.Size*2 {
+		return "", false, fmt.Errorf("cache_key_fp 格式无效")
+	}
+	if _, err := hex.DecodeString(fingerprint); err != nil {
+		return "", false, fmt.Errorf("cache_key_fp 格式无效")
+	}
+	keys, err := getChannelAffinityCache().Keys()
+	if err != nil {
+		return "", false, err
 	}
 	prefix := channelAffinityCacheNamespace + ":"
 	for _, key := range keys {
@@ -270,16 +434,24 @@ func ClearChannelAffinityCacheByFingerprint(fingerprint string) (bool, error) {
 			continue
 		}
 		digest := sha256.Sum256([]byte(suffix))
-		if hex.EncodeToString(digest[:]) != fingerprint {
-			continue
+		if hex.EncodeToString(digest[:]) == fingerprint {
+			return suffix, true, nil
 		}
-		deleted, err := cache.DeleteMany([]string{key})
-		if err != nil {
-			return false, err
-		}
-		return deleted[key], nil
 	}
-	return false, nil
+	return "", false, nil
+}
+
+func ClearChannelAffinityCacheByFingerprint(fingerprint string) (bool, error) {
+	cacheKey, found, err := findChannelAffinityCacheKeyByFingerprint(fingerprint)
+	if err != nil || !found {
+		return false, err
+	}
+	cache := getChannelAffinityCache()
+	current, found, err := cache.Get(cacheKey)
+	if err != nil || !found {
+		return false, err
+	}
+	return cache.CompareAndDelete(cacheKey, current)
 }
 
 func matchAnyRegexCached(patterns []string, s string) bool {
@@ -631,7 +803,7 @@ func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup 
 		cacheKeyFull := channelAffinityCacheNamespace + ":" + cacheKeySuffix
 		state.SessionMode, state.SessionModeSource = EffectiveSessionMode(setting, rule)
 		state.RuleName = rule.Name
-		setChannelAffinityContext(c, channelAffinityMeta{
+		meta := channelAffinityMeta{
 			CacheKey:       cacheKeyFull,
 			TTLSeconds:     ttlSeconds,
 			RuleName:       rule.Name,
@@ -645,21 +817,31 @@ func GetPreferredChannelByAffinity(c *gin.Context, modelName string, usingGroup 
 			UsingGroup:     usingGroup,
 			ModelName:      modelName,
 			RequestPath:    path,
-		})
+		}
+		setChannelAffinityContext(c, meta)
 
 		state.AddEvent(PolicyEvent{Decision: PolicyDecision{Action: "match", Reason: "session_rule_matched", Source: "session_rule"}})
 		if state.SessionMode == "off" {
 			return 0, false
 		}
 		cache := getChannelAffinityCache()
-		channelID, found, err := cache.Get(cacheKeySuffix)
+		binding, found, err := cache.Get(cacheKeySuffix)
 		if err != nil {
 			common.SysError(fmt.Sprintf("channel affinity cache get failed: key=%s, err=%v", cacheKeyFull, err))
 			return 0, false
 		}
+		meta.BindingObserved = true
 		if found {
-			return channelID, true
+			observed := binding
+			meta.ObservedBinding = &observed
+			c.Set(ginKeyChannelAffinityMeta, meta)
+			if binding.ChannelID <= 0 {
+				return 0, false
+			}
+			return binding.ChannelID, true
 		}
+		meta.ObservedBinding = nil
+		c.Set(ginKeyChannelAffinityMeta, meta)
 		return 0, false
 	}
 	return 0, false
@@ -691,20 +873,24 @@ func ClearCurrentChannelAffinityCache(c *gin.Context) bool {
 	if !ok || cacheKey == "" {
 		return false
 	}
+	meta, hasMeta := getChannelAffinityMeta(c)
+	if !hasMeta || !meta.BindingObserved || meta.ObservedBinding == nil {
+		return false
+	}
 
-	cache := getChannelAffinityCache()
-	deleted, err := cache.DeleteMany([]string{cacheKey})
+	cacheKeySuffix := strings.TrimPrefix(cacheKey, channelAffinityCacheNamespace+":")
+	deleted, err := getChannelAffinityCache().CompareAndDelete(cacheKeySuffix, *meta.ObservedBinding)
 	if err != nil {
 		common.SysError(fmt.Sprintf("channel affinity cache delete current failed: err=%v", err))
 		return false
 	}
-	c.Set(ginKeyChannelAffinitySkipRetry, false)
-	for _, ok := range deleted {
-		if ok {
-			return true
-		}
+	if !deleted {
+		return false
 	}
-	return false
+	meta.ObservedBinding = nil
+	c.Set(ginKeyChannelAffinityMeta, meta)
+	c.Set(ginKeyChannelAffinitySkipRetry, false)
+	return true
 }
 
 func ShouldKeepChannelAffinityOnChannelDisabled() bool {
@@ -775,10 +961,7 @@ func RecordChannelAffinity(c *gin.Context, channelID int) {
 		return
 	}
 	setting := operation_setting.GetChannelAffinitySetting()
-	if RequestPolicy(c).SessionMode == "off" {
-		return
-	}
-	if setting == nil || !setting.Enabled {
+	if RequestPolicy(c).SessionMode == "off" || setting == nil || !setting.Enabled {
 		return
 	}
 	if setting.SwitchOnSuccess && c != nil {
@@ -796,8 +979,24 @@ func RecordChannelAffinity(c *gin.Context, channelID int) {
 	if ttlSeconds <= 0 {
 		ttlSeconds = 3600
 	}
-	cache := getChannelAffinityCache()
-	if err := cache.SetWithTTL(cacheKey, channelID, time.Duration(ttlSeconds)*time.Second); err != nil {
+	meta, hasMeta := getChannelAffinityMeta(c)
+	if !hasMeta || !meta.BindingObserved {
+		return
+	}
+	// Compare with the request-start snapshot so a late request cannot overwrite
+	// an administrator's newer selection. Manual bindings only renew their TTL.
+	next := channelAffinityBinding{ChannelID: channelID}
+	var expected *channelAffinityBinding
+	if meta.ObservedBinding != nil {
+		observed := *meta.ObservedBinding
+		expected = &observed
+		next.Revision = observed.Revision
+		if observed.Manual {
+			next = observed
+		}
+	}
+	_, err := getChannelAffinityCache().CompareAndSet(strings.TrimPrefix(cacheKey, channelAffinityCacheNamespace+":"), expected, next, time.Duration(ttlSeconds)*time.Second)
+	if err != nil {
 		common.SysError(fmt.Sprintf("channel affinity cache set failed: key=%s, err=%v", cacheKey, err))
 	}
 }

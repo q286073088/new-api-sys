@@ -485,13 +485,13 @@ export function useCommonLogsColumns(
                             e.stopPropagation()
                             setAffinityTarget({
                               rule_name: affinity.rule_name || '',
-                              using_group:
-                                affinity.using_group ||
-                                affinity.selected_group ||
-                                '',
+                              using_group: affinity.using_group || '',
+                              selected_group: affinity.selected_group || '',
                               key_hint: affinity.key_hint || '',
                               key_fp: affinity.key_fp || '',
                               cache_key_fp: affinity.cache_key_fp || '',
+                              model: affinity.model || '',
+                              request_path: affinity.request_path || '',
                             })
                             setAffinityDialogOpen(true)
                           }}
