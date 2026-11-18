@@ -135,6 +135,15 @@ func (c *HybridCache[V]) SetWithTTL(key string, v V, ttl time.Duration) error {
 // CompareAndSet atomically writes next only when the current value matches
 // expected. A nil expected value means the key must be absent.
 func (c *HybridCache[V]) CompareAndSet(key string, expected *V, next V, ttl time.Duration) (bool, error) {
+	return c.compareAndSet(key, expected, next, ttl, false)
+}
+
+// CompareAndSetOrMissing also renews an expired value, but never replaces a different live value.
+func (c *HybridCache[V]) CompareAndSetOrMissing(key string, expected *V, next V, ttl time.Duration) (bool, error) {
+	return c.compareAndSet(key, expected, next, ttl, true)
+}
+
+func (c *HybridCache[V]) compareAndSet(key string, expected *V, next V, ttl time.Duration, allowMissing bool) (bool, error) {
 	full := c.ns.FullKey(key)
 	if full == "" {
 		return false, nil
@@ -159,7 +168,7 @@ func (c *HybridCache[V]) CompareAndSet(key string, expected *V, next V, ttl time
 local current = redis.call('GET', KEYS[1])
 if ARGV[1] == 'missing' then
   if current then return 0 end
-elseif current ~= ARGV[2] then
+elseif current ~= ARGV[2] and (current or ARGV[5] ~= '1') then
   return 0
 end
 redis.call('SET', KEYS[1], ARGV[3], 'PX', ARGV[4])
@@ -168,7 +177,11 @@ return 1
 		ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
 		defer cancel()
 		ttlMillis := max(ttl.Milliseconds(), 1)
-		result, err := c.redis.Eval(ctx, script, []string{full}, expectedState, expectedRaw, nextRaw, ttlMillis).Int()
+		allowMissingFlag := 0
+		if allowMissing {
+			allowMissingFlag = 1
+		}
+		result, err := c.redis.Eval(ctx, script, []string{full}, expectedState, expectedRaw, nextRaw, ttlMillis, allowMissingFlag).Int()
 		return result == 1, err
 	}
 
@@ -178,45 +191,50 @@ return 1
 	if err != nil {
 		return false, err
 	}
-	if (expected == nil && found) || (expected != nil && (!found || !reflect.DeepEqual(current, *expected))) {
+	if (expected == nil && found) || (expected != nil && ((!found && !allowMissing) || (found && !reflect.DeepEqual(current, *expected)))) {
 		return false, nil
 	}
 	c.memCache().SetWithTTL(full, next, ttl)
 	return true, nil
 }
 
-// CompareAndDelete removes a value only when it still matches expected.
-func (c *HybridCache[V]) CompareAndDelete(key string, expected V) (bool, error) {
-	full := c.ns.FullKey(key)
-	if full == "" {
-		return false, nil
-	}
-	if c.redisOn() {
-		expectedRaw, err := c.redisCodec.Encode(expected)
-		if err != nil {
-			return false, err
+// GetMany returns the available values indexed by their fully namespaced keys.
+func (c *HybridCache[V]) GetMany(keys []string) (map[string]V, error) {
+	fullKeys := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if full := c.ns.FullKey(key); full != "" {
+			fullKeys = append(fullKeys, full)
 		}
-		const script = `
-if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
-return redis.call('DEL', KEYS[1])
-`
-		ctx, cancel := context.WithTimeout(context.Background(), defaultRedisOpTimeout)
-		defer cancel()
-		deleted, err := c.redis.Eval(ctx, script, []string{full}, expectedRaw).Int()
-		return deleted > 0, err
 	}
-
-	c.memMu.Lock()
-	defer c.memMu.Unlock()
-	current, found, err := c.memCache().Get(full)
+	values := make(map[string]V, len(fullKeys))
+	if len(fullKeys) == 0 {
+		return values, nil
+	}
+	if !c.redisOn() {
+		values, _, err := c.memCache().GetMany(fullKeys)
+		return values, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), defaultRedisScanTimeout)
+	defer cancel()
+	rawValues, err := c.redis.MGet(ctx, fullKeys...).Result()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	if !found || !reflect.DeepEqual(current, expected) {
-		return false, nil
+	for i, raw := range rawValues {
+		if raw == nil {
+			continue
+		}
+		rawString, ok := raw.(string)
+		if !ok {
+			continue
+		}
+		value, err := c.redisCodec.Decode(rawString)
+		if err != nil {
+			return nil, err
+		}
+		values[fullKeys[i]] = value
 	}
-	deleted := c.memCache().DeleteMany([]string{full})
-	return deleted[full], nil
+	return values, nil
 }
 
 // Keys returns keys with valid values. In Redis, it returns all matching keys.

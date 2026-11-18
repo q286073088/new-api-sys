@@ -20,6 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
  * Type definitions for usage logs
  */
 import type { RequestRuleTrace } from "@/features/pricing/lib/billing-expr";
+import type { AffinityRequestFilter } from "@/features/system-settings/general/channel-affinity/api";
 import type { PolicyEvent } from "@/features/system-settings/request-policies/api";
 
 import type { UsageLog } from "./data/schema";
@@ -95,6 +96,7 @@ export interface ChannelAffinityInfo {
   using_group?: string;
   model?: string;
   request_path?: string;
+  request_filters?: AffinityRequestFilter[];
 }
 
 export const USAGE_BILLING_PATH = {

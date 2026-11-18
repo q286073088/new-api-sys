@@ -491,7 +491,11 @@ export function useCommonLogsColumns(
                               key_fp: affinity.key_fp || '',
                               cache_key_fp: affinity.cache_key_fp || '',
                               model: affinity.model || '',
-                              request_path: affinity.request_path || '',
+                              request_path:
+                                affinity.request_path ||
+                                other?.request_path ||
+                                '',
+                              request_filters: affinity.request_filters,
                             })
                             setAffinityDialogOpen(true)
                           }}

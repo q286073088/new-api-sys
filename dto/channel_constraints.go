@@ -44,11 +44,11 @@ const (
 )
 
 type ChannelFilter struct {
-	Kind                   ChannelFilterKind
-	RequestPath            string
-	TaskPluginKey          string
-	TaskPluginKeys         []string
-	TaskPluginChannelTypes []int
+	Kind                   ChannelFilterKind `json:"kind"`
+	RequestPath            string            `json:"request_path,omitempty"`
+	TaskPluginKey          string            `json:"task_plugin_key,omitempty"`
+	TaskPluginKeys         []string          `json:"task_plugin_keys,omitempty"`
+	TaskPluginChannelTypes []int             `json:"task_plugin_channel_types,omitempty"`
 }
 
 type ChannelConstraints struct {

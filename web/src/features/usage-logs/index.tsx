@@ -178,6 +178,7 @@ function UsageLogsContent() {
                 cache_key_fp: affinityTarget.cache_key_fp || '',
                 model: affinityTarget.model || '',
                 request_path: affinityTarget.request_path || '',
+                request_filters: affinityTarget.request_filters,
               }
             : null
         }

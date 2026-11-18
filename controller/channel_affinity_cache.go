@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
@@ -110,19 +111,18 @@ type updateChannelAffinityBindingRequest struct {
 	CacheKeyFingerprint string  `json:"cache_key_fp" binding:"required"`
 	ChannelID           int     `json:"channel_id" binding:"required,gt=0"`
 	ExpectedRevision    *uint64 `json:"expected_revision" binding:"required"`
-	Model               string  `json:"model" binding:"required"`
-	Group               string  `json:"group" binding:"required"`
-	RequestPath         string  `json:"request_path"`
+	service.ChannelAffinityBindingRequest
 }
 
 func GetChannelAffinityBinding(c *gin.Context) {
-	fingerprint := strings.TrimSpace(c.Query("cache_key_fp"))
-	info, found, err := service.GetChannelAffinityBindingByFingerprint(
-		fingerprint,
-		c.Query("model"),
-		c.Query("group"),
-		c.Query("request_path"),
-	)
+	request := service.ChannelAffinityBindingRequest{Model: c.Query("model"), Group: c.Query("group"), RequestPath: c.Query("request_path"), RuleName: c.Query("rule_name")}
+	if raw, exists := c.GetQuery("request_filters"); exists {
+		if err := common.UnmarshalJsonStr(raw, &request.RequestFilters); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid request channel filters"})
+			return
+		}
+	}
+	info, found, err := service.GetChannelAffinityBindingByFingerprint(strings.TrimSpace(c.Query("cache_key_fp")), request)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 		return
@@ -140,14 +140,7 @@ func UpdateChannelAffinityBinding(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 		return
 	}
-	updated, err := service.SetChannelAffinityBindingByFingerprint(
-		request.CacheKeyFingerprint,
-		request.ChannelID,
-		*request.ExpectedRevision,
-		request.Model,
-		request.Group,
-		request.RequestPath,
-	)
+	updated, err := service.SetChannelAffinityBindingByFingerprint(request.CacheKeyFingerprint, request.ChannelID, *request.ExpectedRevision, request.ChannelAffinityBindingRequest)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 		return

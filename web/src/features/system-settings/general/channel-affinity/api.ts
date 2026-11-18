@@ -50,6 +50,19 @@ export async function clearRuleCache(
   return res.data
 }
 
+export interface AffinityRequestFilter {
+  kind:
+    | 'request_path'
+    | 'non_streaming'
+    | 'responses_websocket'
+    | 'task_plugin_identity'
+    | 'node_channel_excluded'
+  request_path?: string
+  task_plugin_key?: string
+  task_plugin_keys?: string[]
+  task_plugin_channel_types?: number[]
+}
+
 export interface AffinityBindingChannel {
   id: number
   name: string
@@ -70,13 +83,18 @@ export async function getAffinityBinding(params: {
   model?: string
   group?: string
   request_path?: string
+  rule_name: string
+  request_filters?: AffinityRequestFilter[]
 }): Promise<{
   success: boolean
   message?: string
   data?: AffinityBinding | null
 }> {
   const res = await api.get('/api/option/channel_affinity_cache/binding', {
-    params,
+    params: {
+      ...params,
+      request_filters: JSON.stringify(params.request_filters),
+    },
     disableDuplicate: true,
   } as Record<string, unknown>)
   return res.data
@@ -89,6 +107,8 @@ export async function updateAffinityBinding(params: {
   model: string
   group: string
   request_path?: string
+  rule_name: string
+  request_filters: AffinityRequestFilter[]
 }): Promise<{
   success: boolean
   message?: string

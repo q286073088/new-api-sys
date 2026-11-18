@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -270,9 +271,10 @@ func TestClearCurrentChannelAffinityCache(t *testing.T) {
 
 	deleted := ClearCurrentChannelAffinityCache(ctx)
 	require.True(t, deleted)
-	_, found, err := cache.Get(cacheKeySuffix)
+	value, found, err := cache.Get(cacheKeySuffix)
 	require.NoError(t, err)
-	require.False(t, found)
+	require.True(t, found)
+	require.True(t, value.Cleared)
 	require.False(t, ShouldSkipRetryAfterChannelAffinityFailure(ctx))
 }
 
@@ -290,9 +292,10 @@ func TestClearChannelAffinityCacheByFingerprint(t *testing.T) {
 	deleted, err := ClearChannelAffinityCacheByFingerprint(fingerprint)
 	require.NoError(t, err)
 	assert.True(t, deleted)
-	_, targetFound, err := cache.Get(targetSuffix)
+	target, targetFound, err := cache.Get(targetSuffix)
 	require.NoError(t, err)
-	assert.False(t, targetFound)
+	assert.True(t, targetFound)
+	assert.True(t, target.Cleared)
 	other, otherFound, err := cache.Get(otherSuffix)
 	require.NoError(t, err)
 	assert.True(t, otherFound)
@@ -335,12 +338,23 @@ func TestManualChannelAffinityBindingSurvivesInFlightRequestCompletion(t *testin
 	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
 	previousMemory, previousMaster := common.MemoryCacheEnabled, common.IsMasterNode
 	previousSQLite := common.SQLitePath
-	t.Setenv("SQL_DSN", "local")
+	dsn := os.Getenv("TEST_AFFINITY_DB_DSN")
+	if dsn == "" {
+		dsn = "local"
+	}
+	t.Setenv("SQL_DSN", dsn)
 	t.Setenv("LOG_SQL_DSN", "")
 	common.SQLitePath = t.TempDir() + "/affinity.db"
 	common.IsMasterNode = false
 	require.NoError(t, model.InitDB())
 	db := model.DB
+	versionQuery := "SELECT version()"
+	if common.MainDatabaseType() == common.DatabaseTypeSQLite {
+		versionQuery = "SELECT sqlite_version()"
+	}
+	var databaseVersion string
+	require.NoError(t, db.Raw(versionQuery).Scan(&databaseVersion).Error)
+	t.Logf("affinity binding database version: %s", databaseVersion)
 	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}))
 	common.MemoryCacheEnabled = true
 	t.Cleanup(func() {
@@ -358,6 +372,8 @@ func TestManualChannelAffinityBindingSurvivesInFlightRequestCompletion(t *testin
 	createChannelSelectAutoGroupsChannel(t, db, 9511, "default", "manual-model")
 	createChannelSelectAutoGroupsChannel(t, db, 9512, "default", "manual-model")
 	createChannelSelectAutoGroupsChannel(t, db, 9513, "vip", "manual-model")
+	createChannelSelectAutoGroupsChannel(t, db, 9514, "default", "manual-model")
+	require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", 9514).Update("setting", `{"stream_only":true}`).Error)
 	model.InitChannelCache()
 	setting := operation_setting.GetChannelAffinitySetting()
 	require.NotNil(t, setting)
@@ -371,6 +387,7 @@ func TestManualChannelAffinityBindingSurvivesInFlightRequestCompletion(t *testin
 	}}
 	t.Cleanup(func() { *setting = previousSetting })
 
+	request := ChannelAffinityBindingRequest{Model: "manual-model", Group: "default", RequestPath: "/v1/responses", RuleName: "manual-pin", RequestFilters: []dto.ChannelFilter{{Kind: dto.FilterNonStreaming}}}
 	originalCache := getChannelAffinityCache()
 	for _, backend := range []string{"memory", "redis"} {
 		t.Run(backend, func(t *testing.T) {
@@ -398,6 +415,47 @@ func TestManualChannelAffinityBindingSurvivesInFlightRequestCompletion(t *testin
 			channelAffinityCache = cachex.NewHybridCache(config)
 			t.Cleanup(func() { channelAffinityCache = originalCache })
 
+			t.Run("eligibility-and-rule-TTL", func(t *testing.T) {
+				cache := getChannelAffinityCache()
+				suffix := "rule-name-is-not-part-of-this-key"
+				fingerprint := channelAffinityCacheKeyFingerprint(channelAffinityCacheNamespace + ":" + suffix)
+				require.NoError(t, cache.SetWithTTL(suffix, channelAffinityBinding{ChannelID: 9511}, time.Minute))
+				t.Cleanup(func() { _, _ = cache.DeleteMany([]string{suffix}) })
+				originalRule := setting.Rules[0]
+				setting.Rules[0].IncludeRuleName = false
+				t.Cleanup(func() { setting.Rules[0] = originalRule })
+				for _, filter := range []dto.ChannelFilter{
+					{Kind: dto.FilterNonStreaming},
+					{Kind: dto.FilterResponsesWebSocket},
+					{Kind: dto.FilterTaskPluginIdentity, TaskPluginKey: "unavailable-plugin"},
+				} {
+					restricted := request
+					restricted.RequestFilters = []dto.ChannelFilter{filter}
+					info, found, err := GetChannelAffinityBindingByFingerprint(fingerprint, restricted)
+					require.NoError(t, err)
+					require.True(t, found)
+					for _, option := range info.Channels {
+						assert.NotEqual(t, 9514, option.ID, "incompatible channel is not offered")
+					}
+					updated, err := SetChannelAffinityBindingByFingerprint(fingerprint, 9514, 0, restricted)
+					require.Error(t, err)
+					assert.False(t, updated)
+				}
+				missing := request
+				missing.RequestFilters = nil
+				updated, err := SetChannelAffinityBindingByFingerprint(fingerprint, 9512, 0, missing)
+				require.Error(t, err)
+				assert.False(t, updated)
+				updated, err = SetChannelAffinityBindingByFingerprint(fingerprint, 9512, 0, request)
+				require.NoError(t, err)
+				require.True(t, updated)
+				if backend == "redis" {
+					ttl, err := config.Redis.TTL(context.Background(), cache.FullKey(suffix)).Result()
+					require.NoError(t, err)
+					assert.InDelta(t, 60, ttl.Seconds(), 1, "manual switching uses the rule TTL even without the rule name in the key")
+				}
+			})
+
 			for _, initialHit := range []bool{true, false} {
 				t.Run(fmt.Sprintf("initial_hit=%t", initialHit), func(t *testing.T) {
 					cache := getChannelAffinityCache()
@@ -421,7 +479,7 @@ func TestManualChannelAffinityBindingSurvivesInFlightRequestCompletion(t *testin
 						require.NoError(t, cache.SetWithTTL(suffix, previous, time.Minute))
 					}
 					fingerprint := channelAffinityCacheKeyFingerprint(channelAffinityCacheNamespace + ":" + suffix)
-					info, found, err := GetChannelAffinityBindingByFingerprint(fingerprint, "manual-model", "default", "/v1/responses")
+					info, found, err := GetChannelAffinityBindingByFingerprint(fingerprint, request)
 					require.NoError(t, err)
 					require.True(t, found)
 					assert.Equal(t, 9511, info.ChannelID)
@@ -430,10 +488,10 @@ func TestManualChannelAffinityBindingSurvivesInFlightRequestCompletion(t *testin
 						{ID: 9512, Name: "channel-9512", Status: 1},
 					}, info.Channels)
 
-					updated, err := SetChannelAffinityBindingByFingerprint(fingerprint, 9513, 0, "manual-model", "default", "/v1/responses")
+					updated, err := SetChannelAffinityBindingByFingerprint(fingerprint, 9513, 0, request)
 					require.Error(t, err, "a channel in another group is not eligible")
 					assert.False(t, updated)
-					updated, err = SetChannelAffinityBindingByFingerprint(fingerprint, 9512, 0, "manual-model", "default", "/v1/responses")
+					updated, err = SetChannelAffinityBindingByFingerprint(fingerprint, 9512, 0, request)
 					require.NoError(t, err)
 					require.True(t, updated)
 					assert.False(t, ClearCurrentChannelAffinityCache(ctx), "an older request must not clear a newer manual selection")
@@ -448,7 +506,7 @@ func TestManualChannelAffinityBindingSurvivesInFlightRequestCompletion(t *testin
 					require.True(t, found)
 					assert.Equal(t, previous, other, "another session is unaffected")
 
-					updated, err = SetChannelAffinityBindingByFingerprint(fingerprint, 9511, 0, "manual-model", "default", "/v1/responses")
+					updated, err = SetChannelAffinityBindingByFingerprint(fingerprint, 9511, 0, request)
 					require.NoError(t, err)
 					assert.False(t, updated, "a stale administrator revision is rejected")
 					channelID, hit := GetPreferredChannelByAffinity(ctx, "manual-model", "default")
@@ -659,5 +717,42 @@ func TestSessionRulesInheritOrOverrideGlobalDefault(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestChannelAffinityExpiredBindingRenewsAfterSuccess(t *testing.T) {
+	originalCache := getChannelAffinityCache()
+	setting := operation_setting.GetChannelAffinitySetting()
+	previous := *setting
+	setting.Enabled, setting.SwitchOnSuccess = true, false
+	t.Cleanup(func() { channelAffinityCache = originalCache; *setting = previous })
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	t.Cleanup(func() { require.NoError(t, client.Close()) })
+	channelAffinityCache = cachex.NewHybridCache(cachex.HybridCacheConfig[channelAffinityBinding]{Namespace: cachex.Namespace(channelAffinityCacheNamespace), Redis: client, RedisCodec: channelAffinityBindingCodec{}})
+	initial := channelAffinityBinding{ChannelID: 42}
+	for _, cleared := range []bool{false, true} {
+		t.Run(fmt.Sprintf("cleared=%t", cleared), func(t *testing.T) {
+			const suffix = "lifecycle-session"
+			require.NoError(t, channelAffinityCache.SetWithTTL(suffix, initial, time.Minute))
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			setChannelAffinityContext(ctx, channelAffinityMeta{CacheKey: channelAffinityCacheNamespace + ":" + suffix, TTLSeconds: 60, BindingObserved: true, ObservedBinding: &initial})
+			RequestPolicy(ctx).SessionMode = "prefer"
+			if cleared {
+				deleted, err := ClearChannelAffinityCacheByFingerprint(channelAffinityCacheKeyFingerprint(channelAffinityCacheNamespace + ":" + suffix))
+				require.NoError(t, err)
+				require.True(t, deleted)
+			} else {
+				server.FastForward(61 * time.Second)
+			}
+			RecordChannelAffinity(ctx, 42)
+			current, found, err := channelAffinityCache.Get(suffix)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, cleared, current.Cleared)
+			if !cleared {
+				assert.Equal(t, 42, current.ChannelID)
+			}
+		})
 	}
 }
