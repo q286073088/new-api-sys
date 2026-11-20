@@ -53,7 +53,7 @@ func TestBusinessReportNotificationScheduleAndRobotContracts(t *testing.T) {
 		PreviousWeek: model.BusinessReportPeriodMetrics{Registered: 4, PaidUsers: 2, Revenue: decimal.NewFromInt(20)},
 		Total:        model.BusinessReportPeriodMetrics{Registered: 50, PaidUsers: 30, Revenue: decimal.NewFromInt(250)},
 	})
-	for _, expected := range []string{"2026-10-12", "新增注册人数：5", "用户充值金额：25.00", "付费用户数：3", "总注册人数：50", "总付费人数：30", "总付费金额：250.00", "注册人数增速：+25.00%", "付费人数增速：+50.00%", "付费金额增速：+25.00%"} {
+	for _, expected := range []string{"2026-10-12", "新增注册人数：5", "用户充值金额：25.00", "付费用户数：3", "总注册人数：50", "总付费人数：30", "总付费金额：250.00", "注册人数增速：+25.00%", "付费人数增速：+50.00%", "付费金额增速：+25.00%", "注册与付费人数不含禁用及已删除账号", "金额保留禁用及已删除账号的历史充值"} {
 		assert.Contains(t, content, expected)
 	}
 

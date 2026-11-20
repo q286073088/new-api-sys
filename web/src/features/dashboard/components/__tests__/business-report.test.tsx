@@ -206,6 +206,7 @@ test('Root sees credential status without credential values and omits blank valu
   } as never)
   renderReport()
 
+  await screen.findByText('Revenue periods')
   expect(
     screen.queryByRole('button', { name: 'Save settings' })
   ).not.toBeInTheDocument()
@@ -215,6 +216,16 @@ test('Root sees credential status without credential values and omits blank valu
     })
   )
   const dialog = await screen.findByRole('dialog')
+  expect(
+    await screen.findByText(
+      'Revenue includes successful, non-gift top-ups, including payments from disabled or deleted accounts.'
+    )
+  ).toBeInTheDocument()
+  expect(
+    await screen.findByText(
+      'Registration and paid-user counts exclude disabled and soft-deleted accounts; paid users are counted once per report period.'
+    )
+  ).toBeInTheDocument()
   const saveButton = await screen.findByRole('button', {
     name: 'Save settings',
   })
@@ -253,6 +264,7 @@ test('keeps entered credentials and the save error available for retry', async (
   vi.spyOn(api, 'put').mockRejectedValueOnce(new Error('Request failed'))
   renderReport()
 
+  await screen.findByText('Revenue periods')
   fireEvent.click(
     screen.getByRole('button', {
       name: 'Weekly business report notifications',

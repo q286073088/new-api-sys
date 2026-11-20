@@ -175,9 +175,10 @@ type WeeklyBusinessReport struct {
 }
 
 // Totals are cut off at Monday 09:00 Shanghai time, even on delayed delivery.
-// Payment revenue retains deleted accounts' history, matching the dashboard;
-// registered/unique paid users exclude soft-deleted accounts. Gifts and unpaid
-// orders do not qualify. Windows are half-open to avoid shared boundary rows.
+// Payment revenue retains disabled and deleted accounts' history, matching the
+// dashboard; registered/unique paid users exclude disabled and soft-deleted
+// accounts. Gifts and unpaid orders do not qualify. Windows are half-open to
+// avoid shared boundary rows.
 func GetWeeklyBusinessReport(weekEnd time.Time) (WeeklyBusinessReport, error) {
 	report := WeeklyBusinessReport{WeekStart: weekEnd.AddDate(0, 0, -7), WeekEnd: weekEnd, TotalAt: weekEnd.Add(9 * time.Hour)}
 	err := DB.Transaction(func(tx *gorm.DB) error {
@@ -190,14 +191,14 @@ func GetWeeklyBusinessReport(weekEnd time.Time) (WeeklyBusinessReport, error) {
 			{time.Unix(0, 0), report.TotalAt, &report.Total},
 		}
 		for _, period := range periods {
-			if err := tx.Model(&User{}).Where("created_at >= ? AND created_at < ?", period.start.Unix(), period.end.Unix()).Count(&period.metrics.Registered).Error; err != nil {
+			if err := tx.Model(&User{}).Where("status = ? AND created_at >= ? AND created_at < ?", common.UserStatusEnabled, period.start.Unix(), period.end.Unix()).Count(&period.metrics.Registered).Error; err != nil {
 				return err
 			}
 			payments := tx.Model(&TopUp{}).Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND complete_time >= ? AND complete_time < ?", common.TopUpStatusSuccess, false, period.start.Unix(), period.end.Unix())
 			if err := payments.Session(&gorm.Session{}).Select("COALESCE(SUM(money),0)").Scan(&period.metrics.Revenue).Error; err != nil {
 				return err
 			}
-			activeUsers := tx.Model(&User{}).Select("id").Where("created_at < ?", period.end.Unix())
+			activeUsers := tx.Model(&User{}).Select("id").Where("status = ? AND created_at < ?", common.UserStatusEnabled, period.end.Unix())
 			if err := payments.Session(&gorm.Session{}).Where("money > 0 AND user_id IN (?)", activeUsers).Distinct("user_id").Count(&period.metrics.PaidUsers).Error; err != nil {
 				return err
 			}

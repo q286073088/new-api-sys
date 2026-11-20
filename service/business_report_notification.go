@@ -50,7 +50,7 @@ func businessReportGrowth(current, previous decimal.Decimal) string {
 }
 
 func formatWeeklyBusinessReport(r model.WeeklyBusinessReport) string {
-	return fmt.Sprintf("## 经营周报\n\n统计周期：%s 至 %s（北京时间）\n\n### 上周经营\n- 新增注册人数：%d\n- 用户充值金额：%s\n- 付费用户数：%d\n\n### 累计（截至 %s 北京时间）\n- 总注册人数：%d\n- 总付费人数：%d\n- 总付费金额：%s\n\n### 环比上上周\n- 注册人数增速：%s\n- 付费人数增速：%s\n- 付费金额增速：%s\n\n口径：成功非赠送充值；付费用户按账号去重，注册与付费人数不含已删除账号，金额保留历史充值。金额单位与后台经营报表一致。",
+	return fmt.Sprintf("## 经营周报\n\n统计周期：%s 至 %s（北京时间）\n\n### 上周经营\n- 新增注册人数：%d\n- 用户充值金额：%s\n- 付费用户数：%d\n\n### 累计（截至 %s 北京时间）\n- 总注册人数：%d\n- 总付费人数：%d\n- 总付费金额：%s\n\n### 环比上上周\n- 注册人数增速：%s\n- 付费人数增速：%s\n- 付费金额增速：%s\n\n口径：成功非赠送充值；付费用户按账号去重，注册与付费人数不含禁用及已删除账号，金额保留禁用及已删除账号的历史充值。金额单位与后台经营报表一致。",
 		r.WeekStart.Format("2006-01-02"), r.WeekEnd.Add(-time.Second).Format("2006-01-02"), r.LastWeek.Registered, r.LastWeek.Revenue.StringFixed(2), r.LastWeek.PaidUsers,
 		r.TotalAt.Format("2006-01-02 15:04"), r.Total.Registered, r.Total.PaidUsers, r.Total.Revenue.StringFixed(2),
 		businessReportGrowth(decimal.NewFromInt(r.LastWeek.Registered), decimal.NewFromInt(r.PreviousWeek.Registered)), businessReportGrowth(decimal.NewFromInt(r.LastWeek.PaidUsers), decimal.NewFromInt(r.PreviousWeek.PaidUsers)), businessReportGrowth(r.LastWeek.Revenue, r.PreviousWeek.Revenue))

@@ -376,12 +376,12 @@ function BusinessReportNotificationSettingsForm(props: {
           </p>
           <p>
             {t(
-              'Revenue includes successful, non-gift top-ups, including historical top-ups from deleted accounts.'
+              'Revenue includes successful, non-gift top-ups, including payments from disabled or deleted accounts.'
             )}
           </p>
           <p>
             {t(
-              'Registration and paid-user counts exclude soft-deleted accounts; paid users are counted once per report period.'
+              'Registration and paid-user counts exclude disabled and soft-deleted accounts; paid users are counted once per report period.'
             )}
           </p>
           <p>

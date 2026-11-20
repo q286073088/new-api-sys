@@ -59,7 +59,7 @@ func moneyBetween(start, end time.Time) (float64, int64) {
 
 func userCountBetween(start, end time.Time) int64 {
 	var n int64
-	model.DB.Model(&model.User{}).Where("created_at >= ? AND created_at <= ?", start.Unix(), end.Unix()).Count(&n)
+	model.DB.Model(&model.User{}).Where("status = ? AND created_at >= ? AND created_at <= ?", common.UserStatusEnabled, start.Unix(), end.Unix()).Count(&n)
 	return n
 }
 
@@ -68,25 +68,25 @@ func userCountBetween(start, end time.Time) int64 {
 func paidUsersBetween(start, end time.Time) int64 {
 	var n int64
 	model.DB.Model(&model.TopUp{}).
-		Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND money > 0 AND complete_time >= ? AND complete_time <= ? AND user_id IN (?)", common.TopUpStatusSuccess, false, start.Unix(), end.Unix(), model.DB.Model(&model.User{}).Select("id")).
+		Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND money > 0 AND complete_time >= ? AND complete_time <= ? AND user_id IN (?)", common.TopUpStatusSuccess, false, start.Unix(), end.Unix(), model.DB.Model(&model.User{}).Select("id").Where("status = ?", common.UserStatusEnabled)).
 		Distinct("user_id").
 		Count(&n)
 	return n
 }
 
-// activeRevenueBetween sums paid, non-gift top-ups of accounts that are not
-// soft-deleted, matching the population used by paid-user counts.
+// activeRevenueBetween sums paid, non-gift top-ups of enabled accounts that are
+// not soft-deleted, matching the population used by paid-user counts.
 func activeRevenueBetween(start, end time.Time) float64 {
 	var revenue float64
 	model.DB.Model(&model.TopUp{}).Select("COALESCE(SUM(money),0)").
-		Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND complete_time >= ? AND complete_time <= ? AND user_id IN (?)", common.TopUpStatusSuccess, false, start.Unix(), end.Unix(), model.DB.Model(&model.User{}).Select("id")).
+		Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND complete_time >= ? AND complete_time <= ? AND user_id IN (?)", common.TopUpStatusSuccess, false, start.Unix(), end.Unix(), model.DB.Model(&model.User{}).Select("id").Where("status = ?", common.UserStatusEnabled)).
 		Scan(&revenue)
 	return revenue
 }
 
 func referralStats() (int64, float64, float64) {
 	var registrations int64
-	model.DB.Model(&model.User{}).Where("inviter_id > 0").Count(&registrations)
+	model.DB.Model(&model.User{}).Where("status = ? AND inviter_id > 0", common.UserStatusEnabled).Count(&registrations)
 	var rows []struct {
 		Level int
 		Quota int64
@@ -107,16 +107,16 @@ func GetBusinessReport(c *gin.Context) {
 	start, end := reportBounds(c)
 	now := businessReportNow()
 	revenue, _ := moneyBetween(time.Unix(0, 0), now)
-	// User ratios share the registered-user population (soft-deleted accounts
-	// excluded), so deleted payers cannot inflate conversion, ARPU or ARPPU.
+	// User ratios share the enabled registered-user population, excluding
+	// disabled and soft-deleted accounts from conversion, ARPU and ARPPU.
 	paidUsers := int64(0)
 	model.DB.Model(&model.TopUp{}).
-		Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND money > 0 AND user_id IN (?)", common.TopUpStatusSuccess, false, model.DB.Model(&model.User{}).Select("id")).
+		Where("status = ? AND (is_gift = ? OR is_gift IS NULL) AND money > 0 AND user_id IN (?)", common.TopUpStatusSuccess, false, model.DB.Model(&model.User{}).Select("id").Where("status = ?", common.UserStatusEnabled)).
 		Distinct("user_id").
 		Count(&paidUsers)
 	activeRevenue := activeRevenueBetween(time.Unix(0, 0), now)
 	totalUsers := int64(0)
-	model.DB.Model(&model.User{}).Count(&totalUsers)
+	model.DB.Model(&model.User{}).Where("status = ?", common.UserStatusEnabled).Count(&totalUsers)
 	today := now.In(start.Location())
 	dayStart := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())
 	dayEnd := dayStart.AddDate(0, 0, 1).Add(-time.Nanosecond)
