@@ -113,7 +113,29 @@ export const USAGE_BILLING_PATH = {
 export type UsageBillingPath =
   (typeof USAGE_BILLING_PATH)[keyof typeof USAGE_BILLING_PATH];
 
+export interface RequestBodyReadWait {
+  started_at: string;
+  finished_at: string;
+  duration_ms: number;
+  after_bytes: number;
+  bytes_read: number;
+  result: "data" | "eof" | "error" | "empty";
+}
+
 export interface RequestDiagnostics {
+  request_body_read?: {
+    started_at: string;
+    finished_at: string;
+    first_data_at?: string;
+    last_data_at?: string;
+    bytes_read: number;
+    read_calls: number;
+    elapsed_ms: number;
+    read_ms: number;
+    first_data_wait_ms: number;
+    max_read_wait?: RequestBodyReadWait;
+    max_read_wait_after_first_data?: RequestBodyReadWait;
+  };
   client_gone_at?: string;
   upstream_drain_started_at?: string;
   upstream_drain_ended_at?: string;

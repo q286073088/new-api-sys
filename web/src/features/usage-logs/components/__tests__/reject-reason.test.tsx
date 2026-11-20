@@ -108,6 +108,33 @@ const canceledStream: LogOtherData = {
   admin_info: {
     request_diagnostics: {
       client_context_error: 'context canceled',
+      request_body_read: {
+        started_at: '2026-11-20 19:44:42.998',
+        finished_at: '2026-11-20 19:44:56.331',
+        first_data_at: '2026-11-20 19:44:52.998',
+        last_data_at: '2026-11-20 19:44:52.998',
+        bytes_read: 5072004,
+        read_calls: 2,
+        elapsed_ms: 13333,
+        read_ms: 13333,
+        first_data_wait_ms: 10000,
+        max_read_wait: {
+          started_at: '2026-11-20 19:44:42.998',
+          finished_at: '2026-11-20 19:44:52.998',
+          duration_ms: 10000,
+          after_bytes: 0,
+          bytes_read: 5072004,
+          result: 'data',
+        },
+        max_read_wait_after_first_data: {
+          started_at: '2026-11-20 19:44:52.998',
+          finished_at: '2026-11-20 19:44:56.331',
+          duration_ms: 3333,
+          after_bytes: 5072004,
+          bytes_read: 0,
+          result: 'eof',
+        },
+      },
       downstream_read_error_at: '2026-09-20T02:04:50.502152115Z',
       cloudflare_ray: 'ray-fixture-SJC',
       client_user_agent: 'ExampleClient/1.0',
@@ -138,6 +165,9 @@ describe('administrator request diagnostics', () => {
     expect(report.stream_status.end_reason).toBe('client_gone')
     expect(report.diagnostics.upstream_request_id).toBe('upstream-trace-123')
     expect(report.diagnostics.cloudflare_ray).toBe('ray-fixture-SJC')
+    expect(report.diagnostics.request_body_read).toEqual(
+      canceledStream.admin_info?.request_diagnostics?.request_body_read
+    )
   })
 
   test('shows cancellation evidence, zero traffic and an unlimited timeout to admins', () => {
@@ -148,6 +178,28 @@ describe('administrator request diagnostics', () => {
     expect(screen.getByText('upstream-trace-123')).toBeInTheDocument()
     expect(screen.getByText('1250 ms')).toBeInTheDocument()
     expect(screen.getByText('30000 ms')).toBeInTheDocument()
+    expect(
+      screen.getByText('First request body data read at').nextElementSibling
+    ).toHaveTextContent('2026-11-20 19:44:52.998')
+    expect(
+      screen.getByText('Last request body data read at').nextElementSibling
+    ).toHaveTextContent('2026-11-20 19:44:52.998')
+    expect(
+      screen.getByText('Total request body read wait').nextElementSibling
+    ).toHaveTextContent('13333 ms')
+    expect(
+      screen.getByText('Longest request body read wait').nextElementSibling
+    ).toHaveTextContent('10,000 ms')
+    expect(
+      screen.getByText('Longest read wait after first body data')
+        .nextElementSibling
+    ).toHaveTextContent('3,333 ms')
+    expect(
+      screen.getAllByText('Bytes before read wait')[0].nextElementSibling
+    ).toHaveTextContent('0')
+    expect(
+      screen.getAllByText('Read result')[1].nextElementSibling
+    ).toHaveTextContent('eof')
     expect(
       screen.getByText('Upstream events received').nextElementSibling
     ).toHaveTextContent('0')
@@ -168,6 +220,12 @@ describe('administrator request diagnostics', () => {
     expect(screen.queryByText('upstream-trace-123')).not.toBeInTheDocument()
     expect(screen.queryByText('ExampleClient/1.0')).not.toBeInTheDocument()
     expect(screen.queryByText('ray-fixture-SJC')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Longest request body read wait')
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('2026-11-20 19:44:52.998')
+    ).not.toBeInTheDocument()
   })
 
   test('identifies a gateway write timeout without treating it as manual cancellation', () => {

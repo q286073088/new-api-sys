@@ -67,7 +67,12 @@ func GetRequestBody(c *gin.Context) (io.Seeker, error) {
 
 	// 使用新的存储系统
 	MarkRequestPhase(c.Request.Context(), "request_body_read_started")
-	storage, err := CreateBodyStorageFromReader(c.Request.Body, contentLength, maxBytes)
+	reader := &diagnosticBodyReader{
+		reader: c.Request.Body, now: time.Now,
+		stats: requestBodyReadDiagnostics{startedAt: time.Now()},
+	}
+	storage, err := CreateBodyStorageFromReader(reader, contentLength, maxBytes)
+	reader.finish(c.Request.Context())
 	MarkRequestPhase(c.Request.Context(), "request_body_read_finished")
 	_ = c.Request.Body.Close()
 

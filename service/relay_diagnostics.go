@@ -47,7 +47,7 @@ func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo
 	}
 
 	diagnostics := map[string]any{
-		"diagnostics_version":    4,
+		"diagnostics_version":    5,
 		"gateway_request_id":     info.RequestId,
 		"gateway_version":        common.Version,
 		"request_path":           ctx.Request.URL.Path,
@@ -71,6 +71,9 @@ func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo
 	}
 	if ctx.Request.ContentLength >= 0 {
 		diagnostics["request_body_bytes"] = ctx.Request.ContentLength
+	}
+	if bodyRead := common.RequestBodyReadSnapshot(ctx.Request.Context()); bodyRead != nil {
+		diagnostics["request_body_read"] = bodyRead
 	}
 	if estimated := info.GetEstimatePromptTokens(); estimated > 0 {
 		diagnostics["estimated_input_tokens"] = estimated

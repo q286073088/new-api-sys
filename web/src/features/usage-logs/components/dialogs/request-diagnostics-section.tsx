@@ -19,9 +19,14 @@ For commercial licensing, please contact support@quantumnous.com
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
+import { formatNumber } from '@/lib/format'
 
 import type { UsageLog } from '../../data/schema'
-import type { LogOtherData, RequestDiagnostics } from '../../types'
+import type {
+  LogOtherData,
+  RequestBodyReadWait,
+  RequestDiagnostics,
+} from '../../types'
 import { DetailRow, DetailSection } from './log-detail-layout'
 
 // Legacy records store UTC ISO timestamps; new diagnostics already use Beijing time.
@@ -110,22 +115,6 @@ export function RequestDiagnosticsSection(props: {
     ['客户端断开时间', data.client_gone_at],
     ['上游排空开始时间', data.upstream_drain_started_at],
     ['上游排空结束时间', data.upstream_drain_ended_at],
-    [
-      '上游排空超时',
-      data.upstream_drain_timed_out === undefined
-        ? undefined
-        : data.upstream_drain_timed_out
-          ? '是'
-          : '否',
-    ],
-    [
-      '断线后继续读取上游',
-      data.drained_after_client_gone === undefined
-        ? undefined
-        : data.drained_after_client_gone
-          ? '是'
-          : '否',
-    ],
     ['保活成功写出次数', data.downstream_keepalive?.written_count],
     ['首次保活写出时间', data.downstream_keepalive?.first_written_at],
     ['最后保活写出时间', data.downstream_keepalive?.last_written_at],
@@ -154,6 +143,23 @@ export function RequestDiagnosticsSection(props: {
     [t('Gateway connection close time'), data.gateway_connection_closed_at],
     [t('Client deadline'), data.client_deadline],
     [t('Request body size (bytes)'), data.request_body_bytes],
+    [
+      t('First request body data read at'),
+      data.request_body_read?.first_data_at,
+    ],
+    [t('Last request body data read at'), data.request_body_read?.last_data_at],
+    [
+      t('Request body bytes read'),
+      data.request_body_read === undefined
+        ? undefined
+        : formatNumber(data.request_body_read.bytes_read),
+    ],
+    [
+      t('Request body read calls'),
+      data.request_body_read === undefined
+        ? undefined
+        : formatNumber(data.request_body_read.read_calls),
+    ],
     [t('Estimated input tokens'), data.estimated_input_tokens],
     [t('Downstream HTTP status'), data.downstream_status],
     [
@@ -180,6 +186,14 @@ export function RequestDiagnosticsSection(props: {
     ['网关全程耗时（截至记录）', data.gateway_elapsed_ms],
     ['渠道选择完成前耗时', data.before_relay_elapsed_ms],
     ['渠道选择完成后耗时', data.request_elapsed_ms],
+    [t('Request body read duration'), data.request_body_read?.elapsed_ms],
+    [t('Total request body read wait'), data.request_body_read?.read_ms],
+    [
+      t('First request body data wait'),
+      data.request_body_read?.first_data_at
+        ? data.request_body_read.first_data_wait_ms
+        : undefined,
+    ],
     [t('Response header wait'), data.headers_elapsed_ms],
     [t('Stream duration'), data.stream_elapsed_ms],
     [t('First stream event wait'), data.first_event_elapsed_ms],
@@ -189,6 +203,17 @@ export function RequestDiagnosticsSection(props: {
     [t('Total upstream timeout'), data.relay_timeout_seconds],
     [t('Stream idle timeout'), data.stream_idle_timeout_seconds],
     [t('Client write timeout'), data.client_write_timeout_seconds],
+  ]
+
+  const bodyReadWaits: [string, RequestBodyReadWait | undefined][] = [
+    [
+      t('Longest request body read wait'),
+      data.request_body_read?.max_read_wait,
+    ],
+    [
+      t('Longest read wait after first body data'),
+      data.request_body_read?.max_read_wait_after_first_data,
+    ],
   ]
 
   const evidence = JSON.stringify(
@@ -223,6 +248,8 @@ export function RequestDiagnosticsSection(props: {
     2
   )
   const flags: [string, boolean | undefined][] = [
+    ['上游排空超时', data.upstream_drain_timed_out],
+    ['断线后继续读取上游', data.drained_after_client_gone],
     ['收到 usage 字段（不代表可结算）', data.usage_event_seen],
     ['收到协议结束事件', data.terminal_event_seen],
     ['未取得可用计费信息', data.missing_billable_usage],
@@ -250,6 +277,8 @@ export function RequestDiagnosticsSection(props: {
         <div className='mb-3 space-y-2'>
           <p className='text-sm font-medium'>请求阶段时间线</p>
           {data.request_phases.map((phase, index) => (
+            // Chronological snapshots can contain identical phases; their order is fixed.
+            // eslint-disable-next-line react/no-array-index-key
             <div key={index} className='text-xs'>
               <p>{phaseLabels[phase.name] ?? phase.name}</p>
               <p className='text-muted-foreground font-mono'>
@@ -284,6 +313,8 @@ export function RequestDiagnosticsSection(props: {
             最近上游事件（最多 8 条，不含正文；北京时间）
           </p>
           {data.recent_upstream_events.map((event, index) => (
+            // Repeated stream events can have identical timestamps and metadata.
+            // eslint-disable-next-line react/no-array-index-key
             <p key={index} className='font-mono text-xs break-all'>
               {event.at} · {event.type} · {event.bytes} 字节
             </p>
@@ -299,6 +330,42 @@ export function RequestDiagnosticsSection(props: {
             mono
           />
         ) : null
+      )}
+      {data.request_body_read && (
+        <div className='my-3 space-y-3'>
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              'Body timestamps show when the application read data. Read waits exclude cache writes and processing between reads. EOF marks the end of the body.'
+            )}
+          </p>
+          {bodyReadWaits.map(([label, wait]) =>
+            wait ? (
+              <div key={label} className='space-y-1'>
+                <DetailRow
+                  label={label}
+                  value={`${formatNumber(wait.duration_ms)} ${t('ms')}`}
+                  mono
+                />
+                <DetailRow
+                  label={t('Read wait interval')}
+                  value={`${wait.started_at} → ${wait.finished_at}`}
+                  mono
+                />
+                <DetailRow
+                  label={t('Bytes before read wait')}
+                  value={formatNumber(wait.after_bytes)}
+                  mono
+                />
+                <DetailRow
+                  label={t('Bytes returned by read')}
+                  value={formatNumber(wait.bytes_read)}
+                  mono
+                />
+                <DetailRow label={t('Read result')} value={wait.result} mono />
+              </div>
+            ) : null
+          )}
+        </div>
       )}
       {timeouts.map(([label, value]) =>
         value !== undefined ? (

@@ -160,6 +160,7 @@ type RequestKeepalive struct {
 }
 type requestTimeline struct {
 	keepalive RequestKeepalive
+	bodyRead  *requestBodyReadDiagnostics
 	mu        sync.Mutex
 	startedAt time.Time
 	lastAt    time.Time
