@@ -862,116 +862,194 @@ func TestTextResponseTruncatedMappingPreservesRetry(t *testing.T) {
 	assert.Equal(t, "retry", service.DecideRelayRetry(c, apiErr, 2).Action)
 }
 
-type keepaliveIdleConnection struct{ net.Conn }
+type keepaliveIdleConnection struct {
+	net.Conn
+	idleTimeout time.Duration
+}
 
 func (c keepaliveIdleConnection) Read(p []byte) (int, error) {
-	_ = c.Conn.SetReadDeadline(time.Now().Add(2500 * time.Millisecond))
+	_ = c.Conn.SetReadDeadline(time.Now().Add(c.idleTimeout))
 	return c.Conn.Read(p)
 }
 
 func TestGuardedResponsesKeepaliveWithIdleTimeout(t *testing.T) {
-	service.InitHttpClient()
-	oldTimeout := constant.StreamingTimeout
-	constant.StreamingTimeout = 15
-	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
-	settings := operation_setting.GetGeneralSetting()
-	oldEnabled, oldInterval := settings.PingIntervalEnabled, settings.PingIntervalSeconds
-	t.Cleanup(func() { settings.PingIntervalEnabled, settings.PingIntervalSeconds = oldEnabled, oldInterval })
-	settings.PingIntervalEnabled = true
-	settings.PingIntervalSeconds = 1
-	releaseHeaders := make(chan struct{})
-	releaseBody := make(chan struct{})
-	scannerStarted := make(chan struct{})
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-releaseHeaders:
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.WriteHeader(http.StatusOK)
-			w.(http.Flusher).Flush()
-		case <-r.Context().Done():
-			return
-		}
-		select {
-		case <-releaseBody:
-			_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"upstream-completed\"}\n\n")
-		case <-r.Context().Done():
-		}
-	}))
-	gin.SetMode(gin.TestMode)
-	engine := gin.New()
-	engine.POST("/v1/responses", func(c *gin.Context) {
-		finish := guardTextResponse(c)
-		defer func() { finish(nil) }()
-		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, upstream.URL, strings.NewReader("{}"))
-		if err != nil {
-			c.AbortWithStatus(http.StatusInternalServerError)
-			return
-		}
-		info := &relaycommon.RelayInfo{IsStream: true, ChannelMeta: &relaycommon.ChannelMeta{}}
-		resp, err := channel.DoRequest(c, req, info)
-		if err != nil {
-			c.AbortWithStatus(http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		close(scannerStarted)
-		helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
-			if err := helper.StringData(c, data); err != nil {
-				sr.Stop(err)
+	cases := []struct {
+		name                   string
+		path                   string
+		userAgent              string
+		ping                   string
+		configuredInterval     int
+		idleTimeout            time.Duration
+		headerDelay            time.Duration
+		retryBeforeHeaders     bool
+		beforeHeaderHeartbeats int
+		afterHeaderHeartbeats  int
+	}{
+		{"headers before first heartbeat", "/v1/responses", "Codex Desktop/test", "event: ping\ndata: {\"type\":\"ping\"}\n\n", 1, 1400 * time.Millisecond, 850 * time.Millisecond, false, 0, 2},
+		{"headers after heartbeats", "/v1/responses", "Codex Desktop/test", "event: ping\ndata: {\"type\":\"ping\"}\n\n", 1, 1400 * time.Millisecond, 850 * time.Millisecond, false, 2, 2},
+		{"generic responses with configured interval", "/v1/responses", "generic-client", ": PING\n\n", 3, 4500 * time.Millisecond, 2550 * time.Millisecond, false, 1, 1},
+		{"generic chat with configured interval", "/v1/chat/completions", "another-client", ": PING\n\n", 3, 4500 * time.Millisecond, 2550 * time.Millisecond, false, 1, 1},
+		{"retry before first heartbeat", "/v1/responses", "generic-client", ": PING\n\n", 1, 1400 * time.Millisecond, 850 * time.Millisecond, true, 1, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			service.InitHttpClient()
+			oldTimeout := constant.StreamingTimeout
+			constant.StreamingTimeout = 15
+			t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+			settings := operation_setting.GetGeneralSetting()
+			oldEnabled, oldInterval := settings.PingIntervalEnabled, settings.PingIntervalSeconds
+			t.Cleanup(func() { settings.PingIntervalEnabled, settings.PingIntervalSeconds = oldEnabled, oldInterval })
+			settings.PingIntervalEnabled = true
+			settings.PingIntervalSeconds = tc.configuredInterval
+			releaseHeaders := make(chan struct{})
+			releaseBody := make(chan struct{})
+			scannerStarted := make(chan struct{})
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Has("first-attempt") {
+					timer := time.NewTimer(tc.headerDelay)
+					defer timer.Stop()
+					select {
+					case <-timer.C:
+						w.WriteHeader(http.StatusServiceUnavailable)
+					case <-r.Context().Done():
+					}
+					return
+				}
+				if tc.beforeHeaderHeartbeats == 0 {
+					timer := time.NewTimer(tc.headerDelay)
+					defer timer.Stop()
+					select {
+					case <-timer.C:
+					case <-r.Context().Done():
+						return
+					}
+				} else {
+					select {
+					case <-releaseHeaders:
+					case <-r.Context().Done():
+						return
+					}
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("X-Codex-Turn-State", "test-turn-state")
+				w.Header().Set("X-Reasoning-Included", "true")
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				select {
+				case <-releaseBody:
+					_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"upstream-completed\"}\n\n")
+				case <-r.Context().Done():
+				}
+			}))
+			gin.SetMode(gin.TestMode)
+			engine := gin.New()
+			engine.POST(tc.path, func(c *gin.Context) {
+				finish := guardTextResponse(c)
+				defer func() { finish(nil) }()
+				req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, upstream.URL, strings.NewReader("{}"))
+				if err != nil {
+					c.AbortWithStatus(http.StatusInternalServerError)
+					return
+				}
+				info := &relaycommon.RelayInfo{IsStream: true, ChannelMeta: &relaycommon.ChannelMeta{}}
+				if tc.retryBeforeHeaders {
+					firstReq, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, upstream.URL+"?first-attempt=1", strings.NewReader("{}"))
+					if err != nil {
+						c.AbortWithStatus(http.StatusInternalServerError)
+						return
+					}
+					firstResp, err := channel.DoRequest(c, firstReq, info)
+					if err != nil {
+						c.AbortWithStatus(http.StatusBadGateway)
+						return
+					}
+					_ = firstResp.Body.Close()
+					if firstResp.StatusCode != http.StatusServiceUnavailable {
+						c.AbortWithStatus(http.StatusBadGateway)
+						return
+					}
+				}
+				resp, err := channel.DoRequest(c, req, info)
+				if err != nil {
+					c.AbortWithStatus(http.StatusBadGateway)
+					return
+				}
+				defer resp.Body.Close()
+				close(scannerStarted)
+				helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+					if err := helper.StringData(c, data); err != nil {
+						sr.Stop(err)
+					}
+				})
+			})
+			gateway := httptest.NewServer(engine)
+			headersReleased, bodyReleased := tc.beforeHeaderHeartbeats == 0, false
+			t.Cleanup(func() {
+				if !headersReleased {
+					close(releaseHeaders)
+				}
+				if !bodyReleased {
+					close(releaseBody)
+				}
+				gateway.Close()
+				upstream.Close()
+			})
+			transport := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				return keepaliveIdleConnection{Conn: conn, idleTimeout: tc.idleTimeout}, nil
+			}}
+			t.Cleanup(transport.CloseIdleConnections)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, gateway.URL+tc.path, strings.NewReader("{}"))
+			require.NoError(t, err)
+			req.Header.Set("User-Agent", tc.userAgent)
+			resp, err := (&http.Client{Transport: transport}).Do(req)
+			require.NoError(t, err, "client should receive bytes before the downstream idle timeout")
+			defer resp.Body.Close()
+			if tc.beforeHeaderHeartbeats == 0 {
+				assert.Equal(t, "test-turn-state", resp.Header.Get("X-Codex-Turn-State"))
+				assert.Equal(t, "true", resp.Header.Get("X-Reasoning-Included"))
+			} else {
+				assert.Empty(t, resp.Header.Get("X-Codex-Turn-State"))
+				assert.Empty(t, resp.Header.Get("X-Reasoning-Included"))
 			}
-		})
-	})
-	gateway := httptest.NewServer(engine)
-	headersReleased, bodyReleased := false, false
-	t.Cleanup(func() {
-		if !headersReleased {
-			close(releaseHeaders)
-		}
-		if !bodyReleased {
+			for range tc.beforeHeaderHeartbeats {
+				ping := make([]byte, len(tc.ping))
+				_, err = io.ReadFull(resp.Body, ping)
+				require.NoError(t, err, "each heartbeat must arrive before the downstream idle timeout")
+				require.Equal(t, tc.ping, string(ping))
+			}
+			if tc.beforeHeaderHeartbeats > 0 {
+				// Release headers late in a heartbeat interval while the client is waiting.
+				headerTimer := time.AfterFunc(tc.headerDelay, func() { close(releaseHeaders) })
+				headersReleased = true
+				t.Cleanup(func() {
+					if headerTimer.Stop() {
+						close(releaseHeaders)
+					}
+				})
+			}
+			for range tc.afterHeaderHeartbeats {
+				ping := make([]byte, len(tc.ping))
+				_, err = io.ReadFull(resp.Body, ping)
+				require.NoError(t, err, "heartbeats must continue while waiting for upstream stream data")
+				require.Equal(t, tc.ping, string(ping))
+			}
+			select {
+			case <-scannerStarted:
+			case <-ctx.Done():
+				t.Fatal("gateway did not begin scanning the upstream stream")
+			}
 			close(releaseBody)
-		}
-		gateway.Close()
-		upstream.Close()
-	})
-	transport := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-		if err != nil {
-			return nil, err
-		}
-		return keepaliveIdleConnection{conn}, nil
-	}}
-	t.Cleanup(transport.CloseIdleConnections)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, gateway.URL+"/v1/responses", strings.NewReader("{}"))
-	require.NoError(t, err)
-	req.Header.Set("User-Agent", "Codex Desktop/test")
-	resp, err := (&http.Client{Transport: transport}).Do(req)
-	require.NoError(t, err, "client should receive bytes before the downstream idle timeout")
-	defer resp.Body.Close()
-	const codexPing = "event: ping\ndata: {\"type\":\"ping\"}\n\n"
-	for range 2 {
-		ping := make([]byte, len(codexPing))
-		_, err = io.ReadFull(resp.Body, ping)
-		require.NoError(t, err, "each heartbeat must arrive before the downstream idle timeout")
-		require.Equal(t, codexPing, string(ping))
+			bodyReleased = true
+			body, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			require.Contains(t, string(body), "upstream-completed")
+		})
 	}
-	close(releaseHeaders)
-	headersReleased = true
-	select {
-	case <-scannerStarted:
-	case <-ctx.Done():
-		t.Fatal("gateway did not begin scanning the upstream stream")
-	}
-	for range 2 {
-		ping := make([]byte, len(codexPing))
-		_, err = io.ReadFull(resp.Body, ping)
-		require.NoError(t, err, "heartbeats must continue while waiting for upstream stream data")
-		require.Equal(t, codexPing, string(ping))
-	}
-	close(releaseBody)
-	bodyReleased = true
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Contains(t, string(body), "upstream-completed")
 }

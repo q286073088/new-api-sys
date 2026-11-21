@@ -436,6 +436,10 @@ func toWebSocketURL(raw string) string {
 func startPingKeepAlive(c *gin.Context, pingInterval time.Duration) (context.CancelFunc, <-chan struct{}) {
 	pingerCtx, stopPinger := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	if pingInterval <= 0 {
+		pingInterval = helper.DefaultPingInterval
+	}
+	pingDelay := helper.NextDownstreamPingDelay(c, pingInterval)
 
 	gopool.Go(func() {
 		defer close(done)
@@ -447,16 +451,8 @@ func startPingKeepAlive(c *gin.Context, pingInterval time.Duration) (context.Can
 			logger.LogDebug(c, "SSE ping goroutine stopped")
 		}()
 
-		if pingInterval <= 0 {
-			pingInterval = helper.DefaultPingInterval
-		}
-
-		ticker := time.NewTicker(pingInterval)
-		// 确保在任何情况下都清理ticker
-		defer func() {
-			ticker.Stop()
-			logger.LogDebug(c, "SSE ping ticker stopped")
-		}()
+		pingTimer := time.NewTimer(pingDelay)
+		defer pingTimer.Stop()
 
 		var pingMutex sync.Mutex
 		logger.LogDebug(c, "SSE ping goroutine started")
@@ -469,11 +465,12 @@ func startPingKeepAlive(c *gin.Context, pingInterval time.Duration) (context.Can
 		for {
 			select {
 			// 发送 ping 数据
-			case <-ticker.C:
+			case <-pingTimer.C:
 				if err := sendPingData(c, &pingMutex); err != nil {
 					logger.LogDebug(c, "SSE ping error, stopping goroutine: %s", err.Error())
 					return
 				}
+				pingTimer.Reset(pingInterval)
 			// 收到退出信号
 			case <-pingerCtx.Done():
 				return

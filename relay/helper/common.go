@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -114,6 +115,23 @@ func IsCodexResponsesRequest(c *gin.Context) bool {
 		strings.Contains(strings.ToLower(c.Request.UserAgent()), "codex")
 }
 
+const downstreamPingScheduleKey = "downstream_ping_schedule_anchor"
+
+// NextDownstreamPingDelay carries the heartbeat schedule across relay attempts
+// and the transition from waiting for upstream headers to reading the stream.
+func NextDownstreamPingDelay(c *gin.Context, interval time.Duration) time.Duration {
+	if c == nil {
+		return interval
+	}
+	if value, ok := c.Get(downstreamPingScheduleKey); ok {
+		if anchor, ok := value.(time.Time); ok {
+			return max(0, interval-time.Since(anchor))
+		}
+	}
+	c.Set(downstreamPingScheduleKey, time.Now())
+	return interval
+}
+
 func PingData(c *gin.Context) error {
 	if c == nil || c.Writer == nil {
 		return errors.New("context or writer is nil")
@@ -138,6 +156,7 @@ func PingData(c *gin.Context) error {
 	if err := FlushWriter(c); err != nil {
 		return err
 	}
+	c.Set(downstreamPingScheduleKey, time.Now())
 	common.RecordDownstreamKeepalive(c.Request.Context())
 	return nil
 }

@@ -176,6 +176,8 @@ func TestRespondRelayErrorBillingUnavailable(t *testing.T) {
 				expected = fmt.Sprintf(`{"type":"error","error":{"type":"api_error","message":%q}}`, message)
 			} else if test.responses {
 				expected = fmt.Sprintf(`{"type":"response.failed","response":{"status":"failed","error":{"message":%q,"type":"server_error","param":"","code":"billing_temporarily_unavailable"}}}`, message)
+			} else if test.format == types.RelayFormatOpenAIResponses && test.streamWritten {
+				expected = fmt.Sprintf(`{"type":"error","code":"billing_temporarily_unavailable","message":%q,"param":"","error":{"message":%q,"type":"server_error","param":"","code":"billing_temporarily_unavailable"}}`, message, message)
 			} else {
 				expected = fmt.Sprintf(`{"error":{"message":%q,"type":"server_error","param":"","code":"billing_temporarily_unavailable"}}`, message)
 			}

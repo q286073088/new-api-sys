@@ -3,6 +3,7 @@ package helper
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -279,6 +280,60 @@ func TestStreamScannerHandler_ClientCancelDrainsUpstream(t *testing.T) {
 	body := recorder.Body.String()
 	assert.Contains(t, body, "first")
 	assert.NotContains(t, body, "second")
+}
+
+type failingKeepaliveWriter struct {
+	gin.ResponseWriter
+	failed chan struct{}
+}
+
+func (w *failingKeepaliveWriter) WriteKeepalive([]byte) error {
+	close(w.failed)
+	return errors.New("downstream write failed")
+}
+
+func TestStreamScannerHandler_KeepaliveFailureDrainsUpstream(t *testing.T) {
+	oldDrain := clientGoneDrainTimeout
+	clientGoneDrainTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { clientGoneDrainTimeout = oldDrain })
+	settings := operation_setting.GetGeneralSetting()
+	oldEnabled, oldInterval := settings.PingIntervalEnabled, settings.PingIntervalSeconds
+	settings.PingIntervalEnabled, settings.PingIntervalSeconds = true, 1
+	t.Cleanup(func() { settings.PingIntervalEnabled, settings.PingIntervalSeconds = oldEnabled, oldInterval })
+
+	reader, writer := io.Pipe()
+	t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
+	c, resp, info := setupStreamTest(t, reader)
+	resp.Body = reader
+	failed := make(chan struct{})
+	c.Writer = &failingKeepaliveWriter{ResponseWriter: c.Writer, failed: failed}
+	c.Set(downstreamPingScheduleKey, time.Now().Add(-time.Second))
+	handled := make(chan string, 1)
+	done := make(chan struct{})
+	go func() {
+		StreamScannerHandler(c, resp, info, func(data string, _ *StreamResult) { handled <- data })
+		close(done)
+	}()
+
+	select {
+	case <-failed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("keepalive did not fail")
+	}
+	require.NoError(t, c.Request.Context().Err())
+	go func() { _, _ = fmt.Fprint(writer, "data: final-usage\n") }()
+	select {
+	case data := <-handled:
+		assert.Equal(t, "final-usage", data)
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream data was not drained after the keepalive failure")
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler did not return after the bounded drain")
+	}
+	assert.Equal(t, relaycommon.StreamEndReasonPingFail, info.StreamStatus.EndReason)
 }
 
 func TestStreamScannerHandler_HTTP2IdleAfterSuccessfulWrite(t *testing.T) {

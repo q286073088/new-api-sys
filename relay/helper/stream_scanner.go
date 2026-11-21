@@ -114,10 +114,11 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	streamingTimeout := time.Duration(constant.StreamingTimeout) * time.Second
 
 	var (
+		pingFailed  = make(chan struct{})
 		stopChan    = make(chan bool, 3) // 增加缓冲区避免阻塞
 		scanner     = NewStreamScanner(resp.Body)
 		ticker      = time.NewTicker(streamingTimeout)
-		pingTicker  *time.Ticker
+		pingTimer   *time.Timer
 		drainTimer  *time.Timer
 		writeMutex  sync.Mutex     // Mutex to protect concurrent writes
 		wg          sync.WaitGroup // 用于等待所有 goroutine 退出
@@ -139,7 +140,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	}
 
 	if pingEnabled {
-		pingTicker = time.NewTicker(pingInterval)
+		pingTimer = time.NewTimer(NextDownstreamPingDelay(c, pingInterval))
 	}
 
 	logger.LogDebug(c, "relay timeout seconds: %d", common.RelayTimeout)
@@ -158,8 +159,8 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			}
 
 			ticker.Stop()
-			if pingTicker != nil {
-				pingTicker.Stop()
+			if pingTimer != nil {
+				pingTimer.Stop()
 			}
 			if drainTimer != nil {
 				drainTimer.Stop()
@@ -178,7 +179,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	ctx = context.WithValue(ctx, "stop_chan", stopChan)
 
 	// Handle ping data sending with improved error handling
-	if pingEnabled && pingTicker != nil {
+	if pingEnabled && pingTimer != nil {
 		wg.Add(1)
 		gopool.Go(func() {
 			defer func() {
@@ -198,7 +199,7 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 
 			for {
 				select {
-				case <-pingTicker.C:
+				case <-pingTimer.C:
 					var err error
 					func() {
 						writeMutex.Lock()
@@ -210,9 +211,11 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 					if err != nil {
 						logger.LogError(c, "ping data error: "+err.Error())
 						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonPingFail, err)
+						close(pingFailed)
 						return
 					}
 					logger.LogDebug(c, "ping data sent")
+					pingTimer.Reset(pingInterval)
 				case <-ctx.Done():
 					return
 				case <-stopChan:
@@ -396,18 +399,23 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	})
 
 	// 主循环等待完成或超时
+	disconnected := false
 	select {
 	case <-ticker.C:
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, nil)
 	case <-stopChan:
-		// EndReason already set by the goroutine that triggered stopChan
+		// EndReason already set by the goroutine that triggered stopChan.
 	case <-c.Request.Context().Done():
-		// The peer is gone, but the upstream may already have generated billable
-		// work. Keep reading for a bounded period so a final usage event can settle.
+		disconnected = true
+		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
+	case <-pingFailed:
+		disconnected = true
+	}
+	if disconnected {
+		// Continue reading for a bounded period to recover final upstream usage.
 		clientGoneAt = time.Now()
 		drainStartedAt = clientGoneAt
 		drainTimer = time.NewTimer(clientGoneDrainTimeout)
-		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, c.Request.Context().Err())
 		select {
 		case <-stopChan:
 		case <-drainTimer.C:
