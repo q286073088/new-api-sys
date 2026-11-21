@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
+	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/claude"
 	"github.com/QuantumNous/new-api/relay/channel/gemini"
 	"github.com/QuantumNous/new-api/relay/channel/openai"
@@ -23,6 +25,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -91,17 +94,19 @@ func TestTextResponseStreamOutcome(t *testing.T) {
 			info := &relaycommon.RelayInfo{RelayMode: tc.mode, RelayFormat: tc.format, IsStream: true, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"}, ClaudeConvertInfo: &relaycommon.ClaudeConvertInfo{}}
 			info.SetEstimatePromptTokens(100)
 			finish := guardTextResponse(c)
+			helper.SetEventStreamHeaders(c)
 			require.NoError(t, helper.PingData(c))
-			require.False(t, c.Writer.Written(), "keepalive must not commit 200")
+			require.True(t, c.Writer.Written(), "the keepalive must reach the downstream connection")
+			require.Equal(t, ": PING\n\n", recorder.Body.String())
 			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(tc.body))}
 			usage, apiErr := tc.handler(c, info, resp)
 			apiErr = finish(apiErr)
 			if tc.truncated {
-				// Output reached the client, so the error frame must still name the
-				// truncation instead of the request being billed as a success.
+				// A truncated response must fail even if some output was received.
 				require.NotNil(t, apiErr)
 				assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
 				assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
+				assert.Equal(t, recorder.Body.String() != ": PING\n\n", types.IsSkipRetryError(apiErr), "retry depends on whether output reached the downstream")
 				assert.True(t, info.StreamStatus.ProtocolIncomplete())
 				assert.False(t, info.StreamStatus.IsNormalEnd())
 				return
@@ -116,12 +121,10 @@ func TestTextResponseStreamOutcome(t *testing.T) {
 			}
 			require.NotNil(t, apiErr)
 			assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
-			assert.False(t, c.Writer.Written())
-			assert.Empty(t, recorder.Body.String())
-			c.JSON(apiErr.StatusCode, gin.H{"error": apiErr.ToOpenAIError()})
-			assert.Equal(t, http.StatusBadGateway, recorder.Code)
-			assert.Contains(t, recorder.Header().Get("Content-Type"), "application/json")
-			assert.NotContains(t, recorder.Body.String(), "[DONE]")
+			assert.True(t, c.Writer.Written())
+			assert.False(t, types.IsSkipRetryError(apiErr), "a keepalive alone must not suppress retry")
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, ": PING\n\n", recorder.Body.String())
 		})
 	}
 }
@@ -240,6 +243,75 @@ func TestTextResponseAccountingMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Only keepalives may escape failed attempts; their preludes must never be replayed.
+func TestTextResponseKeepaliveRetryDiscardsPreludes(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+
+	for attempt := range 2 {
+		finish := guardTextResponse(c)
+		helper.SetEventStreamHeaders(c)
+		require.NoError(t, helper.StringData(c, fmt.Sprintf(`{"type":"response.created","response":{"id":"failed-%d"}}`, attempt)))
+		if attempt == 0 {
+			require.NoError(t, helper.PingData(c))
+		}
+		apiErr := types.NewOpenAIError(fmt.Errorf("attempt failed"), types.ErrorCodeBadResponse, http.StatusBadGateway)
+		apiErr = finish(apiErr)
+		assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
+		assert.False(t, types.IsSkipRetryError(apiErr))
+		assert.Equal(t, "retry", service.DecideRelayRetry(c, apiErr, 2).Action)
+		assert.Equal(t, ": PING\n\n", recorder.Body.String())
+	}
+
+	finish := guardTextResponse(c)
+	helper.SetEventStreamHeaders(c)
+	require.NoError(t, helper.StringData(c, `{"type":"response.output_text.delta","delta":"answer"}`))
+	require.Nil(t, finish(nil))
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.NotContains(t, recorder.Body.String(), "failed-")
+	assert.Contains(t, recorder.Body.String(), "answer")
+}
+
+func TestTextResponseKeepaliveThenPayloadStopsChannelErrorRetry(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	finish := guardTextResponse(c)
+	helper.SetEventStreamHeaders(c)
+	require.NoError(t, helper.PingData(c))
+	require.NoError(t, helper.StringData(c, `{"type":"response.output_text.delta","delta":"answer"}`))
+	apiErr := finish(types.NewOpenAIError(fmt.Errorf("upstream error"), types.ErrorCodeChannelResponseTimeExceeded, http.StatusBadGateway))
+	assert.Contains(t, recorder.Body.String(), "answer")
+	assert.True(t, types.IsSkipRetryError(apiErr))
+	assert.Equal(t, "stop", service.DecideRelayRetry(c, apiErr, 2).Action)
+}
+
+func TestTextResponseKeepaliveAfterExistingOutputCannotRetry(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	_, err := c.Writer.Write([]byte("already written"))
+	require.NoError(t, err)
+	finish := guardTextResponse(c)
+	require.NoError(t, helper.PingData(c))
+	apiErr := finish(types.NewOpenAIError(fmt.Errorf("attempt failed"), types.ErrorCodeBadResponse, http.StatusBadGateway))
+	assert.True(t, types.IsSkipRetryError(apiErr))
+}
+
+func TestTextResponseFastErrorPreservesHTTPStatus(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	finish := guardTextResponse(c)
+	helper.SetEventStreamHeaders(c)
+	apiErr := finish(types.NewOpenAIError(fmt.Errorf("upstream rate limit"), types.ErrorCodeBadResponse, http.StatusTooManyRequests))
+	require.False(t, c.Writer.Written())
+	c.JSON(apiErr.StatusCode, gin.H{"error": apiErr.ToOpenAIError()})
+	assert.Equal(t, http.StatusTooManyRequests, recorder.Code)
+	assert.Contains(t, recorder.Header().Get("Content-Type"), "application/json")
 }
 
 func TestTextResponseRetryDiscardsPrelude(t *testing.T) {
@@ -788,4 +860,118 @@ func TestTextResponseTruncatedMappingPreservesRetry(t *testing.T) {
 	assert.False(t, c.Writer.Written())
 	assert.Empty(t, recorder.Body.String())
 	assert.Equal(t, "retry", service.DecideRelayRetry(c, apiErr, 2).Action)
+}
+
+type keepaliveIdleConnection struct{ net.Conn }
+
+func (c keepaliveIdleConnection) Read(p []byte) (int, error) {
+	_ = c.Conn.SetReadDeadline(time.Now().Add(2500 * time.Millisecond))
+	return c.Conn.Read(p)
+}
+
+func TestGuardedResponsesKeepaliveWithIdleTimeout(t *testing.T) {
+	service.InitHttpClient()
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 15
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	settings := operation_setting.GetGeneralSetting()
+	oldEnabled, oldInterval := settings.PingIntervalEnabled, settings.PingIntervalSeconds
+	t.Cleanup(func() { settings.PingIntervalEnabled, settings.PingIntervalSeconds = oldEnabled, oldInterval })
+	settings.PingIntervalEnabled = true
+	settings.PingIntervalSeconds = 1
+	releaseHeaders := make(chan struct{})
+	releaseBody := make(chan struct{})
+	scannerStarted := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-releaseHeaders:
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+		case <-r.Context().Done():
+			return
+		}
+		select {
+		case <-releaseBody:
+			_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"upstream-completed\"}\n\n")
+		case <-r.Context().Done():
+		}
+	}))
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.POST("/v1/responses", func(c *gin.Context) {
+		finish := guardTextResponse(c)
+		defer func() { finish(nil) }()
+		req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, upstream.URL, strings.NewReader("{}"))
+		if err != nil {
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
+		info := &relaycommon.RelayInfo{IsStream: true, ChannelMeta: &relaycommon.ChannelMeta{}}
+		resp, err := channel.DoRequest(c, req, info)
+		if err != nil {
+			c.AbortWithStatus(http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		close(scannerStarted)
+		helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+			if err := helper.StringData(c, data); err != nil {
+				sr.Stop(err)
+			}
+		})
+	})
+	gateway := httptest.NewServer(engine)
+	headersReleased, bodyReleased := false, false
+	t.Cleanup(func() {
+		if !headersReleased {
+			close(releaseHeaders)
+		}
+		if !bodyReleased {
+			close(releaseBody)
+		}
+		gateway.Close()
+		upstream.Close()
+	})
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return keepaliveIdleConnection{conn}, nil
+	}}
+	t.Cleanup(transport.CloseIdleConnections)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, gateway.URL+"/v1/responses", strings.NewReader("{}"))
+	require.NoError(t, err)
+	req.Header.Set("User-Agent", "Codex Desktop/test")
+	resp, err := (&http.Client{Transport: transport}).Do(req)
+	require.NoError(t, err, "client should receive bytes before the downstream idle timeout")
+	defer resp.Body.Close()
+	const codexPing = "event: ping\ndata: {\"type\":\"ping\"}\n\n"
+	for range 2 {
+		ping := make([]byte, len(codexPing))
+		_, err = io.ReadFull(resp.Body, ping)
+		require.NoError(t, err, "each heartbeat must arrive before the downstream idle timeout")
+		require.Equal(t, codexPing, string(ping))
+	}
+	close(releaseHeaders)
+	headersReleased = true
+	select {
+	case <-scannerStarted:
+	case <-ctx.Done():
+		t.Fatal("gateway did not begin scanning the upstream stream")
+	}
+	for range 2 {
+		ping := make([]byte, len(codexPing))
+		_, err = io.ReadFull(resp.Body, ping)
+		require.NoError(t, err, "heartbeats must continue while waiting for upstream stream data")
+		require.Equal(t, codexPing, string(ping))
+	}
+	close(releaseBody)
+	bodyReleased = true
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(body), "upstream-completed")
 }

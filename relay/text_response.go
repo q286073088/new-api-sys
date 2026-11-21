@@ -3,6 +3,7 @@ package relay
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -15,26 +16,36 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// textResponseWriter holds only the pre-output prelude, not the generated
-// stream. Role/start/usage-only frames and keepalives must not commit HTTP 200.
+const textResponseKeepaliveOnlyKey = "text_response_keepalive_only"
+
+// textResponseWriter buffers the pre-output prelude, while SSE keepalives
+// commit the transport and reach the client without releasing that prelude.
 // Scanner keepalives may write concurrently with upstream frames.
 type textResponseWriter struct {
 	gin.ResponseWriter
-	mu       sync.Mutex
-	pending  bytes.Buffer
-	frame    bytes.Buffer
-	status   int
-	released bool
+	mu            sync.Mutex
+	pending       bytes.Buffer
+	frame         bytes.Buffer
+	status        int
+	committed     bool
+	released      bool
+	keepaliveOnly bool
 }
 
 func guardTextResponse(c *gin.Context) func(*types.NewAPIError) *types.NewAPIError {
 	original := c.Writer
 	headers := original.Header().Clone()
-	writer := &textResponseWriter{ResponseWriter: original, status: http.StatusOK}
+	writer := &textResponseWriter{
+		ResponseWriter: original,
+		status:         http.StatusOK,
+		committed:      original.Written(),
+		keepaliveOnly:  original.Written() && c.GetBool(textResponseKeepaliveOnlyKey),
+	}
 	c.Writer = writer
 	return func(apiErr *types.NewAPIError) *types.NewAPIError {
 		writer.mu.Lock()
 		defer writer.mu.Unlock()
+		defer func() { c.Set(textResponseKeepaliveOnlyKey, original.Written() && writer.keepaliveOnly) }()
 		c.Writer = original
 		if apiErr == nil {
 			if err := writer.release(); err != nil {
@@ -47,7 +58,8 @@ func guardTextResponse(c *gin.Context) func(*types.NewAPIError) *types.NewAPIErr
 		if apiErr.GetErrorCode() == service.ErrorCodeEmptyResponse || apiErr.GetErrorCode() == service.ErrorCodeStreamIncomplete {
 			apiErr.StatusCode = http.StatusBadGateway
 		}
-		if original.Written() {
+		if original.Written() && !writer.keepaliveOnly {
+			common.SetContextKey(c, constant.ContextKeyRelayPayloadWritten, true)
 			types.ErrOptionWithSkipRetry()(apiErr)
 		}
 		if !original.Written() {
@@ -84,6 +96,30 @@ func (w *textResponseWriter) WriteHeaderNow() {
 		w.ResponseWriter.WriteHeaderNow()
 	}
 }
+
+// WriteKeepalive commits only the SSE transport and writes a keepalive directly
+// to the downstream connection. The response body remains buffered so an
+// attempt that fails before business output can still be retried.
+func (w *textResponseWriter) WriteKeepalive(keepalive []byte) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.committed {
+		w.ResponseWriter.WriteHeader(w.status)
+		w.committed = true
+		w.keepaliveOnly = true
+	}
+	written, err := w.ResponseWriter.Write(keepalive)
+	if err != nil {
+		w.keepaliveOnly = false
+		return err
+	}
+	if written != len(keepalive) {
+		w.keepaliveOnly = false
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
 func (w *textResponseWriter) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
 func (w *textResponseWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
@@ -121,7 +157,7 @@ func (w *textResponseWriter) Write(p []byte) (int, error) {
 func (w *textResponseWriter) Flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.released {
+	if w.released || w.committed {
 		w.ResponseWriter.Flush()
 	}
 }
@@ -130,8 +166,15 @@ func (w *textResponseWriter) release() error {
 		return nil
 	}
 	w.released = true
-	w.ResponseWriter.WriteHeader(w.status)
-	_, err := w.ResponseWriter.Write(w.pending.Bytes())
+	w.keepaliveOnly = false
+	if !w.committed {
+		w.ResponseWriter.WriteHeader(w.status)
+		w.committed = true
+	}
+	written, err := w.ResponseWriter.Write(w.pending.Bytes())
+	if err == nil && written != w.pending.Len() {
+		err = io.ErrShortWrite
+	}
 	w.pending.Reset()
 	w.frame.Reset()
 	return err

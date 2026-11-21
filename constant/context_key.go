@@ -71,6 +71,10 @@ const (
 	// was written successfully, before the caller finishes request bookkeeping.
 	ContextKeyResponseBodyWritten ContextKey = "response_body_written"
 
+	// ContextKeyRelayPayloadWritten prevents retry after downstream payload bytes
+	// may have been sent, even when the error is classified as a channel error.
+	ContextKeyRelayPayloadWritten ContextKey = "relay_payload_written"
+
 	// ContextKeyAuditLogged marks that the current request has already recorded
 	// a manage/operation audit log inside the handler. When set, the admin-audit
 	// fallback in authHelper (finishAdminAudit) skips its record to avoid

@@ -132,18 +132,28 @@ func TestRespondRelayErrorBillingUnavailable(t *testing.T) {
 		streamWritten  bool
 		streamPrepared bool
 		claude         bool
+		responses      bool
 	}{
 		{name: "openai http", format: types.RelayFormatOpenAI},
 		{name: "claude http", format: types.RelayFormatClaude, claude: true},
 		{name: "openai uncommitted sse", format: types.RelayFormatOpenAI, streamPrepared: true},
 		{name: "claude uncommitted sse", format: types.RelayFormatClaude, streamPrepared: true, claude: true},
 		{name: "openai committed sse", format: types.RelayFormatOpenAI, streamWritten: true},
+		{name: "responses committed sse", format: types.RelayFormatOpenAIResponses, streamWritten: true},
+		{name: "codex responses committed sse", format: types.RelayFormatOpenAIResponses, streamWritten: true, responses: true},
 		{name: "claude committed sse", format: types.RelayFormatClaude, streamWritten: true, claude: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			ctx, _ := gin.CreateTestContext(recorder)
-			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			path := "/v1/chat/completions"
+			if test.format == types.RelayFormatOpenAIResponses {
+				path = "/v1/responses"
+			}
+			ctx.Request = httptest.NewRequest(http.MethodPost, path, nil)
+			if test.responses {
+				ctx.Request.Header.Set("User-Agent", "Codex Desktop/test")
+			}
 			ctx.Set(common.RequestIdKey, "billing-response-id")
 			cause := fmt.Errorf("SELECT * FROM subscriptions WHERE password='secret-credential': %w", context.DeadlineExceeded)
 			apiErr := billingRelayTestError(cause)
@@ -164,6 +174,8 @@ func TestRespondRelayErrorBillingUnavailable(t *testing.T) {
 			var expected string
 			if test.claude {
 				expected = fmt.Sprintf(`{"type":"error","error":{"type":"api_error","message":%q}}`, message)
+			} else if test.responses {
+				expected = fmt.Sprintf(`{"type":"response.failed","response":{"status":"failed","error":{"message":%q,"type":"server_error","param":"","code":"billing_temporarily_unavailable"}}}`, message)
 			} else {
 				expected = fmt.Sprintf(`{"error":{"message":%q,"type":"server_error","param":"","code":"billing_temporarily_unavailable"}}`, message)
 			}
@@ -173,10 +185,15 @@ func TestRespondRelayErrorBillingUnavailable(t *testing.T) {
 				assert.Empty(t, recorder.Result().Header.Get("Retry-After"))
 				assert.Empty(t, ctx.Writer.Header().Get("Retry-After"), "committed headers must remain unchanged")
 				assert.Equal(t, "text/event-stream; charset=utf-8", recorder.Header().Get("Content-Type"))
-				require.True(t, strings.HasPrefix(body, initialEvent+"event: error\ndata: "))
+				event := "error"
+				if test.responses {
+					event = "response.failed"
+				}
+				eventPrefix := "event: " + event + "\ndata: "
+				require.True(t, strings.HasPrefix(body, initialEvent+eventPrefix))
 				assert.Equal(t, 1, strings.Count(body, initialEvent), "must not replay prior output")
-				assert.Equal(t, 1, strings.Count(body, "event: error\n"))
-				body = strings.TrimSuffix(strings.TrimPrefix(body, initialEvent+"event: error\ndata: "), "\n\n")
+				assert.Equal(t, 1, strings.Count(body, "event: "+event+"\n"))
+				body = strings.TrimSuffix(strings.TrimPrefix(body, initialEvent+eventPrefix), "\n\n")
 			} else {
 				assert.Equal(t, http.StatusServiceUnavailable, recorder.Code)
 				assert.Equal(t, "2", recorder.Header().Get("Retry-After"))

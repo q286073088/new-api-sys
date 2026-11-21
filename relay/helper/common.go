@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -107,6 +108,12 @@ func StringData(c *gin.Context, str string) error {
 	return FlushWriter(c)
 }
 
+func IsCodexResponsesRequest(c *gin.Context) bool {
+	return c != nil && c.Request != nil && c.Request.URL != nil &&
+		strings.HasSuffix(c.Request.URL.Path, "/responses") &&
+		strings.Contains(strings.ToLower(c.Request.UserAgent()), "codex")
+}
+
 func PingData(c *gin.Context) error {
 	if c == nil || c.Writer == nil {
 		return errors.New("context or writer is nil")
@@ -116,7 +123,16 @@ func PingData(c *gin.Context) error {
 		return fmt.Errorf("request context done: %w", c.Request.Context().Err())
 	}
 
-	if _, err := c.Writer.Write([]byte(": PING\n\n")); err != nil {
+	ping := []byte(": PING\n\n")
+	// Codex's Responses SSE timeout advances on events, not comment-only pings.
+	if IsCodexResponsesRequest(c) {
+		ping = []byte("event: ping\ndata: {\"type\":\"ping\"}\n\n")
+	}
+	if writer, ok := c.Writer.(interface{ WriteKeepalive([]byte) error }); ok {
+		if err := writer.WriteKeepalive(ping); err != nil {
+			return fmt.Errorf("write ping data failed: %w", err)
+		}
+	} else if _, err := c.Writer.Write(ping); err != nil {
 		return fmt.Errorf("write ping data failed: %w", err)
 	}
 	if err := FlushWriter(c); err != nil {

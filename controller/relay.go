@@ -87,9 +87,16 @@ func respondRelayError(c *gin.Context, relayFormat types.RelayFormat, ws *websoc
 		payload = gin.H{"type": "error", "error": claudeError}
 	}
 	if ws == nil && c.Writer.Written() && strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
+		event := "error"
+		if relayFormat == types.RelayFormatOpenAIResponses && helper.IsCodexResponsesRequest(c) {
+			// Codex needs a terminal failure event once HTTP headers have been
+			// sent, including when a keepalive committed them.
+			event = "response.failed"
+			payload = gin.H{"type": event, "response": gin.H{"status": "failed", "error": openAIError}}
+		}
 		body, err := common.Marshal(payload)
 		if err == nil {
-			_, _ = fmt.Fprintf(c.Writer, "event: error\ndata: %s\n\n", body)
+			_, _ = fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", event, body)
 			c.Writer.Flush()
 		}
 		return
