@@ -404,20 +404,6 @@ func (row subscriptionPlanUsageRow) totals() SubscriptionUsageTotals {
 	}
 }
 
-func migrateSubscriptionUsageCounters(db *gorm.DB) error {
-	if db == nil {
-		return errors.New("subscription usage migration database is nil")
-	}
-	if err := db.Model(&UserSubscription{}).
-		Where("amount_used_total < amount_used").
-		UpdateColumn("amount_used_total", gorm.Expr("amount_used")).Error; err != nil {
-		return err
-	}
-	return db.Model(&SubscriptionPreConsumeRecord{}).
-		Where("amount_used_total_applied = 0 AND EXISTS (SELECT 1 FROM user_subscriptions WHERE user_subscriptions.id = subscription_pre_consume_records.user_subscription_id AND user_subscriptions.quota_reset_version = subscription_pre_consume_records.quota_reset_version)").
-		UpdateColumn("amount_used_total_applied", 1).Error
-}
-
 func (row subscriptionUserUsageRow) totals() SubscriptionUsageTotals {
 	return SubscriptionUsageTotals{
 		SubscriptionCount:          row.SubscriptionCount,

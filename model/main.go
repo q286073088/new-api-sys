@@ -393,9 +393,6 @@ func migrateDB() error {
 	if err != nil {
 		return err
 	}
-	if err := migrateSubscriptionUsageCounters(DB); err != nil {
-		return err
-	}
 	if err := migrateLogQueryIndexes(DB); err != nil {
 		return err
 	}

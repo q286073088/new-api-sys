@@ -312,39 +312,46 @@ func TestSubscriptionRequestLifecycleDatabaseMatrix(t *testing.T) {
 	}
 }
 
-func TestSubscriptionUsageCounterMigrationDatabaseMatrix(t *testing.T) {
+func TestSubscriptionUsageCountersContinueAcrossCyclesDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
 			setupReferralDatabase(t, dialect, false)
-			plan := SubscriptionPlan{Title: "Usage migration", AllowedGroups: SubscriptionAllowedGroups{"vip"}}
+			plan := SubscriptionPlan{Title: "Usage collection", AllowedGroups: SubscriptionAllowedGroups{"vip"}}
 			require.NoError(t, DB.Create(&plan).Error)
 			sub := UserSubscription{
-				UserId: 9503, PlanId: plan.Id, AmountTotal: 100, AmountUsed: 30,
-				QuotaResetVersion: 2, Status: "active", EndTime: GetDBTimestamp() + 86400,
+				UserId: 9503, PlanId: plan.Id, AmountTotal: 100, Status: "active", EndTime: GetDBTimestamp() + 86400,
 			}
 			require.NoError(t, DB.Create(&sub).Error)
-			records := []SubscriptionPreConsumeRecord{
-				{RequestId: "usage-current-cycle", UserId: sub.UserId, UserSubscriptionId: sub.Id, PreConsumed: 30, QuotaResetVersion: 2, Status: "consumed", LifecycleVersion: 1},
-				{RequestId: "usage-legacy-cycle", UserId: sub.UserId, UserSubscriptionId: sub.Id, PreConsumed: 10, QuotaResetVersion: 1, Status: "consumed", LifecycleVersion: 1},
-			}
-			require.NoError(t, DB.Create(&records).Error)
 
-			require.NoError(t, migrateSubscriptionUsageCounters(DB))
-			var current, legacy SubscriptionPreConsumeRecord
-			require.NoError(t, DB.Where("request_id = ?", "usage-current-cycle").First(&current).Error)
-			require.NoError(t, DB.Where("request_id = ?", "usage-legacy-cycle").First(&legacy).Error)
-			assert.EqualValues(t, 1, current.AmountUsedTotalApplied)
-			assert.Zero(t, legacy.AmountUsedTotalApplied)
+			_, err := PreConsumeUserSubscription("usage-old-cycle", sub.UserId, "vip", 30)
+			require.NoError(t, err)
+			require.NoError(t, DB.First(&sub, sub.Id).Error)
+			resetTime := GetDBTimestamp()
+			require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
+				return resetUserSubscriptionTx(tx, &sub, &plan, resetTime, false)
+			}))
+			_, err = PreConsumeUserSubscription("usage-new-cycle", sub.UserId, "vip", 20)
+			require.NoError(t, err)
 
-			require.NoError(t, SettleSubscriptionPreConsume("usage-legacy-cycle", 15))
+			// Settling the previous cycle corrects lifetime usage without touching
+			// the current cycle. The new cycle then updates both counters normally.
+			require.NoError(t, SettleSubscriptionPreConsume("usage-old-cycle", 25))
+			require.NoError(t, SettleSubscriptionPreConsume("usage-new-cycle", 15))
+			require.NoError(t, SettleSubscriptionPreConsume("usage-old-cycle", 25))
+			require.NoError(t, SettleSubscriptionPreConsume("usage-new-cycle", 15))
+
 			var stored UserSubscription
 			require.NoError(t, DB.First(&stored, sub.Id).Error)
-			assert.EqualValues(t, 30, stored.AmountUsed)
-			assert.EqualValues(t, 45, stored.AmountUsedTotal)
+			assert.EqualValues(t, 15, stored.AmountUsed)
+			assert.EqualValues(t, 40, stored.AmountUsedTotal)
 
-			require.NoError(t, migrateSubscriptionUsageCounters(DB))
-			require.NoError(t, DB.First(&stored, sub.Id).Error)
-			assert.EqualValues(t, 45, stored.AmountUsedTotal)
+			var records []SubscriptionPreConsumeRecord
+			require.NoError(t, DB.Where("request_id IN ?", []string{"usage-old-cycle", "usage-new-cycle"}).Order("request_id asc").Find(&records).Error)
+			require.Len(t, records, 2)
+			for _, record := range records {
+				assert.EqualValues(t, 1, record.AmountUsedTotalApplied)
+				assert.Equal(t, "settled", record.Status)
+			}
 		})
 	}
 }
@@ -471,7 +478,8 @@ func TestSubscriptionLedgerUpgradeDatabaseMatrix(t *testing.T) {
 				require.NoError(t, DB.First(&migrated, 1).Error)
 				assert.Equal(t, "vip", migrated.UpgradeGroup)
 				assert.True(t, migrated.AllowWalletOverflow)
-				assert.EqualValues(t, 40, migrated.AmountUsedTotal)
+				// Historical lifetime usage is intentionally not reconstructed on upgrade.
+				assert.Zero(t, migrated.AmountUsedTotal)
 				var migratedRecord SubscriptionPreConsumeRecord
 				require.NoError(t, DB.Where("request_id = ?", "legacy-refund").First(&migratedRecord).Error)
 				assert.Equal(t, SubscriptionAllowedGroups{"vip"}, migratedRecord.AllowedGroups)
