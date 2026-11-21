@@ -273,6 +273,7 @@ type UserSubscription struct {
 
 	AmountTotal       int64 `json:"amount_total" gorm:"type:bigint;not null;default:0"`
 	AmountUsed        int64 `json:"amount_used" gorm:"type:bigint;not null;default:0"`
+	AmountUsedTotal   int64 `json:"amount_used_total" gorm:"type:bigint;not null;default:0"`
 	QuotaResetVersion int64 `json:"quota_reset_version" gorm:"type:bigint;not null;default:0"`
 
 	StartTime int64  `json:"start_time" gorm:"bigint"`
@@ -318,6 +319,7 @@ type SubscriptionUsageTotals struct {
 	SubscriptionCount          int64 `json:"subscription_count"`
 	UserCount                  int64 `json:"user_count"`
 	AmountUsed                 int64 `json:"amount_used"`
+	TotalAmountUsed            int64 `json:"total_amount_used"`
 	LimitedAmountTotal         int64 `json:"limited_amount_total"`
 	LimitedAmountUsed          int64 `json:"limited_amount_used"`
 	LimitedAmountRemaining     int64 `json:"limited_amount_remaining"`
@@ -356,6 +358,7 @@ type subscriptionUsageAggregateRow struct {
 	SubscriptionCount          int64 `gorm:"column:subscription_count"`
 	UserCount                  int64 `gorm:"column:user_count"`
 	AmountUsed                 int64 `gorm:"column:amount_used"`
+	TotalAmountUsed            int64 `gorm:"column:total_amount_used"`
 	LimitedAmountTotal         int64 `gorm:"column:limited_amount_total"`
 	LimitedAmountUsed          int64 `gorm:"column:limited_amount_used"`
 	LimitedAmountRemaining     int64 `gorm:"column:limited_amount_remaining"`
@@ -368,6 +371,7 @@ type subscriptionPlanUsageRow struct {
 	SubscriptionCount          int64  `gorm:"column:subscription_count"`
 	UserCount                  int64  `gorm:"column:user_count"`
 	AmountUsed                 int64  `gorm:"column:amount_used"`
+	TotalAmountUsed            int64  `gorm:"column:total_amount_used"`
 	LimitedAmountTotal         int64  `gorm:"column:limited_amount_total"`
 	LimitedAmountUsed          int64  `gorm:"column:limited_amount_used"`
 	LimitedAmountRemaining     int64  `gorm:"column:limited_amount_remaining"`
@@ -380,6 +384,7 @@ type subscriptionUserUsageRow struct {
 	SubscriptionCount          int64  `gorm:"column:subscription_count"`
 	UserCount                  int64  `gorm:"column:user_count"`
 	AmountUsed                 int64  `gorm:"column:amount_used"`
+	TotalAmountUsed            int64  `gorm:"column:total_amount_used"`
 	LimitedAmountTotal         int64  `gorm:"column:limited_amount_total"`
 	LimitedAmountUsed          int64  `gorm:"column:limited_amount_used"`
 	LimitedAmountRemaining     int64  `gorm:"column:limited_amount_remaining"`
@@ -391,6 +396,7 @@ func (row subscriptionPlanUsageRow) totals() SubscriptionUsageTotals {
 		SubscriptionCount:          row.SubscriptionCount,
 		UserCount:                  row.UserCount,
 		AmountUsed:                 row.AmountUsed,
+		TotalAmountUsed:            row.TotalAmountUsed,
 		LimitedAmountTotal:         row.LimitedAmountTotal,
 		LimitedAmountUsed:          row.LimitedAmountUsed,
 		LimitedAmountRemaining:     row.LimitedAmountRemaining,
@@ -398,11 +404,26 @@ func (row subscriptionPlanUsageRow) totals() SubscriptionUsageTotals {
 	}
 }
 
+func migrateSubscriptionUsageCounters(db *gorm.DB) error {
+	if db == nil {
+		return errors.New("subscription usage migration database is nil")
+	}
+	if err := db.Model(&UserSubscription{}).
+		Where("amount_used_total < amount_used").
+		UpdateColumn("amount_used_total", gorm.Expr("amount_used")).Error; err != nil {
+		return err
+	}
+	return db.Model(&SubscriptionPreConsumeRecord{}).
+		Where("amount_used_total_applied = 0 AND EXISTS (SELECT 1 FROM user_subscriptions WHERE user_subscriptions.id = subscription_pre_consume_records.user_subscription_id AND user_subscriptions.quota_reset_version = subscription_pre_consume_records.quota_reset_version)").
+		UpdateColumn("amount_used_total_applied", 1).Error
+}
+
 func (row subscriptionUserUsageRow) totals() SubscriptionUsageTotals {
 	return SubscriptionUsageTotals{
 		SubscriptionCount:          row.SubscriptionCount,
 		UserCount:                  row.UserCount,
 		AmountUsed:                 row.AmountUsed,
+		TotalAmountUsed:            row.TotalAmountUsed,
 		LimitedAmountTotal:         row.LimitedAmountTotal,
 		LimitedAmountUsed:          row.LimitedAmountUsed,
 		LimitedAmountRemaining:     row.LimitedAmountRemaining,
@@ -415,6 +436,7 @@ func (row subscriptionUsageAggregateRow) totals() SubscriptionUsageTotals {
 		SubscriptionCount:          row.SubscriptionCount,
 		UserCount:                  row.UserCount,
 		AmountUsed:                 row.AmountUsed,
+		TotalAmountUsed:            row.TotalAmountUsed,
 		LimitedAmountTotal:         row.LimitedAmountTotal,
 		LimitedAmountUsed:          row.LimitedAmountUsed,
 		LimitedAmountRemaining:     row.LimitedAmountRemaining,
@@ -422,10 +444,9 @@ func (row subscriptionUsageAggregateRow) totals() SubscriptionUsageTotals {
 	}
 }
 
-func adminSubscriptionUsageUserQuery(filter AdminSubscriptionUsageFilter, now int64) *gorm.DB {
+func adminSubscriptionUsageUserQuery(filter AdminSubscriptionUsageFilter) *gorm.DB {
 	query := DB.Model(&UserSubscription{}).
-		Joins("LEFT JOIN users ON users.id = user_subscriptions.user_id").
-		Where("user_subscriptions.status = ? AND user_subscriptions.end_time > ?", "active", now)
+		Joins("LEFT JOIN users ON users.id = user_subscriptions.user_id")
 	if filter.PlanId > 0 {
 		query = query.Where("user_subscriptions.plan_id = ?", filter.PlanId)
 	}
@@ -684,6 +705,7 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		PlanId:              plan.Id,
 		AmountTotal:         plan.TotalAmount,
 		AmountUsed:          0,
+		AmountUsedTotal:     0,
 		StartTime:           now.Unix(),
 		EndTime:             endUnix,
 		Status:              "active",
@@ -1009,7 +1031,7 @@ func GetAllActiveUserSubscriptions(userId int) ([]SubscriptionSummary, error) {
 	return buildSubscriptionSummaries(subs)
 }
 
-// GetAdminSubscriptionUsage summarizes current active subscriptions without reading usage logs.
+// GetAdminSubscriptionUsage summarizes all subscription records without reading usage logs.
 func GetAdminSubscriptionUsage(filter AdminSubscriptionUsageFilter) (*AdminSubscriptionUsage, error) {
 	if filter.Page <= 0 {
 		filter.Page = 1
@@ -1021,18 +1043,17 @@ func GetAdminSubscriptionUsage(filter AdminSubscriptionUsageFilter) (*AdminSubsc
 	maxInt := int(^uint(0) >> 1)
 	filter.Page = min(filter.Page, maxInt/filter.PageSize)
 	now := common.GetTimestamp()
-
 	var summary subscriptionUsageAggregateRow
 	if err := DB.Model(&UserSubscription{}).
-		Where("status = ? AND end_time > ?", "active", now).
 		Select(`
 			COUNT(*) AS subscription_count,
 			COUNT(DISTINCT user_id) AS user_count,
 			COALESCE(SUM(amount_used), 0) AS amount_used,
-			COALESCE(SUM(CASE WHEN amount_total > 0 THEN amount_total ELSE 0 END), 0) AS limited_amount_total,
-			COALESCE(SUM(CASE WHEN amount_total > 0 THEN amount_used ELSE 0 END), 0) AS limited_amount_used,
-			COALESCE(SUM(CASE WHEN amount_total > amount_used AND amount_total > 0 THEN amount_total - amount_used ELSE 0 END), 0) AS limited_amount_remaining,
-			COALESCE(SUM(CASE WHEN amount_total <= 0 THEN 1 ELSE 0 END), 0) AS unlimited_subscription_count`).
+			COALESCE(SUM(CASE WHEN amount_used_total > amount_used THEN amount_used_total ELSE amount_used END), 0) AS total_amount_used,
+			COALESCE(SUM(CASE WHEN status = 'active' AND end_time > ? AND amount_total > 0 THEN amount_total ELSE 0 END), 0) AS limited_amount_total,
+			COALESCE(SUM(CASE WHEN status = 'active' AND end_time > ? AND amount_total > 0 THEN amount_used ELSE 0 END), 0) AS limited_amount_used,
+			COALESCE(SUM(CASE WHEN status = 'active' AND end_time > ? AND amount_total > amount_used AND amount_total > 0 THEN amount_total - amount_used ELSE 0 END), 0) AS limited_amount_remaining,
+			COALESCE(SUM(CASE WHEN status = 'active' AND end_time > ? AND amount_total <= 0 THEN 1 ELSE 0 END), 0) AS unlimited_subscription_count`, now, now, now, now).
 		Scan(&summary).Error; err != nil {
 		return nil, err
 	}
@@ -1040,24 +1061,24 @@ func GetAdminSubscriptionUsage(filter AdminSubscriptionUsageFilter) (*AdminSubsc
 	var planRows []subscriptionPlanUsageRow
 	if err := DB.Model(&UserSubscription{}).
 		Joins("LEFT JOIN subscription_plans ON subscription_plans.id = user_subscriptions.plan_id").
-		Where("user_subscriptions.status = ? AND user_subscriptions.end_time > ?", "active", now).
 		Select(`
 			user_subscriptions.plan_id AS plan_id,
 			COALESCE(subscription_plans.title, '') AS title,
 			COUNT(*) AS subscription_count,
 			COUNT(DISTINCT user_subscriptions.user_id) AS user_count,
 			COALESCE(SUM(user_subscriptions.amount_used), 0) AS amount_used,
-			COALESCE(SUM(CASE WHEN user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_total ELSE 0 END), 0) AS limited_amount_total,
-			COALESCE(SUM(CASE WHEN user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_used ELSE 0 END), 0) AS limited_amount_used,
-			COALESCE(SUM(CASE WHEN user_subscriptions.amount_total > user_subscriptions.amount_used AND user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_total - user_subscriptions.amount_used ELSE 0 END), 0) AS limited_amount_remaining,
-			COALESCE(SUM(CASE WHEN user_subscriptions.amount_total <= 0 THEN 1 ELSE 0 END), 0) AS unlimited_subscription_count`).
+			COALESCE(SUM(CASE WHEN user_subscriptions.amount_used_total > user_subscriptions.amount_used THEN user_subscriptions.amount_used_total ELSE user_subscriptions.amount_used END), 0) AS total_amount_used,
+			COALESCE(SUM(CASE WHEN user_subscriptions.status = 'active' AND user_subscriptions.end_time > ? AND user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_total ELSE 0 END), 0) AS limited_amount_total,
+			COALESCE(SUM(CASE WHEN user_subscriptions.status = 'active' AND user_subscriptions.end_time > ? AND user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_used ELSE 0 END), 0) AS limited_amount_used,
+			COALESCE(SUM(CASE WHEN user_subscriptions.status = 'active' AND user_subscriptions.end_time > ? AND user_subscriptions.amount_total > user_subscriptions.amount_used AND user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_total - user_subscriptions.amount_used ELSE 0 END), 0) AS limited_amount_remaining,
+			COALESCE(SUM(CASE WHEN user_subscriptions.status = 'active' AND user_subscriptions.end_time > ? AND user_subscriptions.amount_total <= 0 THEN 1 ELSE 0 END), 0) AS unlimited_subscription_count`, now, now, now, now).
 		Group("user_subscriptions.plan_id, subscription_plans.title").
 		Order("subscription_count DESC, user_subscriptions.plan_id ASC").
 		Scan(&planRows).Error; err != nil {
 		return nil, err
 	}
 
-	userQuery := adminSubscriptionUsageUserQuery(filter, now)
+	userQuery := adminSubscriptionUsageUserQuery(filter)
 
 	var totalUsers int64
 	if err := userQuery.Distinct("user_subscriptions.user_id").Count(&totalUsers).Error; err != nil {
@@ -1067,19 +1088,20 @@ func GetAdminSubscriptionUsage(filter AdminSubscriptionUsageFilter) (*AdminSubsc
 	users := make([]SubscriptionUserUsage, 0)
 	if totalUsers > 0 && int64(filter.Page-1)*int64(filter.PageSize) < totalUsers {
 		var userRows []subscriptionUserUsageRow
-		if err := adminSubscriptionUsageUserQuery(filter, now).
+		if err := adminSubscriptionUsageUserQuery(filter).
 			Select(`
 				user_subscriptions.user_id AS user_id,
 				COALESCE(users.username, '') AS username,
 				COUNT(*) AS subscription_count,
 				COUNT(DISTINCT user_subscriptions.user_id) AS user_count,
 				COALESCE(SUM(user_subscriptions.amount_used), 0) AS amount_used,
-				COALESCE(SUM(CASE WHEN user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_total ELSE 0 END), 0) AS limited_amount_total,
-				COALESCE(SUM(CASE WHEN user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_used ELSE 0 END), 0) AS limited_amount_used,
-				COALESCE(SUM(CASE WHEN user_subscriptions.amount_total > user_subscriptions.amount_used AND user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_total - user_subscriptions.amount_used ELSE 0 END), 0) AS limited_amount_remaining,
-				COALESCE(SUM(CASE WHEN user_subscriptions.amount_total <= 0 THEN 1 ELSE 0 END), 0) AS unlimited_subscription_count`).
+				COALESCE(SUM(CASE WHEN user_subscriptions.amount_used_total > user_subscriptions.amount_used THEN user_subscriptions.amount_used_total ELSE user_subscriptions.amount_used END), 0) AS total_amount_used,
+				COALESCE(SUM(CASE WHEN user_subscriptions.status = 'active' AND user_subscriptions.end_time > ? AND user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_total ELSE 0 END), 0) AS limited_amount_total,
+				COALESCE(SUM(CASE WHEN user_subscriptions.status = 'active' AND user_subscriptions.end_time > ? AND user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_used ELSE 0 END), 0) AS limited_amount_used,
+				COALESCE(SUM(CASE WHEN user_subscriptions.status = 'active' AND user_subscriptions.end_time > ? AND user_subscriptions.amount_total > user_subscriptions.amount_used AND user_subscriptions.amount_total > 0 THEN user_subscriptions.amount_total - user_subscriptions.amount_used ELSE 0 END), 0) AS limited_amount_remaining,
+				COALESCE(SUM(CASE WHEN user_subscriptions.status = 'active' AND user_subscriptions.end_time > ? AND user_subscriptions.amount_total <= 0 THEN 1 ELSE 0 END), 0) AS unlimited_subscription_count`, now, now, now, now).
 			Group("user_subscriptions.user_id, users.username").
-			Order("amount_used DESC, user_subscriptions.user_id ASC").
+			Order("total_amount_used DESC, user_subscriptions.user_id ASC").
 			Limit(filter.PageSize).
 			Offset((filter.Page - 1) * filter.PageSize).
 			Scan(&userRows).Error; err != nil {
@@ -1441,6 +1463,7 @@ type SubscriptionPreConsumeResult struct {
 	PlanId             int
 	PlanTitle          string
 	UserSubscriptionId int
+	QuotaResetVersion  int64
 	PreConsumed        int64
 	AmountTotal        int64
 	AmountUsedBefore   int64
@@ -1547,18 +1570,19 @@ func ExpireDueSubscriptions(limit int) (int, error) {
 
 // SubscriptionPreConsumeRecord stores idempotent pre-consume operations per request.
 type SubscriptionPreConsumeRecord struct {
-	AllowedGroups      SubscriptionAllowedGroups `json:"allowed_groups" gorm:"type:text"`
-	Id                 int                       `json:"id"`
-	RequestId          string                    `json:"request_id" gorm:"type:varchar(64);uniqueIndex"`
-	UserId             int                       `json:"user_id" gorm:"index"`
-	UserSubscriptionId int                       `json:"user_subscription_id" gorm:"index"`
-	PreConsumed        int64                     `json:"pre_consumed" gorm:"type:bigint;not null;default:0"`
-	QuotaResetVersion  int64                     `json:"quota_reset_version" gorm:"type:bigint;not null;default:0"`
-	SettledAmount      int64                     `json:"settled_amount" gorm:"type:bigint;not null;default:0"`
-	LifecycleVersion   int64                     `json:"lifecycle_version" gorm:"type:bigint;not null;default:0"`
-	Status             string                    `json:"status" gorm:"type:varchar(32);index"` // consumed/settled/task_settled/refunded
-	CreatedAt          int64                     `json:"created_at" gorm:"bigint"`
-	UpdatedAt          int64                     `json:"updated_at" gorm:"bigint;index"`
+	AllowedGroups          SubscriptionAllowedGroups `json:"allowed_groups" gorm:"type:text"`
+	Id                     int                       `json:"id"`
+	RequestId              string                    `json:"request_id" gorm:"type:varchar(64);uniqueIndex"`
+	UserId                 int                       `json:"user_id" gorm:"index"`
+	UserSubscriptionId     int                       `json:"user_subscription_id" gorm:"index"`
+	PreConsumed            int64                     `json:"pre_consumed" gorm:"type:bigint;not null;default:0"`
+	QuotaResetVersion      int64                     `json:"quota_reset_version" gorm:"type:bigint;not null;default:0"`
+	AmountUsedTotalApplied int64                     `json:"amount_used_total_applied" gorm:"type:bigint;not null;default:0"`
+	SettledAmount          int64                     `json:"settled_amount" gorm:"type:bigint;not null;default:0"`
+	LifecycleVersion       int64                     `json:"lifecycle_version" gorm:"type:bigint;not null;default:0"`
+	Status                 string                    `json:"status" gorm:"type:varchar(32);index"` // consumed/settled/task_settled/refunded
+	CreatedAt              int64                     `json:"created_at" gorm:"bigint"`
+	UpdatedAt              int64                     `json:"updated_at" gorm:"bigint;index"`
 }
 
 func (r *SubscriptionPreConsumeRecord) BeforeCreate(tx *gorm.DB) error {
@@ -1942,7 +1966,7 @@ func reserveSubscriptionQuota(query *gorm.DB, txOptions *sql.TxOptions, requestI
 		record := &SubscriptionPreConsumeRecord{
 			LifecycleVersion: 1, QuotaResetVersion: snapshot.QuotaResetVersion,
 			RequestId: requestId, UserId: userId, UserSubscriptionId: snapshot.Id,
-			PreConsumed: amount, Status: "consumed", AllowedGroups: plan.AllowedGroups,
+			PreConsumed: amount, AmountUsedTotalApplied: 1, Status: "consumed", AllowedGroups: plan.AllowedGroups,
 		}
 		claimDone := traceSubscriptionLock(tx, "request_claim")
 		claimErr := tx.Create(record).Error
@@ -1964,10 +1988,12 @@ func reserveSubscriptionQuota(query *gorm.DB, txOptions *sql.TxOptions, requestI
 				Where("id = ? AND user_id = ? AND plan_id = ? AND status = ? AND end_time > ?", snapshot.Id, userId, snapshot.PlanId, "active", now).
 				Where("quota_reset_version = ? AND next_reset_time = ? AND last_reset_time = ? AND start_time = ?", snapshot.QuotaResetVersion, snapshot.NextResetTime, snapshot.LastResetTime, snapshot.StartTime).
 				Where("amount_used >= 0 AND amount_used <= ?", int64(math.MaxInt64)-amount).
+				Where("amount_used_total >= 0 AND CASE WHEN amount_used_total < amount_used THEN amount_used ELSE amount_used_total END <= ?", int64(math.MaxInt64)-amount).
 				Where("(amount_total <= 0 OR amount_used + ? <= amount_total)", amount).
 				UpdateColumns(map[string]any{
-					"amount_used": gorm.Expr("amount_used + ?", amount),
-					"updated_at":  common.GetTimestamp(),
+					"amount_used":       gorm.Expr("amount_used + ?", amount),
+					"amount_used_total": subscriptionLifetimeAfterDeltaExpr(amount),
+					"updated_at":        common.GetTimestamp(),
 				})
 			lockDone(updated.Error == nil && updated.RowsAffected == 1)
 			if updated.Error != nil {
@@ -2018,15 +2044,23 @@ func reserveSubscriptionQuota(query *gorm.DB, txOptions *sql.TxOptions, requestI
 		if locked.AmountUsed < 0 || locked.AmountUsed > math.MaxInt64-amount {
 			return errors.New("subscription quota overflow")
 		}
+		if locked.AmountUsedTotal < 0 {
+			return errors.New("subscription quota overflow")
+		}
 		if locked.AmountTotal > 0 && locked.AmountTotal-locked.AmountUsed < amount {
 			return errSubscriptionCandidateUnavailable
+		}
+		lifetimeUsed := max(locked.AmountUsedTotal, locked.AmountUsed)
+		if lifetimeUsed > math.MaxInt64-amount {
+			return errors.New("subscription quota overflow")
 		}
 		updated := tx.Model(&UserSubscription{}).
 			Where("id = ?", locked.Id).
 			Where("(amount_total <= 0 OR amount_used + ? <= amount_total)", amount).
 			UpdateColumns(map[string]any{
-				"amount_used": gorm.Expr("amount_used + ?", amount),
-				"updated_at":  common.GetTimestamp(),
+				"amount_used":       locked.AmountUsed + amount,
+				"amount_used_total": lifetimeUsed + amount,
+				"updated_at":        common.GetTimestamp(),
 			})
 		if updated.Error != nil {
 			return updated.Error
@@ -2071,6 +2105,7 @@ func finalizeSubscriptionReservation(tx *gorm.DB, record *SubscriptionPreConsume
 	}
 	return &SubscriptionPreConsumeResult{
 		UserSubscriptionId: record.UserSubscriptionId,
+		QuotaResetVersion:  current.QuotaResetVersion,
 		PreConsumed:        record.PreConsumed,
 		AmountTotal:        current.AmountTotal,
 		AmountUsedBefore:   current.AmountUsed - record.PreConsumed,
@@ -2157,7 +2192,8 @@ func subscriptionPreConsumeFromRecord(tx *gorm.DB, record *SubscriptionPreConsum
 		return nil, err
 	}
 	return &SubscriptionPreConsumeResult{UserSubscriptionId: sub.Id, PreConsumed: record.PreConsumed, AmountTotal: sub.AmountTotal,
-		AmountUsedBefore: sub.AmountUsed, AmountUsedAfter: sub.AmountUsed, AllowedGroups: record.AllowedGroups, PlanId: sub.PlanId, PlanTitle: plan.Title}, nil
+		QuotaResetVersion: record.QuotaResetVersion, AmountUsedBefore: sub.AmountUsed, AmountUsedAfter: sub.AmountUsed,
+		AllowedGroups: record.AllowedGroups, PlanId: sub.PlanId, PlanTitle: plan.Title}, nil
 }
 
 // withSubscriptionPreConsumeTx serializes a request before its subscription.
@@ -2211,9 +2247,65 @@ func withSubscriptionPreConsumeTx(db *gorm.DB, requestID, operation string, appl
 // applySubscriptionConsumptionTx adjusts actual consumption without a plan cap.
 // Negative amounts cannot reverse another request's consumption. Both operands
 // are validated nonnegative before subtraction by the lifecycle operations.
+func applySubscriptionLifetimeConsumptionTx(tx *gorm.DB, sub *UserSubscription, delta int64) error {
+	if sub == nil {
+		return errors.New("subscription is nil")
+	}
+	if sub.AmountUsed < 0 || sub.AmountUsedTotal < 0 {
+		return errors.New("invalid subscription quota state")
+	}
+	if delta == 0 {
+		return nil
+	}
+	if delta == math.MinInt64 {
+		return errors.New("subscription lifetime quota underflow")
+	}
+	lifetimeUsed := max(sub.AmountUsedTotal, sub.AmountUsed)
+	if delta > 0 && lifetimeUsed > math.MaxInt64-delta {
+		return errors.New("subscription lifetime quota overflow")
+	}
+	if delta < 0 && (lifetimeUsed < -delta || lifetimeUsed+delta < sub.AmountUsed) {
+		return errors.New("subscription lifetime quota underflow")
+	}
+	sub.AmountUsedTotal = lifetimeUsed + delta
+	return tx.Model(sub).UpdateColumns(map[string]any{
+		"amount_used_total": sub.AmountUsedTotal,
+		"updated_at":        common.GetTimestamp(),
+	}).Error
+}
+
+func reconcileSubscriptionConsumptionTx(tx *gorm.DB, record *SubscriptionPreConsumeRecord, sub *UserSubscription, previous, actual int64) error {
+	if record.QuotaResetVersion == sub.QuotaResetVersion {
+		if err := applySubscriptionConsumptionTx(tx, sub, actual-previous); err != nil {
+			return err
+		}
+	} else {
+		delta := actual - previous
+		if record.AmountUsedTotalApplied == 0 {
+			// Legacy reservations from earlier cycles were lost when the old
+			// amount_used counter reset, so add their finalized usage once.
+			delta = actual
+		}
+		if err := applySubscriptionLifetimeConsumptionTx(tx, sub, delta); err != nil {
+			return err
+		}
+	}
+	record.AmountUsedTotalApplied = 1
+	return nil
+}
+
 func applySubscriptionConsumptionTx(tx *gorm.DB, sub *UserSubscription, delta int64) error {
+	if sub == nil {
+		return errors.New("subscription is nil")
+	}
+	if sub.AmountUsed < 0 || sub.AmountUsedTotal < 0 {
+		return errors.New("invalid subscription quota state")
+	}
 	if delta > 0 && sub.AmountUsed > math.MaxInt64-delta {
 		return errors.New("subscription quota overflow")
+	}
+	if delta == math.MinInt64 {
+		return errors.New("subscription quota underflow")
 	}
 	if delta < 0 && sub.AmountUsed < -delta {
 		return errors.New("subscription quota underflow")
@@ -2221,10 +2313,19 @@ func applySubscriptionConsumptionTx(tx *gorm.DB, sub *UserSubscription, delta in
 	if delta == 0 {
 		return nil
 	}
+	lifetimeUsed := max(sub.AmountUsedTotal, sub.AmountUsed)
+	if delta > 0 && lifetimeUsed > math.MaxInt64-delta {
+		return errors.New("subscription quota overflow")
+	}
+	if delta < 0 && lifetimeUsed < -delta {
+		return errors.New("subscription quota underflow")
+	}
 	sub.AmountUsed += delta
+	sub.AmountUsedTotal = lifetimeUsed + delta
 	return tx.Model(sub).Updates(map[string]any{
-		"amount_used": sub.AmountUsed,
-		"updated_at":  common.GetTimestamp(),
+		"amount_used":       sub.AmountUsed,
+		"amount_used_total": sub.AmountUsedTotal,
+		"updated_at":        common.GetTimestamp(),
 	}).Error
 }
 
@@ -2249,6 +2350,7 @@ func ReserveSubscriptionPreConsume(requestID string, delta int64) error {
 			return err
 		}
 		record.PreConsumed += delta
+		record.AmountUsedTotalApplied = 1
 		return tx.Save(record).Error
 	})
 }
@@ -2277,10 +2379,8 @@ func settleSubscriptionPreConsume(db *gorm.DB, requestID string, actual int64) e
 		default:
 			return errors.New("subscription consumption cannot be settled")
 		}
-		if record.QuotaResetVersion == sub.QuotaResetVersion {
-			if err := applySubscriptionConsumptionTx(tx, sub, actual-previous); err != nil {
-				return err
-			}
+		if err := reconcileSubscriptionConsumptionTx(tx, record, sub, previous, actual); err != nil {
+			return err
 		}
 		record.Status = "settled"
 		record.SettledAmount = actual
@@ -2316,10 +2416,8 @@ func adjustTaskSubscriptionPreConsume(db *gorm.DB, requestID string, previousTas
 		default:
 			return errors.New("subscription task consumption cannot be adjusted")
 		}
-		if record.QuotaResetVersion == sub.QuotaResetVersion {
-			if err := applySubscriptionConsumptionTx(tx, sub, actual-previous); err != nil {
-				return err
-			}
+		if err := reconcileSubscriptionConsumptionTx(tx, record, sub, previous, actual); err != nil {
+			return err
 		}
 		record.Status = "task_settled"
 		record.SettledAmount = actual
@@ -2342,6 +2440,10 @@ func refundSubscriptionReservation(tx *gorm.DB, record *SubscriptionPreConsumeRe
 	}
 	if record.QuotaResetVersion == sub.QuotaResetVersion {
 		if err := applySubscriptionConsumptionTx(tx, sub, -record.PreConsumed); err != nil {
+			return err
+		}
+	} else if record.AmountUsedTotalApplied > 0 {
+		if err := applySubscriptionLifetimeConsumptionTx(tx, sub, -record.PreConsumed); err != nil {
 			return err
 		}
 	}
@@ -2471,6 +2573,111 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 	return postConsumeUserSubscriptionDeltaTx(DB, userSubscriptionId, delta)
 }
 
+// PostConsumeUserSubscriptionDeltaForCycle applies an asynchronous task
+// adjustment to its original quota cycle. If the subscription has since reset,
+// only the lifetime counter changes because the task did not use the new cycle.
+func PostConsumeUserSubscriptionDeltaForCycle(userSubscriptionId int, delta, quotaResetVersion int64) error {
+	if userSubscriptionId <= 0 {
+		return errors.New("invalid userSubscriptionId")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var sub UserSubscription
+		if err := lockForUpdate(tx).Select("id", "amount_total", "amount_used", "amount_used_total", "quota_reset_version").
+			Where("id = ?", userSubscriptionId).First(&sub).Error; err != nil {
+			return err
+		}
+		if sub.AmountUsed < 0 || sub.AmountUsedTotal < 0 {
+			return errors.New("invalid subscription quota state")
+		}
+		if sub.QuotaResetVersion != quotaResetVersion {
+			return applySubscriptionLifetimeDeltaClampedTx(tx, &sub, delta)
+		}
+		return applySubscriptionCurrentCycleDeltaTx(tx, &sub, delta)
+	})
+}
+
+func applySubscriptionLifetimeDeltaClampedTx(tx *gorm.DB, sub *UserSubscription, delta int64) error {
+	if delta == 0 {
+		return nil
+	}
+	lifetimeUsed := max(sub.AmountUsedTotal, sub.AmountUsed)
+	newLifetimeUsed := int64(0)
+	if delta != math.MinInt64 {
+		if delta > 0 && lifetimeUsed > math.MaxInt64-delta {
+			return errors.New("subscription lifetime quota overflow")
+		}
+		newLifetimeUsed = max(lifetimeUsed+delta, 0)
+	}
+	if newLifetimeUsed == sub.AmountUsedTotal {
+		return nil
+	}
+	return tx.Model(&UserSubscription{}).Where("id = ?", sub.Id).UpdateColumns(map[string]any{
+		"amount_used_total": newLifetimeUsed,
+		"updated_at":        common.GetTimestamp(),
+	}).Error
+}
+
+func applySubscriptionCurrentCycleDeltaTx(tx *gorm.DB, sub *UserSubscription, delta int64) error {
+	if delta == 0 {
+		return nil
+	}
+	if delta > 0 && sub.AmountUsed > math.MaxInt64-delta {
+		return errors.New("subscription used amount overflow")
+	}
+	lifetimeUsed := max(sub.AmountUsedTotal, sub.AmountUsed)
+	if delta > 0 && lifetimeUsed > math.MaxInt64-delta {
+		return errors.New("subscription used amount overflow")
+	}
+	newUsed := int64(0)
+	newLifetimeUsed := int64(0)
+	if delta != math.MinInt64 {
+		newUsed = max(sub.AmountUsed+delta, 0)
+		newLifetimeUsed = max(lifetimeUsed+delta, 0)
+	}
+	if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
+		return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
+	}
+	if newUsed == sub.AmountUsed && newLifetimeUsed == sub.AmountUsedTotal {
+		return nil
+	}
+	return tx.Model(&UserSubscription{}).Where("id = ?", sub.Id).UpdateColumns(map[string]any{
+		"amount_used":       newUsed,
+		"amount_used_total": newLifetimeUsed,
+		"updated_at":        common.GetTimestamp(),
+	}).Error
+}
+
+// subscriptionLifetimeAfterDeltaExpr keeps the lifetime counter based on
+// the pre-update current-cycle amount. MySQL evaluates assignments in a
+// multi-column UPDATE from left to right, so amount_used_total must reconstruct
+// the old amount_used after amount_used has already been updated. SQLite and
+// PostgreSQL evaluate both expressions from the old row, so they use the
+// ordinary column reference.
+func subscriptionLifetimeAfterDeltaExpr(delta int64) clause.Expr {
+	if delta == math.MinInt64 {
+		return gorm.Expr("?", int64(0))
+	}
+	oldUsedSQL := "amount_used"
+	oldUsedVars := []any(nil)
+	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+		oldUsedSQL = "amount_used - ?"
+		oldUsedVars = []any{delta}
+	}
+	maxUsedSQL := "CASE WHEN amount_used_total < " + oldUsedSQL + " THEN " + oldUsedSQL + " ELSE amount_used_total END"
+	maxUsedVars := make([]any, 0, len(oldUsedVars)*2)
+	maxUsedVars = append(maxUsedVars, oldUsedVars...)
+	maxUsedVars = append(maxUsedVars, oldUsedVars...)
+	if delta >= 0 {
+		return gorm.Expr(maxUsedSQL+" + ?", append(maxUsedVars, delta)...)
+	}
+	vars := make([]any, 0, len(maxUsedVars)*2+2)
+	vars = append(vars, maxUsedVars...)
+	vars = append(vars, -delta)
+	vars = append(vars, maxUsedVars...)
+	vars = append(vars, delta)
+	return gorm.Expr("CASE WHEN "+maxUsedSQL+" < ? THEN 0 ELSE "+maxUsedSQL+" + ? END", vars...)
+}
+
 func postConsumeUserSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId int, delta int64) error {
 	// A conditional UPDATE takes the row lock and checks the current quota in
 	// one statement. Concurrent nodes cannot overwrite a stale read or overdraw
@@ -2478,21 +2685,27 @@ func postConsumeUserSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId int, del
 	query := tx.Session(&gorm.Session{SkipDefaultTransaction: true}).Model(&UserSubscription{}).
 		Where("id = ?", userSubscriptionId)
 	var amountUsed any
+	var amountUsedTotal any
 	if delta > 0 {
 		query = query.Where("amount_used <= ?", int64(math.MaxInt64)-delta).
+			Where("amount_used >= 0 AND amount_used_total >= 0 AND CASE WHEN amount_used_total < amount_used THEN amount_used ELSE amount_used_total END <= ?", int64(math.MaxInt64)-delta).
 			Where("amount_used <= CASE WHEN amount_total > 0 THEN amount_total - ? ELSE ? END", delta, int64(math.MaxInt64)-delta)
 		amountUsed = gorm.Expr("amount_used + ?", delta)
+		amountUsedTotal = subscriptionLifetimeAfterDeltaExpr(delta)
 	} else if delta == math.MinInt64 {
 		// Every valid nonnegative balance is smaller than this refund; avoid
 		// negating MinInt64 while preserving the existing clamp-to-zero rule.
 		amountUsed = int64(0)
+		amountUsedTotal = int64(0)
 	} else {
 		amountUsed = gorm.Expr("CASE WHEN amount_used < ? THEN 0 ELSE amount_used + ? END", -delta, delta)
+		amountUsedTotal = subscriptionLifetimeAfterDeltaExpr(delta)
 		query = query.Where("amount_total <= 0 OR CASE WHEN amount_used < ? THEN 0 ELSE amount_used + ? END <= amount_total", -delta, delta)
 	}
 	result := query.UpdateColumns(map[string]any{
-		"amount_used": amountUsed,
-		"updated_at":  common.GetTimestamp(),
+		"amount_used":       amountUsed,
+		"amount_used_total": amountUsedTotal,
+		"updated_at":        common.GetTimestamp(),
 	})
 	if result.Error != nil {
 		return result.Error
@@ -2506,24 +2719,41 @@ func postConsumeUserSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId int, del
 	// unapplied refund. Preserve a caller's outer transaction via a savepoint.
 	return tx.Transaction(func(locked *gorm.DB) error {
 		var sub UserSubscription
-		if err := lockForUpdate(locked).Select("id", "amount_total", "amount_used").
+		if err := lockForUpdate(locked).Select("id", "amount_total", "amount_used", "amount_used_total").
 			Where("id = ?", userSubscriptionId).First(&sub).Error; err != nil {
 			return err
+		}
+		if sub.AmountUsed < 0 || sub.AmountUsedTotal < 0 {
+			return errors.New("invalid subscription quota state")
 		}
 		if delta > 0 && sub.AmountUsed > math.MaxInt64-delta {
 			return errors.New("subscription used amount overflow")
 		}
+		lifetimeUsed := max(sub.AmountUsedTotal, sub.AmountUsed)
 		newUsed := int64(0)
+		newLifetimeUsed := int64(0)
 		if delta != math.MinInt64 {
 			newUsed = max(sub.AmountUsed+delta, 0)
+			if delta > 0 {
+				if lifetimeUsed > math.MaxInt64-delta {
+					return errors.New("subscription used amount overflow")
+				}
+				newLifetimeUsed = lifetimeUsed + delta
+			} else {
+				newLifetimeUsed = max(lifetimeUsed+delta, 0)
+			}
 		}
 		if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
 			return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
 		}
-		if newUsed == sub.AmountUsed {
+		if newUsed == sub.AmountUsed && newLifetimeUsed == sub.AmountUsedTotal {
 			return nil
 		}
 		return locked.Model(&UserSubscription{}).Where("id = ?", userSubscriptionId).
-			UpdateColumns(map[string]any{"amount_used": newUsed, "updated_at": common.GetTimestamp()}).Error
+			UpdateColumns(map[string]any{
+				"amount_used":       newUsed,
+				"amount_used_total": newLifetimeUsed,
+				"updated_at":        common.GetTimestamp(),
+			}).Error
 	})
 }

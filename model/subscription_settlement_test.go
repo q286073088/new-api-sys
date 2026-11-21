@@ -312,6 +312,43 @@ func TestSubscriptionRequestLifecycleDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestSubscriptionUsageCounterMigrationDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupReferralDatabase(t, dialect, false)
+			plan := SubscriptionPlan{Title: "Usage migration", AllowedGroups: SubscriptionAllowedGroups{"vip"}}
+			require.NoError(t, DB.Create(&plan).Error)
+			sub := UserSubscription{
+				UserId: 9503, PlanId: plan.Id, AmountTotal: 100, AmountUsed: 30,
+				QuotaResetVersion: 2, Status: "active", EndTime: GetDBTimestamp() + 86400,
+			}
+			require.NoError(t, DB.Create(&sub).Error)
+			records := []SubscriptionPreConsumeRecord{
+				{RequestId: "usage-current-cycle", UserId: sub.UserId, UserSubscriptionId: sub.Id, PreConsumed: 30, QuotaResetVersion: 2, Status: "consumed", LifecycleVersion: 1},
+				{RequestId: "usage-legacy-cycle", UserId: sub.UserId, UserSubscriptionId: sub.Id, PreConsumed: 10, QuotaResetVersion: 1, Status: "consumed", LifecycleVersion: 1},
+			}
+			require.NoError(t, DB.Create(&records).Error)
+
+			require.NoError(t, migrateSubscriptionUsageCounters(DB))
+			var current, legacy SubscriptionPreConsumeRecord
+			require.NoError(t, DB.Where("request_id = ?", "usage-current-cycle").First(&current).Error)
+			require.NoError(t, DB.Where("request_id = ?", "usage-legacy-cycle").First(&legacy).Error)
+			assert.EqualValues(t, 1, current.AmountUsedTotalApplied)
+			assert.Zero(t, legacy.AmountUsedTotalApplied)
+
+			require.NoError(t, SettleSubscriptionPreConsume("usage-legacy-cycle", 15))
+			var stored UserSubscription
+			require.NoError(t, DB.First(&stored, sub.Id).Error)
+			assert.EqualValues(t, 30, stored.AmountUsed)
+			assert.EqualValues(t, 45, stored.AmountUsedTotal)
+
+			require.NoError(t, migrateSubscriptionUsageCounters(DB))
+			require.NoError(t, DB.First(&stored, sub.Id).Error)
+			assert.EqualValues(t, 45, stored.AmountUsedTotal)
+		})
+	}
+}
+
 func TestSubscriptionCycleIsolationDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
@@ -342,8 +379,16 @@ func TestSubscriptionCycleIsolationDatabaseMatrix(t *testing.T) {
 			require.NoError(t, AdjustTaskSubscriptionPreConsume("old-task", 10, 0))
 			require.NoError(t, DB.First(&sub, sub.Id).Error)
 			assert.EqualValues(t, 40, sub.AmountUsed)
+			assert.EqualValues(t, 130, sub.AmountUsedTotal)
 			require.NoError(t, DB.Transaction(func(tx *gorm.DB) error { return maybeResetUserSubscriptionWithPlanTx(tx, &sub, &plan, now+86400) }))
 			assert.Equal(t, before.QuotaResetVersion+3, sub.QuotaResetVersion)
+			require.NoError(t, DB.First(&sub, sub.Id).Error)
+			assert.Zero(t, sub.AmountUsed)
+			assert.EqualValues(t, 130, sub.AmountUsedTotal)
+			require.NoError(t, PostConsumeUserSubscriptionDeltaForCycle(sub.Id, -10, before.QuotaResetVersion))
+			require.NoError(t, DB.First(&sub, sub.Id).Error)
+			assert.Zero(t, sub.AmountUsed, "late task correction must not change the new cycle")
+			assert.EqualValues(t, 120, sub.AmountUsedTotal, "late task correction must update lifetime usage")
 			require.NoError(t, DB.Transaction(func(tx *gorm.DB) error { return maybeResetUserSubscriptionWithPlanTx(tx, &sub, &plan, now+86400) }))
 			assert.Equal(t, before.QuotaResetVersion+3, sub.QuotaResetVersion)
 		})
@@ -426,6 +471,7 @@ func TestSubscriptionLedgerUpgradeDatabaseMatrix(t *testing.T) {
 				require.NoError(t, DB.First(&migrated, 1).Error)
 				assert.Equal(t, "vip", migrated.UpgradeGroup)
 				assert.True(t, migrated.AllowWalletOverflow)
+				assert.EqualValues(t, 40, migrated.AmountUsedTotal)
 				var migratedRecord SubscriptionPreConsumeRecord
 				require.NoError(t, DB.Where("request_id = ?", "legacy-refund").First(&migratedRecord).Error)
 				assert.Equal(t, SubscriptionAllowedGroups{"vip"}, migratedRecord.AllowedGroups)

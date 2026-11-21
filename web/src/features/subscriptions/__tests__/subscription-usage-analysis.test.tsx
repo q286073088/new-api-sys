@@ -38,6 +38,7 @@ const activeUser: SubscriptionUserUsage = {
   subscription_count: 2,
   user_count: 1,
   amount_used: 900,
+  total_amount_used: 2400,
   limited_amount_total: 1000,
   limited_amount_used: 900,
   limited_amount_remaining: 100,
@@ -54,6 +55,7 @@ function usageResponse(
       subscription_count: 12,
       user_count: 4,
       amount_used: 900,
+      total_amount_used: 9100,
       limited_amount_total: 1000,
       limited_amount_used: 800,
       limited_amount_remaining: 200,
@@ -66,6 +68,7 @@ function usageResponse(
         subscription_count: 8,
         user_count: 3,
         amount_used: 800,
+        total_amount_used: 7300,
         limited_amount_total: 1000,
         limited_amount_used: 800,
         limited_amount_remaining: 200,
@@ -83,7 +86,9 @@ function subscriptionRecord(
   id: number,
   planId: number,
   status: string,
-  endTime: number
+  endTime: number,
+  amountUsed: number,
+  amountUsedTotal: number
 ): UserSubscriptionRecord {
   return {
     subscription: {
@@ -94,7 +99,8 @@ function subscriptionRecord(
       start_time: endTime - 86400,
       end_time: endTime,
       amount_total: 1000,
-      amount_used: 250,
+      amount_used: amountUsed,
+      amount_used_total: amountUsedTotal,
       next_reset_time: endTime - 3600,
     },
   }
@@ -106,7 +112,7 @@ afterEach(async () => {
 })
 
 describe('Subscription usage analysis', () => {
-  it('shows totals, applies user filters and pagination, and expands only current subscriptions', async () => {
+  it('shows totals, applies user filters and pagination, and expands current, expired, invalidated, and exhausted subscriptions', async () => {
     const requests: ApiRequestConfig[] = []
     vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
       if (String(url).endsWith('/api/subscription/admin/usage')) {
@@ -138,9 +144,10 @@ describe('Subscription usage analysis', () => {
           data: {
             success: true,
             data: [
-              subscriptionRecord(1, 1, 'active', now + 3600),
-              subscriptionRecord(2, 99, 'active', now - 1),
-              subscriptionRecord(3, 98, 'cancelled', now + 3600),
+              subscriptionRecord(1, 1, 'active', now + 3600, 250, 1250),
+              subscriptionRecord(2, 99, 'active', now + 3600, 1000, 4000),
+              subscriptionRecord(3, 98, 'expired', now - 1, 600, 1600),
+              subscriptionRecord(4, 97, 'cancelled', now + 3600, 500, 900),
             ],
           },
         } as never
@@ -160,9 +167,16 @@ describe('Subscription usage analysis', () => {
 
     await screen.findByText('alice')
     expect(screen.getByRole('heading', { name: 'Usage by plan' })).toBeVisible()
-    const totalUsed = screen.getAllByText('Total used')[0]
-    expect(totalUsed.parentElement).toHaveTextContent(formatQuota(900))
+    const currentPeriodUsed = screen.getAllByText('Latest period used')[0]
+    expect(currentPeriodUsed.parentElement).toHaveTextContent(formatQuota(900))
+    const allTimeUsed = screen.getAllByText('All-time used')[0]
+    expect(allTimeUsed.parentElement).toHaveTextContent(formatQuota(9100))
     expect(screen.getByText('Limited')).toBeVisible()
+    expect(
+      screen.getByText(
+        'Historical cycles reset before this feature was enabled are not included.'
+      )
+    ).toBeVisible()
 
     await user.click(
       screen.getByRole('button', { name: 'Expand subscriptions for alice' })
@@ -172,9 +186,25 @@ describe('Subscription usage analysis', () => {
     })
     const detailTable = within(details).getByRole('table')
     expect(within(detailTable).getByText('Next quota reset')).toBeVisible()
+    expect(within(detailTable).getByText('Latest period used')).toBeVisible()
+    expect(within(detailTable).getByText('All-time used')).toBeVisible()
     expect(within(detailTable).getByText(formatQuota(750))).toBeVisible()
-    expect(screen.queryByText('#99')).not.toBeInTheDocument()
-    expect(screen.queryByText('#98')).not.toBeInTheDocument()
+    expect(within(detailTable).getByText(formatQuota(1250))).toBeVisible()
+    expect(within(detailTable).getByText(formatQuota(4000))).toBeVisible()
+    expect(within(detailTable).getByText('Active')).toBeVisible()
+    expect(within(detailTable).getByText('Exhausted')).toBeVisible()
+    expect(within(detailTable).getByText('Expired')).toBeVisible()
+    expect(within(detailTable).getByText('Invalidated')).toBeVisible()
+    expect(within(detailTable).getByText('#99')).toBeVisible()
+    expect(within(detailTable).getByText('#98')).toBeVisible()
+    expect(within(detailTable).getByText('#97')).toBeVisible()
+    const exhaustedRow = within(detailTable)
+      .getAllByRole('row')
+      .find((row) => row.textContent?.includes('#99'))
+    expect(exhaustedRow).toBeDefined()
+    expect(
+      within(exhaustedRow as HTMLElement).getByText(formatQuota(0))
+    ).toBeVisible()
 
     await user.click(screen.getByRole('button', { name: 'Go to next page' }))
     await screen.findByText('bob')

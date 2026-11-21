@@ -7713,6 +7713,15 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム"
+    "Zoom": "ズーム",
+    "Current period used": "今期の使用量",
+    "All-time used": "累計使用量",
+    "Historical cycles reset before this feature was enabled are not included.": "この機能の有効化前にリセットされた過去の期間は累計に含まれません。",
+    "Latest period used": "直近期間の使用量",
+    "No subscriptions": "サブスクリプションはありません",
+    "Active limited quota total": "有効な有限枠の合計",
+    "Active limited quota used": "有効な有限枠の使用量",
+    "Active limited quota remaining": "有効な有限枠の残量",
+    "Active unlimited subscriptions": "有効な無制限サブスクリプション"
   }
 }

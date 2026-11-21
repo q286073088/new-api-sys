@@ -1450,7 +1450,7 @@ func TestSubscriptionGroupsBillingPreference(t *testing.T) {
 
 func TestSubscriptionBillingSessionAccounting(t *testing.T) {
 	require.NoError(t, model.DB.AutoMigrate(&model.SubscriptionPlan{}, &model.SubscriptionPreConsumeRecord{}))
-	for _, scenario := range []string{"completed over limit", "zero delta terminal", "reserve rollback", "refund extra once", "task final correction", "task correction after reset", "task finishes before submit settles", "task refunds before submit settles", "legacy task correction"} {
+	for _, scenario := range []string{"completed over limit", "zero delta terminal", "reserve rollback", "refund extra once", "task final correction", "task correction after reset", "unledgered task correction after reset", "task finishes before submit settles", "task refunds before submit settles", "legacy task correction"} {
 		t.Run(scenario, func(t *testing.T) {
 			truncate(t)
 			const userID = 8910
@@ -1518,7 +1518,12 @@ func TestSubscriptionBillingSessionAccounting(t *testing.T) {
 				task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestID: info.RequestId}
 				if scenario == "task correction after reset" {
 					require.NoError(t, model.DB.First(sub, sub.Id).Error)
-					require.NoError(t, model.DB.Model(sub).Updates(map[string]any{"quota_reset_version": sub.QuotaResetVersion + 1, "amount_used": 40}).Error)
+					currentCycleUsed := int64(40)
+					require.NoError(t, model.DB.Model(sub).Updates(map[string]any{
+						"quota_reset_version": sub.QuotaResetVersion + 1,
+						"amount_used":         currentCycleUsed,
+						"amount_used_total":   sub.AmountUsedTotal + currentCycleUsed,
+					}).Error)
 				}
 				require.NoError(t, taskAdjustFunding(task, 95))
 				require.NoError(t, taskAdjustFunding(task, 95), "repeating an absolute final charge must not double charge")
@@ -1530,6 +1535,25 @@ func TestSubscriptionBillingSessionAccounting(t *testing.T) {
 				if scenario == "task correction after reset" {
 					want = 40
 				}
+			case "unledgered task correction after reset":
+				task := model.InitTask(constant.TaskPlatformSuno, info)
+				require.NotNil(t, task.PrivateData.SubscriptionQuotaResetVersion)
+				task.Quota = 10
+				task.PrivateData.BillingSource = BillingSourceSubscription
+				task.PrivateData.SubscriptionId = sub.Id
+				require.NoError(t, model.DB.Create(task).Error)
+				var stored model.Task
+				require.NoError(t, model.DB.First(&stored, task.ID).Error)
+				require.NotNil(t, stored.PrivateData.SubscriptionQuotaResetVersion)
+				require.NoError(t, session.Settle(10))
+				require.NoError(t, model.DB.First(sub, sub.Id).Error)
+				require.NoError(t, model.DB.Model(sub).Updates(map[string]any{
+					"quota_reset_version": sub.QuotaResetVersion + 1,
+					"amount_used":         0,
+				}).Error)
+				require.NoError(t, model.PostConsumeUserSubscriptionDelta(sub.Id, 40))
+				require.NoError(t, taskAdjustFunding(&stored, -10))
+				want = 40
 			case "task finishes before submit settles", "task refunds before submit settles":
 				require.NoError(t, session.Reserve(30))
 				task := makeTask(userID, 0, 25, 0, BillingSourceSubscription, sub.Id)

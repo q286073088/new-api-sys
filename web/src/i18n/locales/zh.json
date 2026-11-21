@@ -7713,6 +7713,15 @@
     "Zhipu": "智谱",
     "Zhipu GLM": "智谱GLM",
     "Zhipu V4": "智谱 V4",
-    "Zoom": "缩放"
+    "Zoom": "缩放",
+    "Current period used": "当前周期已用",
+    "All-time used": "累计已用",
+    "Historical cycles reset before this feature was enabled are not included.": "此功能启用前已重置的历史周期不会计入累计用量。",
+    "Latest period used": "最近周期已用",
+    "No subscriptions": "暂无订阅",
+    "Active limited quota total": "有效有限额度总额",
+    "Active limited quota used": "有效有限额度已用",
+    "Active limited quota remaining": "有效有限额度剩余",
+    "Active unlimited subscriptions": "有效无限额度订阅"
   }
 }

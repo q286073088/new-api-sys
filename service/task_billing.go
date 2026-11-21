@@ -127,8 +127,16 @@ func taskAdjustFunding(task *model.Task, delta int) error {
 				return err
 			}
 		}
-		// Older tasks may have no request ledger. Preserve their existing
-		// adjustment path instead of making their refunds impossible.
+		// Older tasks may have no request ledger. New tasks still carry the
+		// reset version captured at submission so late settlement cannot change
+		// the current cycle after a reset.
+		if task.PrivateData.SubscriptionQuotaResetVersion != nil {
+			return model.PostConsumeUserSubscriptionDeltaForCycle(
+				task.PrivateData.SubscriptionId,
+				int64(delta),
+				*task.PrivateData.SubscriptionQuotaResetVersion,
+			)
+		}
 		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
 	}
 	if delta > 0 {

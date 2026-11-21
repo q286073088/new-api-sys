@@ -55,14 +55,15 @@ import type {
   AdminSubscriptionUsage,
   SubscriptionPlanUsage,
   SubscriptionUserUsage,
-  UserSubscriptionRecord,
 } from '../types'
+import { SubscriptionStatusBadge } from './subscription-status-badge'
 
 const EMPTY_USAGE: AdminSubscriptionUsage = {
   summary: {
     subscription_count: 0,
     user_count: 0,
     amount_used: 0,
+    total_amount_used: 0,
     limited_amount_total: 0,
     limited_amount_used: 0,
     limited_amount_remaining: 0,
@@ -73,16 +74,6 @@ const EMPTY_USAGE: AdminSubscriptionUsage = {
   total_users: 0,
   page: 1,
   page_size: 20,
-}
-
-function filterCurrentSubscriptions(
-  records: UserSubscriptionRecord[],
-  now: number
-): UserSubscriptionRecord[] {
-  return records.filter(
-    ({ subscription }) =>
-      subscription.status === 'active' && subscription.end_time > now
-  )
 }
 
 function formatQuotaAmount(value: number): string {
@@ -114,28 +105,33 @@ function usePlanUsageColumns(): ColumnDef<SubscriptionPlanUsage>[] {
       },
       {
         accessorKey: 'amount_used',
-        header: t('Total used'),
+        header: t('Latest period used'),
         cell: ({ row }) => formatQuotaAmount(row.original.amount_used),
       },
       {
+        accessorKey: 'total_amount_used',
+        header: t('All-time used'),
+        cell: ({ row }) => formatQuotaAmount(row.original.total_amount_used),
+      },
+      {
         accessorKey: 'limited_amount_total',
-        header: t('Limited quota total'),
+        header: t('Active limited quota total'),
         cell: ({ row }) => formatQuotaAmount(row.original.limited_amount_total),
       },
       {
         accessorKey: 'limited_amount_used',
-        header: t('Limited quota used'),
+        header: t('Active limited quota used'),
         cell: ({ row }) => formatQuotaAmount(row.original.limited_amount_used),
       },
       {
         accessorKey: 'limited_amount_remaining',
-        header: t('Limited quota remaining'),
+        header: t('Active limited quota remaining'),
         cell: ({ row }) =>
           formatQuotaAmount(row.original.limited_amount_remaining),
       },
       {
         accessorKey: 'unlimited_subscription_count',
-        header: t('Unlimited subscriptions'),
+        header: t('Active unlimited subscriptions'),
         cell: ({ row }) =>
           formatNumber(row.original.unlimited_subscription_count),
       },
@@ -202,28 +198,33 @@ function useUserUsageColumns(
       },
       {
         accessorKey: 'amount_used',
-        header: t('Total used'),
+        header: t('Latest period used'),
         cell: ({ row }) => formatQuotaAmount(row.original.amount_used),
       },
       {
+        accessorKey: 'total_amount_used',
+        header: t('All-time used'),
+        cell: ({ row }) => formatQuotaAmount(row.original.total_amount_used),
+      },
+      {
         accessorKey: 'limited_amount_total',
-        header: t('Limited quota total'),
+        header: t('Active limited quota total'),
         cell: ({ row }) => formatQuotaAmount(row.original.limited_amount_total),
       },
       {
         accessorKey: 'limited_amount_used',
-        header: t('Limited quota used'),
+        header: t('Active limited quota used'),
         cell: ({ row }) => formatQuotaAmount(row.original.limited_amount_used),
       },
       {
         accessorKey: 'limited_amount_remaining',
-        header: t('Limited quota remaining'),
+        header: t('Active limited quota remaining'),
         cell: ({ row }) =>
           formatQuotaAmount(row.original.limited_amount_remaining),
       },
       {
         accessorKey: 'unlimited_subscription_count',
-        header: t('Unlimited subscriptions'),
+        header: t('Active unlimited subscriptions'),
         cell: ({ row }) =>
           formatNumber(row.original.unlimited_subscription_count),
       },
@@ -244,10 +245,7 @@ function SubscriptionUsageDetails({
     queryKey: ['admin-user-subscriptions', userId],
     queryFn: async () => {
       const response = requireServerSuccess(await getUserSubscriptions(userId))
-      return filterCurrentSubscriptions(
-        response.data || [],
-        Math.floor(Date.now() / 1000)
-      )
+      return response.data || []
     },
     staleTime: 30_000,
   })
@@ -260,36 +258,49 @@ function SubscriptionUsageDetails({
   }
   if (query.data?.length === 0) {
     return (
-      <div className='text-muted-foreground py-3'>
-        {t('No active subscriptions')}
-      </div>
+      <div className='text-muted-foreground py-3'>{t('No subscriptions')}</div>
     )
   }
 
   return (
     <div role='region' aria-label={t('Subscription details')}>
-      <Table withContainer={false} className='min-w-[760px]'>
+      <Table withContainer={false} className='min-w-[1000px]'>
         <TableHeader>
           <TableRow>
             <TableHead>{t('Plan')}</TableHead>
+            <TableHead>{t('Status')}</TableHead>
             <TableHead>{t('Validity')}</TableHead>
             <TableHead>{t('Next quota reset')}</TableHead>
-            <TableHead>{t('Used')}</TableHead>
+            <TableHead>{t('Latest period used')}</TableHead>
+            <TableHead>{t('All-time used')}</TableHead>
             <TableHead>{t('Remaining')}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {query.data?.map(({ subscription }) => {
+            // eslint-disable-next-line react-hooks/purity
+            const isActive =
+              subscription.status === 'active' &&
+              subscription.end_time > Date.now() / 1000
             const unlimited = subscription.amount_total <= 0
             const remaining = Math.max(
               subscription.amount_total - subscription.amount_used,
               0
             )
+            let remainingDisplay = '—'
+            if (isActive) {
+              remainingDisplay = unlimited
+                ? t('Unlimited')
+                : formatQuotaAmount(remaining)
+            }
             return (
               <TableRow key={subscription.id}>
                 <TableCell className='font-medium'>
                   {planTitles.get(subscription.plan_id) ||
                     `#${subscription.plan_id}`}
+                </TableCell>
+                <TableCell>
+                  <SubscriptionStatusBadge subscription={subscription} />
                 </TableCell>
                 <TableCell>
                   <div>{formatTimestamp(subscription.start_time)}</div>
@@ -304,8 +315,11 @@ function SubscriptionUsageDetails({
                   {formatQuotaAmount(subscription.amount_used)}
                 </TableCell>
                 <TableCell>
-                  {unlimited ? t('Unlimited') : formatQuotaAmount(remaining)}
+                  {formatQuotaAmount(
+                    subscription.amount_used_total ?? subscription.amount_used
+                  )}
                 </TableCell>
+                <TableCell>{remainingDisplay}</TableCell>
               </TableRow>
             )
           })}
@@ -388,23 +402,24 @@ export function SubscriptionUsageAnalysis() {
   )
 
   const summaryItems = [
-    [t('Active subscriptions'), formatNumber(usage.summary.subscription_count)],
+    [t('Subscriptions'), formatNumber(usage.summary.subscription_count)],
     [t('Subscribed users'), formatNumber(usage.summary.user_count)],
-    [t('Total used'), formatQuotaAmount(usage.summary.amount_used)],
+    [t('Latest period used'), formatQuotaAmount(usage.summary.amount_used)],
+    [t('All-time used'), formatQuotaAmount(usage.summary.total_amount_used)],
     [
-      t('Limited quota total'),
+      t('Active limited quota total'),
       formatQuotaAmount(usage.summary.limited_amount_total),
     ],
     [
-      t('Limited quota used'),
+      t('Active limited quota used'),
       formatQuotaAmount(usage.summary.limited_amount_used),
     ],
     [
-      t('Limited quota remaining'),
+      t('Active limited quota remaining'),
       formatQuotaAmount(usage.summary.limited_amount_remaining),
     ],
     [
-      t('Unlimited subscriptions'),
+      t('Active unlimited subscriptions'),
       formatNumber(usage.summary.unlimited_subscription_count),
     ],
   ]
@@ -415,7 +430,7 @@ export function SubscriptionUsageAnalysis() {
 
   return (
     <div className='flex h-full min-h-0 flex-col gap-4'>
-      <dl className='grid shrink-0 grid-cols-2 gap-2 md:grid-cols-4 2xl:grid-cols-7'>
+      <dl className='grid shrink-0 grid-cols-2 gap-2 md:grid-cols-4 2xl:grid-cols-8'>
         {summaryItems.map(([label, value]) => (
           <div key={label} className='min-w-0 rounded-md border px-3 py-2'>
             <dt className='text-muted-foreground truncate text-xs'>{label}</dt>
@@ -425,13 +440,18 @@ export function SubscriptionUsageAnalysis() {
           </div>
         ))}
       </dl>
+      <p className='text-muted-foreground -mt-2 text-xs'>
+        {t(
+          'Historical cycles reset before this feature was enabled are not included.'
+        )}
+      </p>
 
       <section className='shrink-0 space-y-2'>
         <h2 className='text-sm font-medium'>{t('Usage by plan')}</h2>
         <DataTableView
           table={planTable}
           isLoading={query.isLoading}
-          emptyTitle={t('No active subscriptions')}
+          emptyTitle={t('No subscriptions')}
           tableContainerClassName='overflow-x-auto'
           tableClassName='min-w-[760px]'
         />

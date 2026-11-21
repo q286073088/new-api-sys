@@ -7713,6 +7713,15 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Current period used": "Đã dùng trong kỳ hiện tại",
+    "All-time used": "Tổng đã sử dụng",
+    "Historical cycles reset before this feature was enabled are not included.": "Các chu kỳ đã đặt lại trước khi bật tính năng này không được tính vào tổng.",
+    "Latest period used": "Đã dùng trong kỳ gần nhất",
+    "No subscriptions": "Không có gói đăng ký",
+    "Active limited quota total": "Tổng hạn mức giới hạn đang hoạt động",
+    "Active limited quota used": "Đã dùng hạn mức giới hạn đang hoạt động",
+    "Active limited quota remaining": "Hạn mức giới hạn còn lại đang hoạt động",
+    "Active unlimited subscriptions": "Gói đăng ký không giới hạn đang hoạt động"
   }
 }

@@ -67,6 +67,7 @@ export const userSubscriptionSchema = z.object({
   end_time: z.number(),
   amount_total: z.number(),
   amount_used: z.number(),
+  amount_used_total: z.number().optional(),
   next_reset_time: z.number().optional(),
 })
 
@@ -81,6 +82,7 @@ export interface SubscriptionUsageTotals {
   subscription_count: number
   user_count: number
   amount_used: number
+  total_amount_used: number
   limited_amount_total: number
   limited_amount_used: number
   limited_amount_remaining: number

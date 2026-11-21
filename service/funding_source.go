@@ -87,11 +87,12 @@ type SubscriptionFunding struct {
 	preConsumed    int64
 	prepared       *model.SubscriptionPreConsumePreparation
 	// 以下字段在 PreConsume 成功后填充，供 RelayInfo 同步使用
-	AmountTotal     int64
-	AmountUsedAfter int64
-	PlanId          int
-	PlanTitle       string
-	AllowedGroups   model.SubscriptionAllowedGroups
+	AmountTotal       int64
+	AmountUsedAfter   int64
+	QuotaResetVersion int64
+	PlanId            int
+	PlanTitle         string
+	AllowedGroups     model.SubscriptionAllowedGroups
 }
 
 func (s *SubscriptionFunding) Source() string { return BillingSourceSubscription }
@@ -114,6 +115,7 @@ func (s *SubscriptionFunding) PreConsume(_ int) error {
 	s.amount = res.PreConsumed
 	s.AmountTotal = res.AmountTotal
 	s.AmountUsedAfter = res.AmountUsedAfter
+	s.QuotaResetVersion = res.QuotaResetVersion
 	s.PlanId, s.PlanTitle = res.PlanId, res.PlanTitle
 	s.AllowedGroups = res.AllowedGroups
 	return nil

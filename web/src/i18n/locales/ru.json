@@ -7713,6 +7713,15 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Current period used": "Использовано за текущий период",
+    "All-time used": "Использовано за всё время",
+    "Historical cycles reset before this feature was enabled are not included.": "Циклы, сброшенные до включения этой функции, не учитываются.",
+    "Latest period used": "Использовано за последний период",
+    "No subscriptions": "Подписок нет",
+    "Active limited quota total": "Общий объем активной лимитированной квоты",
+    "Active limited quota used": "Использовано активной лимитированной квоты",
+    "Active limited quota remaining": "Остаток активной лимитированной квоты",
+    "Active unlimited subscriptions": "Активные подписки без лимита"
   }
 }
