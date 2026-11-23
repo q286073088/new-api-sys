@@ -256,7 +256,7 @@ export const meta = {
     en: "Relay Seedance 2.x video tasks with normalized typed bodies and token billing",
     zh: "转发 Seedance 2.x 视频任务，统一类型化请求体并按 Token 计费",
   },
-  version: "1.0.0",
+  version: "1.0.1",
   author: { name: "QuantumNous" },
   models: Object.keys(MODELS),
   fetchMode: "per_task",
