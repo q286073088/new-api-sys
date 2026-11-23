@@ -13,11 +13,16 @@ import (
 
 const (
 	PaymentProviderAlipayOfficial = "alipay_official"
+	PaymentProviderAlipayAIWeb    = "alipay_ai_web"
 	PaymentProviderWechatOfficial = "wechat_official"
 )
 
+func IsOfficialAlipayProvider(provider string) bool {
+	return provider == PaymentProviderAlipayOfficial || provider == PaymentProviderAlipayAIWeb
+}
+
 func IsOfficialPaymentProvider(provider string) bool {
-	return provider == PaymentProviderAlipayOfficial || provider == PaymentProviderWechatOfficial
+	return IsOfficialAlipayProvider(provider) || provider == PaymentProviderWechatOfficial
 }
 
 type OfficialPaymentConfigVersion struct {
@@ -185,7 +190,7 @@ func CompleteOfficialPayment(receipt OfficialPaymentReceipt, callerIP string) er
 		// Signed notifications identify that seller; signed queries omit it.
 		if !IsOfficialPaymentProvider(receipt.Provider) || order.Provider != receipt.Provider || order.ConfigVersion != receipt.ConfigVersion ||
 			order.AppID != receipt.AppID || (order.MerchantID != receipt.MerchantID &&
-			!(order.Provider == PaymentProviderAlipayOfficial && order.MerchantID == "")) || order.Currency != receipt.Currency ||
+			!(IsOfficialAlipayProvider(order.Provider) && order.MerchantID == "")) || order.Currency != receipt.Currency ||
 			order.TotalCents != receipt.TotalCents || receipt.PlatformTradeNo == "" || len(receipt.PlatformTradeNo) > 128 {
 			return errors.New("payment receipt does not match checkout")
 		}

@@ -430,7 +430,7 @@ func TestOfficialPaymentDatabaseMatrix(t *testing.T) {
 				require.NoError(t, migrateDB())
 				referralUsers(t)
 				plan := insertSubscriptionPlanForPaymentGuardTest(t, 51)
-				for _, provider := range []string{PaymentProviderAlipayOfficial, PaymentProviderWechatOfficial} {
+				for _, provider := range []string{PaymentProviderAlipayOfficial, PaymentProviderAlipayAIWeb, PaymentProviderWechatOfficial} {
 					cfg := setting.OfficialPaymentConfig{Provider: provider, Enabled: true, Desktop: true, AppID: "app", MerchantID: "merchant", PrivateKey: "original-secret"}
 					require.NoError(t, SaveOfficialPaymentConfig(cfg))
 					cfg, err := GetOfficialPaymentConfig(provider, 0)

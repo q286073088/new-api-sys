@@ -36,6 +36,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import {
   checkoutOfficialPayment,
   getOfficialOrder,
+  getOfficialPaymentName,
   OfficialPaymentCheckoutError,
   quoteOfficialPayment,
   type OfficialOrder,
@@ -206,11 +207,10 @@ export function OfficialPaymentDialog(props: Props) {
     }
     if (pending) checkout.mutate(pending)
   }
-  const name =
-    request?.provider === 'alipay_official' ||
-    current?.provider === 'alipay_official'
-      ? t('Official Alipay')
-      : t('Official WeChat Pay')
+  const name = getOfficialPaymentName(
+    request?.provider ?? current?.provider ?? 'wechat_official',
+    t
+  )
   if (blocked && request && !tradeNo) {
     return (
       <Dialog

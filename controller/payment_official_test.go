@@ -33,6 +33,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 	"github.com/smartwalle/alipay/v3"
@@ -189,7 +190,7 @@ func (f *officialGatewayFixture) respond(t *testing.T, r *http.Request) (*http.R
 func (f *officialGatewayFixture) notification(t *testing.T, wrongAmount, badSignature bool) *http.Request {
 	t.Helper()
 	path := fmt.Sprintf("/api/payments/official/%s/%d/notify", f.config.Provider, f.config.Version)
-	if f.config.Provider == model.PaymentProviderAlipayOfficial {
+	if model.IsOfficialAlipayProvider(f.config.Provider) {
 		money := fmt.Sprintf("%.2f", float64(f.order.TotalCents)/100)
 		if wrongAmount {
 			money = "0.01"
@@ -243,7 +244,7 @@ func (f *officialGatewayFixture) notification(t *testing.T, wrongAmount, badSign
 }
 
 func TestOfficialPaymentGatewayLifecycle(t *testing.T) {
-	for _, provider := range []string{model.PaymentProviderAlipayOfficial, model.PaymentProviderWechatOfficial} {
+	for _, provider := range []string{model.PaymentProviderAlipayOfficial, model.PaymentProviderAlipayAIWeb, model.PaymentProviderWechatOfficial} {
 		for _, scene := range []string{"desktop", "mobile"} {
 			for _, kind := range []string{"topup", "subscription"} {
 				t.Run(provider+"/"+scene+"/"+kind, func(t *testing.T) {
@@ -268,11 +269,11 @@ func TestOfficialPaymentGatewayLifecycle(t *testing.T) {
 					f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "127.0.0.1")
 					require.NoError(t, err)
 					assert.Len(t, f.order.TradeNo, 32)
-					if provider == model.PaymentProviderAlipayOfficial {
+					if model.IsOfficialAlipayProvider(provider) {
 						u, err := url.Parse(f.order.PaymentURL)
 						require.NoError(t, err)
 						method := "alipay.trade.page.pay"
-						if scene == "mobile" {
+						if scene == "mobile" && provider != model.PaymentProviderAlipayAIWeb {
 							method = "alipay.trade.wap.pay"
 						}
 						assert.Equal(t, method, u.Query().Get("method"))
@@ -310,8 +311,39 @@ func TestOfficialPaymentGatewayLifecycle(t *testing.T) {
 	}
 }
 
+func TestOfficialPaymentAIWebUsesPagePayAndQueryWithoutNotifyURL(t *testing.T) {
+	f := newOfficialGatewayFixture(t, model.PaymentProviderAlipayAIWeb)
+	previousCallback, previousAddress := operation_setting.CustomCallbackAddress, system_setting.ServerAddress
+	t.Cleanup(func() {
+		operation_setting.CustomCallbackAddress, system_setting.ServerAddress = previousCallback, previousAddress
+	})
+	operation_setting.CustomCallbackAddress = ""
+	system_setting.ServerAddress = "http://console.example"
+	require.NoError(t, service.SaveOfficialPaymentSettings(f.config))
+	var err error
+	f.config, err = model.GetOfficialPaymentConfig(model.PaymentProviderAlipayAIWeb, 0)
+	require.NoError(t, err)
+	request := service.OfficialPaymentRequest{Provider: f.config.Provider, Kind: "topup", Scene: "mobile", Amount: 10, RequestID: "ai-web-query-notify-001"}
+	quote, err := service.QuoteOfficialPayment(3, request)
+	require.NoError(t, err)
+	request.QuoteID = quote.QuoteID
+	f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "127.0.0.1")
+	require.NoError(t, err)
+	link, err := url.Parse(f.order.PaymentURL)
+	require.NoError(t, err)
+	assert.Equal(t, "alipay.trade.page.pay", link.Query().Get("method"))
+	assert.Empty(t, link.Query().Get("notify_url"))
+	var biz map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(link.Query().Get("biz_content"), &biz))
+	assert.Equal(t, "FAST_INSTANT_TRADE_PAY", biz["product_code"])
+	f.paid = true
+	result, err := service.SyncOfficialPayment(context.Background(), f.order, 3, "")
+	require.NoError(t, err)
+	assert.Equal(t, common.TopUpStatusSuccess, result.Status)
+}
+
 func TestOfficialPaymentQueryAndRetry(t *testing.T) {
-	for _, provider := range []string{model.PaymentProviderAlipayOfficial, model.PaymentProviderWechatOfficial} {
+	for _, provider := range []string{model.PaymentProviderAlipayOfficial, model.PaymentProviderAlipayAIWeb, model.PaymentProviderWechatOfficial} {
 		for _, outcome := range []string{"paid", "closed", "missing", "network_retry", "query_error", "close_error"} {
 			t.Run(provider+"/"+outcome, func(t *testing.T) {
 				f := newOfficialGatewayFixture(t, provider)
@@ -546,53 +578,55 @@ func TestOfficialPaymentAlipayCertificatesAndSandbox(t *testing.T) {
 }
 
 func TestOfficialPaymentAlipayDefaultSeller(t *testing.T) {
-	for _, scene := range []string{"desktop", "mobile"} {
-		for _, queryFirst := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/query_first_%t", scene, queryFirst), func(t *testing.T) {
-				f := newOfficialGatewayFixture(t, model.PaymentProviderAlipayOfficial)
-				f.config.MerchantID = "  "
-				require.NoError(t, service.SaveOfficialPaymentSettings(f.config))
-				var err error
-				f.config, err = model.GetOfficialPaymentConfig(f.config.Provider, 0)
-				require.NoError(t, err)
-				assert.Empty(t, f.config.MerchantID)
-				f.sellerID = "2088123456789012"
-				request := service.OfficialPaymentRequest{Provider: f.config.Provider, Kind: "topup", Scene: scene, Amount: 10, RequestID: "default-seller-test-1"}
-				quote, err := service.QuoteOfficialPayment(3, request)
-				require.NoError(t, err)
-				request.QuoteID = quote.QuoteID
-				f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "")
-				require.NoError(t, err)
-				link, err := url.Parse(f.order.PaymentURL)
-				require.NoError(t, err)
-				var biz map[string]any
-				require.NoError(t, common.UnmarshalJsonStr(link.Query().Get("biz_content"), &biz))
-				assert.NotContains(t, biz, "seller_id")
-				// Later settings do not change the account selected by this checkout.
-				updated := f.config
-				updated.MerchantID, updated.Enabled = "other-seller", false
-				require.NoError(t, service.SaveOfficialPaymentSettings(updated))
-				require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, true), ""))
-				require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, true, false), ""))
-				app := f.config.AppID
-				f.config.AppID = "other-app"
-				require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, false), ""))
-				f.config.AppID = app
-				f.paid = true
-				if queryFirst {
-					_, err = service.SyncOfficialPayment(context.Background(), f.order, 3, "")
+	for _, provider := range []string{model.PaymentProviderAlipayOfficial, model.PaymentProviderAlipayAIWeb} {
+		for _, scene := range []string{"desktop", "mobile"} {
+			for _, queryFirst := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/query_first_%t", provider, scene, queryFirst), func(t *testing.T) {
+					f := newOfficialGatewayFixture(t, provider)
+					f.config.MerchantID = "  "
+					require.NoError(t, service.SaveOfficialPaymentSettings(f.config))
+					var err error
+					f.config, err = model.GetOfficialPaymentConfig(f.config.Provider, 0)
 					require.NoError(t, err)
-				}
-				for range 2 {
-					require.NoError(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, false), ""))
-				}
-				result, err := service.SyncOfficialPayment(context.Background(), f.order, 3, "")
-				require.NoError(t, err)
-				assert.Equal(t, common.TopUpStatusSuccess, result.Status)
-				var buyer model.User
-				require.NoError(t, model.DB.First(&buyer, 3).Error)
-				assert.Equal(t, 10000, buyer.Quota)
-			})
+					assert.Empty(t, f.config.MerchantID)
+					f.sellerID = "2088123456789012"
+					request := service.OfficialPaymentRequest{Provider: f.config.Provider, Kind: "topup", Scene: scene, Amount: 10, RequestID: "default-seller-test-1"}
+					quote, err := service.QuoteOfficialPayment(3, request)
+					require.NoError(t, err)
+					request.QuoteID = quote.QuoteID
+					f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "")
+					require.NoError(t, err)
+					link, err := url.Parse(f.order.PaymentURL)
+					require.NoError(t, err)
+					var biz map[string]any
+					require.NoError(t, common.UnmarshalJsonStr(link.Query().Get("biz_content"), &biz))
+					assert.NotContains(t, biz, "seller_id")
+					// Later settings do not change the account selected by this checkout.
+					updated := f.config
+					updated.MerchantID, updated.Enabled = "other-seller", false
+					require.NoError(t, service.SaveOfficialPaymentSettings(updated))
+					require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, true), ""))
+					require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, true, false), ""))
+					app := f.config.AppID
+					f.config.AppID = "other-app"
+					require.Error(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, false), ""))
+					f.config.AppID = app
+					f.paid = true
+					if queryFirst {
+						_, err = service.SyncOfficialPayment(context.Background(), f.order, 3, "")
+						require.NoError(t, err)
+					}
+					for range 2 {
+						require.NoError(t, service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, false), ""))
+					}
+					result, err := service.SyncOfficialPayment(context.Background(), f.order, 3, "")
+					require.NoError(t, err)
+					assert.Equal(t, common.TopUpStatusSuccess, result.Status)
+					var buyer model.User
+					require.NoError(t, model.DB.First(&buyer, 3).Error)
+					assert.Equal(t, 10000, buyer.Quota)
+				})
+			}
 		}
 	}
 	t.Run("explicit seller remains enforced", func(t *testing.T) {
@@ -795,7 +829,7 @@ func TestOfficialWechatH5RetryRefreshesLinkUnlessPaid(t *testing.T) {
 // Both verified notification and signed query paths must distinguish a checkout
 // total from customer cash, including absent or fully discounted payer amounts.
 func TestAgentOfficialPaymentUsesVerifiedCustomerCash(t *testing.T) {
-	for _, provider := range []string{model.PaymentProviderWechatOfficial, model.PaymentProviderAlipayOfficial} {
+	for _, provider := range []string{model.PaymentProviderWechatOfficial, model.PaymentProviderAlipayOfficial, model.PaymentProviderAlipayAIWeb} {
 		for _, completion := range []string{"notify", "query"} {
 			for _, cash := range []int64{8000, 0, -1} {
 				t.Run(fmt.Sprintf("%s/%s/cash_%d", provider, completion, cash), func(t *testing.T) {

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useState, useEffect, useCallback } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { handleServerError } from '@/lib/handle-server-error'
 
@@ -26,7 +27,10 @@ import {
   mergePresetAmounts,
   getMinTopupAmount,
 } from '../lib'
-import { availableOfficialMethods } from '../official-payment-api'
+import {
+  availableOfficialMethods,
+  getOfficialPaymentName,
+} from '../official-payment-api'
 import type {
   TopupInfo,
   PresetAmount,
@@ -167,6 +171,7 @@ function parseDiscountMap(data: unknown): Record<number, number> {
 }
 
 export function useTopupInfo() {
+  const { t } = useTranslation()
   const [topupInfo, setTopupInfo] = useState<TopupInfo | null>(null)
   const [presetAmounts, setPresetAmounts] = useState<PresetAmount[]>([])
   const [loading, setLoading] = useState(true)
@@ -207,10 +212,7 @@ export function useTopupInfo() {
       for (const method of officialMethods) {
         processedData.pay_methods.push({
           type: method.type,
-          name:
-            method.type === 'alipay_official'
-              ? 'Official Alipay'
-              : 'Official WeChat Pay',
+          name: getOfficialPaymentName(method.type, t),
           min_topup: processedData.min_topup,
         })
       }
@@ -232,7 +234,7 @@ export function useTopupInfo() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [t])
 
   useEffect(() => {
     let cancelled = false

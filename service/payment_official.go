@@ -247,9 +247,11 @@ func SaveOfficialPaymentSettings(cfg setting.OfficialPaymentConfig) error {
 		if cfg.AppID == "" || (cfg.Provider == model.PaymentProviderWechatOfficial && cfg.MerchantID == "") || len(cfg.AppID) > 64 || len(cfg.MerchantID) > 64 {
 			return errors.New("应用 ID 或商户号无效")
 		}
-		callback, err := url.Parse(GetCallbackAddress())
-		if err != nil || callback.Scheme != "https" || callback.Hostname() == "" || callback.User != nil || callback.RawQuery != "" || callback.Fragment != "" {
-			return errors.New("请先配置 HTTPS 公网回调地址")
+		if cfg.Provider != model.PaymentProviderAlipayAIWeb {
+			callback, err := url.Parse(GetCallbackAddress())
+			if err != nil || callback.Scheme != "https" || callback.Hostname() == "" || callback.User != nil || callback.RawQuery != "" || callback.Fragment != "" {
+				return errors.New("请先配置 HTTPS 公网回调地址")
+			}
 		}
 		if cfg.Provider == model.PaymentProviderWechatOfficial {
 			if cfg.Sandbox || len(cfg.APIv3Key) != 32 {

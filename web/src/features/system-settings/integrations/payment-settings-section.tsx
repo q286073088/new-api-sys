@@ -234,6 +234,7 @@ export function PaymentSettingsSection({
   const updateOption = useUpdateOption()
   // Keep both forms mounted so switching tabs preserves their unsaved values.
   const alipaySettings = useOfficialPaymentSettings('alipay_official')
+  const alipayAIWebSettings = useOfficialPaymentSettings('alipay_ai_web')
   const wechatSettings = useOfficialPaymentSettings('wechat_official')
   const initialFormValues = React.useMemo<PaymentFormValues>(
     () => ({
@@ -732,14 +733,22 @@ export function PaymentSettingsSection({
       waffoPancakeSelection.storeID !== waffoPancakeSavedBinding.storeID ||
       waffoPancakeSelection.productID !== waffoPancakeSavedBinding.productID
 
-    const officialChanges = [alipaySettings, wechatSettings].filter(
+    const officialChanges = [
+      alipaySettings,
+      alipayAIWebSettings,
+      wechatSettings,
+    ].filter(
       (settings) => settings.isDirty
     )
     for (const settings of officialChanges) {
       if (!(await settings.form.trigger())) {
-        setPaymentTab(
-          settings === alipaySettings ? 'alipay-official' : 'wechat-official'
-        )
+        let invalidTab = 'wechat-official'
+        if (settings === alipaySettings) {
+          invalidTab = 'alipay-official'
+        } else if (settings === alipayAIWebSettings) {
+          invalidTab = 'alipay-ai-web'
+        }
+        setPaymentTab(invalidTab)
         return
       }
     }
@@ -925,6 +934,7 @@ export function PaymentSettingsSection({
               updateOption.isPending ||
               isSubmitting ||
               alipaySettings.save.isPending ||
+              alipayAIWebSettings.save.isPending ||
               wechatSettings.save.isPending
             }
             saveLabel='Save all settings'
@@ -935,10 +945,13 @@ export function PaymentSettingsSection({
             className='min-w-0'
           >
             <div className='overflow-x-auto pb-1'>
-              <TabsList className='grid min-w-[64rem] grid-cols-8'>
+              <TabsList className='grid min-w-[72rem] grid-cols-9'>
                 <TabsTrigger value='general'>{t('General')}</TabsTrigger>
                 <TabsTrigger value='alipay-official'>
                   {t('Official Alipay')}
+                </TabsTrigger>
+                <TabsTrigger value='alipay-ai-web'>
+                  {t('Alipay AI Web Payment')}
                 </TabsTrigger>
                 <TabsTrigger value='wechat-official'>
                   {t('Official WeChat Pay')}
@@ -1204,6 +1217,15 @@ export function PaymentSettingsSection({
             >
               <OfficialPaymentSettings
                 settings={alipaySettings}
+                disabled={isSubmitting}
+              />
+            </TabsContent>
+            <TabsContent
+              value='alipay-ai-web'
+              className={paymentTabContentClassName}
+            >
+              <OfficialPaymentSettings
+                settings={alipayAIWebSettings}
                 disabled={isSubmitting}
               />
             </TabsContent>

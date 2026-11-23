@@ -22,7 +22,10 @@ import {
   requireServerSuccess,
 } from '@/lib/server-error-message'
 
-export type OfficialProvider = 'alipay_official' | 'wechat_official'
+export type OfficialProvider =
+  | 'alipay_official'
+  | 'alipay_ai_web'
+  | 'wechat_official'
 export interface OfficialMethod {
   type: OfficialProvider
   desktop: boolean
@@ -62,7 +65,20 @@ export class OfficialPaymentCheckoutError extends Error {
   }
 }
 export function isOfficialProvider(value: string): value is OfficialProvider {
-  return value === 'alipay_official' || value === 'wechat_official'
+  return (
+    value === 'alipay_official' ||
+    value === 'alipay_ai_web' ||
+    value === 'wechat_official'
+  )
+}
+export function getOfficialPaymentName(
+  provider: OfficialProvider,
+  t: (key: string) => string
+): string {
+  if (provider === 'alipay_ai_web') return t('Alipay AI Web Payment')
+  return provider === 'alipay_official'
+    ? t('Official Alipay')
+    : t('Official WeChat Pay')
 }
 export function officialPaymentScene(): 'desktop' | 'mobile' {
   return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)

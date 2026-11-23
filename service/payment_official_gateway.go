@@ -232,7 +232,7 @@ func (v *officialWechatVerifier) GetSerial(ctx context.Context) (string, error) 
 
 func validateOfficialClient(cfg setting.OfficialPaymentConfig) error {
 	cfg.Version = 0 // Saving validates local key material without a network request.
-	if cfg.Provider == model.PaymentProviderAlipayOfficial {
+	if model.IsOfficialAlipayProvider(cfg.Provider) {
 		key, err := ncrypto.DecodePrivateKey([]byte(cfg.PrivateKey)).PKCS1().RSAPrivateKey()
 		if err != nil {
 			key, err = ncrypto.DecodePrivateKey([]byte(cfg.PrivateKey)).PKCS8().RSAPrivateKey()
@@ -285,9 +285,16 @@ func validateOfficialClient(cfg setting.OfficialPaymentConfig) error {
 }
 
 func createOfficialPayment(ctx context.Context, cfg setting.OfficialPaymentConfig, order *model.OfficialPaymentOrder, clientIP string) (string, string, error) {
-	notifyURL := fmt.Sprintf("%s/api/payments/official/%s/%d/notify", strings.TrimRight(GetCallbackAddress(), "/"), order.Provider, order.ConfigVersion)
+	callbackAddress := strings.TrimRight(GetCallbackAddress(), "/")
+	callback, callbackErr := url.Parse(callbackAddress)
+	notifyURL := ""
+	if callbackErr == nil && callback.Scheme == "https" && callback.Hostname() != "" && callback.User == nil && callback.RawQuery == "" && callback.Fragment == "" {
+		notifyURL = fmt.Sprintf("%s/api/payments/official/%s/%d/notify", callbackAddress, order.Provider, order.ConfigVersion)
+	} else if order.Provider != model.PaymentProviderAlipayAIWeb {
+		return "", "", errors.New("invalid official payment notification URL")
+	}
 	returnURL := strings.TrimRight(system_setting.ServerAddress, "/") + "/wallet?official_order=" + url.QueryEscape(order.TradeNo)
-	if order.Provider == model.PaymentProviderAlipayOfficial {
+	if model.IsOfficialAlipayProvider(order.Provider) {
 		c, err := newOfficialAlipay(cfg)
 		if err != nil {
 			return "", "", err
@@ -296,12 +303,16 @@ func createOfficialPayment(ctx context.Context, cfg setting.OfficialPaymentConfi
 			TotalAmount: decimal.NewFromInt(order.TotalCents).Div(decimal.NewFromInt(100)).StringFixed(2), SellerId: cfg.MerchantID,
 			TimeExpire: time.Unix(order.ExpiresAt, 0).In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05")}
 		var link *url.URL
-		if order.Scene == "mobile" {
+		if order.Scene == "mobile" && order.Provider != model.PaymentProviderAlipayAIWeb {
 			trade.ProductCode = "QUICK_WAP_WAY"
 			link, err = c.TradeWapPay(alipay.TradeWapPay{Trade: trade, TimeExpire: trade.TimeExpire, QuitURL: returnURL})
 		} else {
 			trade.ProductCode = "FAST_INSTANT_TRADE_PAY"
-			link, err = c.TradePagePay(alipay.TradePagePay{Trade: trade})
+			integrationType := ""
+			if order.Provider == model.PaymentProviderAlipayAIWeb {
+				integrationType = "PCWEB"
+			}
+			link, err = c.TradePagePay(alipay.TradePagePay{Trade: trade, IntegrationType: integrationType})
 		}
 		if err != nil {
 			return "", "", err
@@ -385,7 +396,7 @@ func HandleOfficialPaymentNotify(ctx context.Context, provider string, version i
 	if err != nil {
 		return err
 	}
-	if provider == model.PaymentProviderAlipayOfficial {
+	if model.IsOfficialAlipayProvider(provider) {
 		if err = request.ParseForm(); err != nil {
 			return err
 		}
@@ -467,7 +478,7 @@ func SyncOfficialPayment(ctx context.Context, order *model.OfficialPaymentOrder,
 	if err != nil {
 		return nil, err
 	}
-	if order.Provider == model.PaymentProviderAlipayOfficial {
+	if model.IsOfficialAlipayProvider(order.Provider) {
 		c, err := newOfficialAlipay(cfg)
 		if err != nil {
 			return nil, err

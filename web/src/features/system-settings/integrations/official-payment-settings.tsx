@@ -66,6 +66,7 @@ export function OfficialPaymentSettings(props: {
   const { form, saved, save, isError } = props.settings
   const mode = form.watch('verification_mode')
   const isWechat = saved?.provider === 'wechat_official'
+  const isAlipayAIWeb = saved?.provider === 'alipay_ai_web'
   const fields: {
     name: TextField
     label: string
@@ -150,6 +151,13 @@ export function OfficialPaymentSettings(props: {
             'Use Save all settings or save this channel below. Existing orders keep their original merchant configuration.'
           )}
         </p>
+        {isAlipayAIWeb && (
+          <p className='text-muted-foreground text-sm'>
+            {t(
+              'Uses Alipay page payment for desktop and mobile web browsers.'
+            )}
+          </p>
+        )}
         <SettingsFormGrid>
           {(
             [

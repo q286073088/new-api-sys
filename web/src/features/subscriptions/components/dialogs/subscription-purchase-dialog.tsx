@@ -30,6 +30,7 @@ import { Separator } from '@/components/ui/separator'
 import { OfficialPaymentDialog } from '@/features/wallet/components/dialogs/official-payment-dialog'
 import {
   availableOfficialMethods,
+  getOfficialPaymentName,
   officialPaymentScene,
   type OfficialMethod,
   type OfficialPaymentRequest,
@@ -417,9 +418,7 @@ export function SubscriptionPurchaseDialog(props: Props) {
                     })
                   }
                 >
-                  {method.type === 'alipay_official'
-                    ? t('Official Alipay')
-                    : t('Official WeChat Pay')}
+                  {getOfficialPaymentName(method.type, t)}
                 </Button>
               ))}
               {hasEpay && (

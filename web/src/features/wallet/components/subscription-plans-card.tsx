@@ -82,6 +82,7 @@ function getEpayMethods(payMethods: PaymentMethod[] = []): PaymentMethod[] {
       m.type !== 'stripe' &&
       m.type !== 'creem' &&
       m.type !== 'alipay_official' &&
+      m.type !== 'alipay_ai_web' &&
       m.type !== 'wechat_official'
   )
 }

@@ -15,11 +15,11 @@ import (
 )
 
 func officialPaymentMethods() []gin.H {
-	methods := make([]gin.H, 0, 2)
+	methods := make([]gin.H, 0, 3)
 	if !operation_setting.IsPaymentComplianceConfirmed() {
 		return methods
 	}
-	for _, provider := range []string{model.PaymentProviderAlipayOfficial, model.PaymentProviderWechatOfficial} {
+	for _, provider := range []string{model.PaymentProviderAlipayOfficial, model.PaymentProviderAlipayAIWeb, model.PaymentProviderWechatOfficial} {
 		cfg, err := model.GetOfficialPaymentConfig(provider, 0)
 		if err != nil || !cfg.Enabled {
 			continue
@@ -30,8 +30,8 @@ func officialPaymentMethods() []gin.H {
 }
 
 func GetOfficialPaymentSettings(c *gin.Context) {
-	configs := make([]setting.OfficialPaymentConfig, 0, 2)
-	for _, provider := range []string{model.PaymentProviderAlipayOfficial, model.PaymentProviderWechatOfficial} {
+	configs := make([]setting.OfficialPaymentConfig, 0, 3)
+	for _, provider := range []string{model.PaymentProviderAlipayOfficial, model.PaymentProviderAlipayAIWeb, model.PaymentProviderWechatOfficial} {
 		cfg, err := model.GetOfficialPaymentConfig(provider, 0)
 		if err != nil {
 			common.ApiErrorMsg(c, "读取支付配置失败")
@@ -130,7 +130,7 @@ func OfficialPaymentNotify(c *gin.Context) {
 		c.String(http.StatusBadRequest, "fail")
 		return
 	}
-	if provider == model.PaymentProviderAlipayOfficial {
+	if model.IsOfficialAlipayProvider(provider) {
 		c.String(http.StatusOK, "success")
 		return
 	}

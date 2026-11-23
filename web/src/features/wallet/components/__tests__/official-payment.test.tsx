@@ -468,6 +468,7 @@ it('keeps official methods available and quotes directly when Epay is disabled',
         pay_methods: [{ type: 'alipay', name: 'Alipay' }],
         official_payments: [
           { type: 'alipay_official', desktop: true, mobile: false },
+          { type: 'alipay_ai_web', desktop: true, mobile: true },
           { type: 'wechat_official', desktop: true, mobile: true },
         ],
       },
@@ -483,7 +484,7 @@ it('keeps official methods available and quotes directly when Epay is disabled',
   await waitFor(() => expect(result.current.loading).toBe(false))
   expect(
     result.current.topupInfo?.pay_methods.map((method) => method.type)
-  ).toEqual(['alipay_official', 'wechat_official'])
+  ).toEqual(['alipay_official', 'alipay_ai_web', 'wechat_official'])
   expect(getMinTopupAmount(result.current.topupInfo)).toBe(5)
   const type = getDefaultPaymentType(result.current.topupInfo)
   expect(await requestPaymentAmount(10, type)).toBe(12.34)

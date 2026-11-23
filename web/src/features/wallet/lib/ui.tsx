@@ -99,6 +99,7 @@ export function getPaymentIcon(
 
   switch (paymentType) {
     case 'alipay_official':
+    case 'alipay_ai_web':
     case PAYMENT_TYPES.ALIPAY:
       return (
         <SiAlipay

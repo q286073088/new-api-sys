@@ -220,6 +220,16 @@ it.each([
     ],
   ],
   [
+    'alipay_ai_web',
+    'Alipay AI Web Payment',
+    [
+      'Enable official payment',
+      'Desktop payment',
+      'Mobile browser payment',
+      'Sandbox mode',
+    ],
+  ],
+  [
     'wechat_official',
     'Official WeChat Pay',
     ['Enable official payment', 'Desktop payment', 'Mobile browser payment'],
@@ -227,7 +237,11 @@ it.each([
 ])(
   'saves %s switches through the page Save all settings action',
   async (provider, tab, switches) => {
-    let savedConfigs = ['alipay_official', 'wechat_official'].map(
+    let savedConfigs = [
+      'alipay_official',
+      'alipay_ai_web',
+      'wechat_official',
+    ].map(
       (provider) => ({ ...config, provider, desktop: false, mobile: false })
     )
     vi.spyOn(api, 'get').mockImplementation(async () => ({
@@ -257,7 +271,8 @@ it.each([
           enabled: true,
           desktop: true,
           mobile: true,
-          sandbox: provider === 'alipay_official',
+          sandbox:
+            provider === 'alipay_official' || provider === 'alipay_ai_web',
         })
       )
     )
@@ -277,7 +292,11 @@ it.each([
 )
 
 it('preserves both channel drafts across tabs and retries only the failed channel', async () => {
-  let savedConfigs = ['alipay_official', 'wechat_official'].map((provider) => ({
+  let savedConfigs = [
+    'alipay_official',
+    'alipay_ai_web',
+    'wechat_official',
+  ].map((provider) => ({
     ...config,
     provider,
   }))

@@ -31,7 +31,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 
 const schema = z.object({
   version: z.number(),
-  provider: z.enum(['alipay_official', 'wechat_official']),
+  provider: z.enum(['alipay_official', 'alipay_ai_web', 'wechat_official']),
   enabled: z.boolean(),
   desktop: z.boolean(),
   mobile: z.boolean(),
