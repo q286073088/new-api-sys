@@ -370,20 +370,26 @@ export function listArtifacts(task) {
   return task.status === "SUCCESS" ? [{ key: "video", type: "video", mimeType: "video/mp4" }] : [];
 }
 
-// 出片地址：上游在完成响应里直接给出签名的视频 URL（metadata.url / url），
-// 它不带网关头也能取，所以按 credentialless GET 代理；只有取不到直链时才回落到
-// 上游的 /content 端点（该端点未被文档承诺）。
+// Provider responses may put an authenticated /v1/videos/.../content endpoint in
+// url. Rebuild that request against this channel and use its upstream task ID.
+function isUpstreamContentURL(url) {
+  return /^https?:\/\/[^/]+\/v1\/videos\/[^/?#]+\/content\/?(?:[?#].*)?$/i.test(trimmed(url));
+}
+
 export function buildContentRequest(ctx) {
   if (ctx.artifactKey !== "video") throw new Error("artifact_not_found");
   const direct = videoUrl(objectValue(ctx.data));
-  if (direct) return { url: direct, method: ctx.clientRequest.method, credentialless: true };
+  if (direct && !isUpstreamContentURL(direct)) {
+    return { url: direct, method: ctx.clientRequest.method, credentialless: true };
+  }
+  const upstreamTaskId = trimmed(ctx.upstreamTaskId);
+  if (!upstreamTaskId) throw new Error("artifact_gone");
   return {
-    url: apiRoot(ctx) + "/v1/videos/" + encodeURIComponent(ctx.upstreamTaskId) + "/content",
+    url: apiRoot(ctx) + "/v1/videos/" + encodeURIComponent(upstreamTaskId) + "/content",
     method: ctx.clientRequest.method,
     headers: { Authorization: "Bearer " + ctx.apiKey },
   };
 }
-
 export const protocols = {
   openai_video: {
     decodeRequest: function (ctx) {
