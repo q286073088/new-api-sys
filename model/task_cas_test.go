@@ -115,6 +115,34 @@ func insertTask(t *testing.T, task *Task) {
 	require.NoError(t, DB.Create(task).Error)
 }
 
+func TestUnfinishedTaskQueriesIncludeTasksAtFullProgressUntilTerminal(t *testing.T) {
+	truncateTables(t)
+
+	stuck := &Task{
+		TaskID:     "task_full_progress_in_progress",
+		Status:     TaskStatusInProgress,
+		Progress:   "100%",
+		SubmitTime: 1,
+	}
+	completed := &Task{
+		TaskID:     "task_full_progress_success",
+		Status:     TaskStatusSuccess,
+		Progress:   "100%",
+		SubmitTime: 1,
+	}
+	insertTask(t, stuck)
+	insertTask(t, completed)
+
+	allUnfinished := GetAllUnFinishSyncTasks(10)
+	require.Len(t, allUnfinished, 1)
+	assert.Equal(t, stuck.TaskID, allUnfinished[0].TaskID)
+
+	timedOut := GetTimedOutUnfinishedTasks(time.Now().Unix(), 10)
+	require.Len(t, timedOut, 1)
+	assert.Equal(t, stuck.TaskID, timedOut[0].TaskID)
+	assert.True(t, HasUnfinishedSyncTasks())
+}
+
 func TestGetTaskForProtocolObservationScopesOwnerAndPlatform(t *testing.T) {
 	truncateTables(t)
 	task := &Task{
