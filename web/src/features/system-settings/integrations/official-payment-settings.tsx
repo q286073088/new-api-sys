@@ -119,7 +119,9 @@ export function OfficialPaymentSettings(props: {
   } else {
     fields.push({
       name: 'public_key',
-      label: t('Payment platform public key'),
+      label: isWechat
+        ? t('Payment platform public key')
+        : t('Alipay public key'),
       multiline: true,
     })
     if (isWechat) {

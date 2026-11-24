@@ -230,6 +230,47 @@ func (v *officialWechatVerifier) GetSerial(ctx context.Context) (string, error) 
 	return v.verifiers[0].GetSerial(ctx)
 }
 
+// Key material is routinely copied from environment files or documentation.
+// Strip the wrapper pieces so a correct key is not rejected for paste artifacts.
+func normalizeOfficialKeyMaterial(value string) string {
+	value = strings.TrimSpace(strings.TrimPrefix(value, "\ufeff"))
+	for strings.HasPrefix(value, "#") {
+		_, rest, ok := strings.Cut(value, "\n")
+		if !ok {
+			return ""
+		}
+		value = strings.TrimSpace(rest)
+	}
+	value = trimOfficialKeyQuotes(value)
+	if name, rest, ok := strings.Cut(value, "="); ok && name != "" && len(name) <= 64 {
+		envName := true
+		for _, r := range name {
+			if (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' {
+				envName = false
+				break
+			}
+		}
+		if envName {
+			value = strings.TrimSpace(rest)
+		}
+	}
+	value = trimOfficialKeyQuotes(value)
+	if strings.HasPrefix(value, "-----BEGIN") {
+		return value
+	}
+	return strings.Join(strings.Fields(value), "")
+}
+
+func trimOfficialKeyQuotes(value string) string {
+	if len(value) < 2 {
+		return value
+	}
+	if (value[0] == '"' && value[len(value)-1] == '"') || (value[0] == '\'' && value[len(value)-1] == '\'') {
+		return strings.TrimSpace(value[1 : len(value)-1])
+	}
+	return value
+}
+
 func validateOfficialClient(cfg setting.OfficialPaymentConfig) error {
 	cfg.Version = 0 // Saving validates local key material without a network request.
 	if model.IsOfficialAlipayProvider(cfg.Provider) {
@@ -238,24 +279,33 @@ func validateOfficialClient(cfg setting.OfficialPaymentConfig) error {
 			key, err = ncrypto.DecodePrivateKey([]byte(cfg.PrivateKey)).PKCS8().RSAPrivateKey()
 		}
 		if err != nil || key.N.BitLen() < 2048 {
-			return errors.New("invalid Alipay private key")
+			return errors.New("应用私钥无效：请填写支付宝密钥工具生成的原始私钥，不能带变量名前缀、引号或说明文字")
 		}
-		if cfg.VerificationMode == "certificate" {
+		switch cfg.VerificationMode {
+		case "public_key":
+			publicKey, err := ncrypto.DecodePublicKey([]byte(cfg.PublicKey)).PKIX().RSAPublicKey()
+			if err != nil || publicKey.N.BitLen() < 2048 {
+				return errors.New("支付宝公钥无效：请填写开放平台应用详情中的支付宝公钥，不是应用公钥")
+			}
+			if publicKey.Equal(&key.PublicKey) {
+				return errors.New("支付宝公钥不能与应用公钥相同：请填写开放平台应用详情中的支付宝公钥")
+			}
+		case "certificate":
 			app, err := utils.LoadCertificate(cfg.AppCertificate)
 			if err != nil {
-				return err
+				return errors.New("应用公钥证书无效")
 			}
 			appKey, ok := app.PublicKey.(*rsa.PublicKey)
 			if !ok || !appKey.Equal(&key.PublicKey) {
-				return errors.New("application certificate does not match private key")
+				return errors.New("应用公钥证书与应用私钥不匹配")
 			}
 			platform, err := utils.LoadCertificate(cfg.PlatformCertificate)
 			if err != nil {
-				return err
+				return errors.New("支付宝公钥证书无效")
 			}
 			publicKey, ok := platform.PublicKey.(*rsa.PublicKey)
 			if !ok || publicKey.N.BitLen() < 2048 {
-				return errors.New("invalid platform certificate")
+				return errors.New("支付宝公钥证书无效")
 			}
 			remaining := []byte(cfg.RootCertificate)
 			foundRoot := false
@@ -267,21 +317,25 @@ func validateOfficialClient(cfg setting.OfficialPaymentConfig) error {
 				remaining = rest
 				cert, err := x509.ParseCertificate(block.Bytes)
 				if err != nil {
-					return err
+					return errors.New("支付宝根证书无效")
 				}
 				if cert.SignatureAlgorithm == x509.SHA256WithRSA || cert.SignatureAlgorithm == x509.SHA1WithRSA {
 					foundRoot = true
 				}
 			}
 			if !foundRoot {
-				return errors.New("invalid Alipay root certificate")
+				return errors.New("支付宝根证书无效")
 			}
+		default:
+			return errors.New("验签模式无效：请选择公钥或证书")
 		}
 		_, err = newOfficialAlipay(cfg)
 		return err
 	}
-	_, _, err := newOfficialWechat(cfg)
-	return err
+	if _, _, err := newOfficialWechat(cfg); err != nil {
+		return fmt.Errorf("微信支付商户密钥或证书配置无效：%w", err)
+	}
+	return nil
 }
 
 func createOfficialPayment(ctx context.Context, cfg setting.OfficialPaymentConfig, order *model.OfficialPaymentOrder, clientIP string) (string, string, error) {

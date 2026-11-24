@@ -491,6 +491,60 @@ func TestOfficialPaymentSettingsAndOwnership(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, recorder.Code)
 }
 
+func TestOfficialPaymentAlipaySettingsReportInvalidField(t *testing.T) {
+	db := setupEpayDomainPayments(t)
+	require.NoError(t, db.AutoMigrate(&model.OfficialPaymentConfigVersion{}))
+	cfg := setting.OfficialPaymentConfig{Provider: model.PaymentProviderAlipayAIWeb, Enabled: true, Desktop: true,
+		AppID: "9021000172642329", Sandbox: true, VerificationMode: "public_key"}
+	err := service.SaveOfficialPaymentSettings(cfg)
+	require.ErrorContains(t, err, "应用私钥")
+
+	saved, err := model.GetOfficialPaymentConfig(model.PaymentProviderAlipayAIWeb, 0)
+	require.NoError(t, err)
+	assert.Zero(t, saved.Version)
+}
+
+func TestOfficialPaymentSettingsRejectsAppPublicKeyAsPlatformKey(t *testing.T) {
+	db := setupEpayDomainPayments(t)
+	require.NoError(t, db.AutoMigrate(&model.OfficialPaymentConfigVersion{}))
+	merchant, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	private := x509.MarshalPKCS1PrivateKey(merchant)
+
+	public, err := x509.MarshalPKIXPublicKey(&merchant.PublicKey)
+	require.NoError(t, err)
+	cfg := setting.OfficialPaymentConfig{Provider: model.PaymentProviderAlipayAIWeb, Enabled: true, Desktop: true,
+		AppID: "9021000172642329", Sandbox: true, VerificationMode: "public_key",
+		PrivateKey: base64.StdEncoding.EncodeToString(private), PublicKey: base64.StdEncoding.EncodeToString(public)}
+	err = service.SaveOfficialPaymentSettings(cfg)
+	require.ErrorContains(t, err, "支付宝公钥")
+	_, err = model.GetOfficialPaymentConfig(model.PaymentProviderAlipayAIWeb, 0)
+	require.NoError(t, err)
+}
+
+func TestOfficialPaymentSettingsAcceptsKeysWrappedByDocumentation(t *testing.T) {
+	db := setupEpayDomainPayments(t)
+	require.NoError(t, db.AutoMigrate(&model.OfficialPaymentConfigVersion{}))
+	merchant, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	platform, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	private := x509.MarshalPKCS1PrivateKey(merchant)
+
+	public, err := x509.MarshalPKIXPublicKey(&platform.PublicKey)
+	require.NoError(t, err)
+	privateText, publicText := base64.StdEncoding.EncodeToString(private), base64.StdEncoding.EncodeToString(public)
+	cfg := setting.OfficialPaymentConfig{Provider: model.PaymentProviderAlipayAIWeb, Enabled: true, Desktop: true,
+		AppID: " 9021000172642329 ", Sandbox: true, VerificationMode: "public_key",
+		PrivateKey: "AIPAY_PRIVATE_PKCS_KEY=\"" + privateText + "\"\n", PublicKey: "# 沙箱支付宝公钥\n" + publicText + "\r\n"}
+	require.NoError(t, service.SaveOfficialPaymentSettings(cfg))
+	saved, err := model.GetOfficialPaymentConfig(model.PaymentProviderAlipayAIWeb, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "9021000172642329", saved.AppID)
+	assert.Equal(t, privateText, saved.PrivateKey)
+	assert.Equal(t, publicText, saved.PublicKey)
+}
+
 func TestOfficialPaymentWechatCertificateRotationAndDecryption(t *testing.T) {
 	f := newOfficialGatewayFixture(t, model.PaymentProviderWechatOfficial)
 	cert := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature}

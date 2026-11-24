@@ -233,6 +233,9 @@ func SaveOfficialPaymentSettings(cfg setting.OfficialPaymentConfig) error {
 	if cfg.Version != previous.Version {
 		return errors.New("支付配置已变化，请刷新后重试")
 	}
+	cfg.PrivateKey = normalizeOfficialKeyMaterial(cfg.PrivateKey)
+	cfg.PublicKey = normalizeOfficialKeyMaterial(cfg.PublicKey)
+	cfg.APIv3Key = strings.TrimSpace(cfg.APIv3Key)
 	if cfg.PrivateKey == "" {
 		cfg.PrivateKey = previous.PrivateKey
 	}
@@ -265,7 +268,7 @@ func SaveOfficialPaymentSettings(cfg setting.OfficialPaymentConfig) error {
 			}
 		}
 		if err := validateOfficialClient(cfg); err != nil {
-			return errors.New("支付密钥或证书配置无效")
+			return err
 		}
 	}
 	return model.SaveOfficialPaymentConfig(cfg)
