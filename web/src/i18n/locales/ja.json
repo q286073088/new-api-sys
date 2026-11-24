@@ -454,7 +454,6 @@
     "Alerts with the top 3 users whose settled net spend exceeds the threshold. Windows shorter than 10 minutes may be missed between checks.": "精算済みの純利用額がしきい値を超えた上位3ユーザーを通知します。期間が10分未満の場合、チェックの合間の利用を見逃すことがあります。",
     "Ali": "アリババ百炼",
     "Alipay": "Alipay",
-    "Alipay AI Web Payment": "Alipay AIウェブ決済",
     "Alipay public key": "Alipay 公開鍵",
     "Alipay root certificate": "Alipay ルート証明書",
     "Alipay seller ID": "Alipay 販売者 ID",

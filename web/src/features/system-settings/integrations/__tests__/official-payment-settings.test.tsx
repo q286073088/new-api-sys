@@ -221,7 +221,7 @@ it.each([
   ],
   [
     'alipay_ai_web',
-    'Alipay AI Web Payment',
+    'Alipay',
     [
       'Enable official payment',
       'Desktop payment',

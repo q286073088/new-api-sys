@@ -454,7 +454,6 @@
     "Alerts with the top 3 users whose settled net spend exceeds the threshold. Windows shorter than 10 minutes may be missed between checks.": "Cảnh báo chỉ liệt kê 3 người dùng có chi tiêu ròng đã quyết toán cao nhất vượt ngưỡng. Khoảng thời gian dưới 10 phút có thể bỏ sót chi tiêu giữa các lần kiểm tra.",
     "Ali": "Alibaba Bailian",
     "Alipay": "Alipay",
-    "Alipay AI Web Payment": "Thanh toán web AI Alipay",
     "Alipay public key": "Khóa công khai Alipay",
     "Alipay root certificate": "Chứng chỉ gốc Alipay",
     "Alipay seller ID": "ID người bán Alipay",

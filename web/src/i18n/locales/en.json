@@ -454,7 +454,6 @@
     "Alerts with the top 3 users whose settled net spend exceeds the threshold. Windows shorter than 10 minutes may be missed between checks.": "Alerts with the top 3 users whose settled net spend exceeds the threshold. Windows shorter than 10 minutes may be missed between checks.",
     "Ali": "Alibaba Bailian",
     "Alipay": "Alipay",
-    "Alipay AI Web Payment": "Alipay AI Web Payment",
     "Alipay public key": "Alipay public key",
     "Alipay root certificate": "Alipay root certificate",
     "Alipay seller ID": "Alipay seller ID",

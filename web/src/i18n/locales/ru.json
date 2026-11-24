@@ -454,7 +454,6 @@
     "Alerts with the top 3 users whose settled net spend exceeds the threshold. Windows shorter than 10 minutes may be missed between checks.": "В предупреждении показываются 3 пользователя с наибольшими оплаченными расходами за вычетом возвратов выше порога. При окне менее 10 минут расходы между проверками могут быть пропущены.",
     "Ali": "Alibaba Байлянь",
     "Alipay": "Alipay",
-    "Alipay AI Web Payment": "Веб-платёж Alipay для ИИ",
     "Alipay public key": "Открытый ключ Alipay",
     "Alipay root certificate": "Корневой сертификат Alipay",
     "Alipay seller ID": "ID продавца Alipay",

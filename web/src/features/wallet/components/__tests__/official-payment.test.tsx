@@ -282,7 +282,7 @@ it('refreshes a returned mobile order and reports success once', async () => {
   expect(onSuccess).toHaveBeenCalledOnce()
 })
 
-it('refreshes a returned Alipay AI web order and reports success once', async () => {
+it('refreshes a returned Alipay web order and reports success once', async () => {
   const aiWebOrder: OfficialOrder = {
     ...order,
     provider: 'alipay_ai_web',
@@ -298,7 +298,7 @@ it('refreshes a returned Alipay AI web order and reports success once', async ()
   const onSuccess = vi.fn()
   paymentDialog({ request: null, returnOrder: aiWebOrder.trade_no, onSuccess })
   expect(
-    await screen.findByRole('dialog', { name: 'Alipay AI Web Payment' })
+    await screen.findByRole('dialog', { name: 'Alipay' })
   ).toBeInTheDocument()
   await screen.findByText('Payment successful')
   expect(post).toHaveBeenCalledWith(

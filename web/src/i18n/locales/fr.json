@@ -454,7 +454,6 @@
     "Alerts with the top 3 users whose settled net spend exceeds the threshold. Windows shorter than 10 minutes may be missed between checks.": "L’alerte présente les 3 utilisateurs aux dépenses nettes réglées les plus élevées dépassant le seuil. Une fenêtre de moins de 10 minutes peut laisser des dépenses non détectées entre deux contrôles.",
     "Ali": "Alibaba Bailian",
     "Alipay": "Alipay",
-    "Alipay AI Web Payment": "Paiement web IA Alipay",
     "Alipay public key": "Clé publique Alipay",
     "Alipay root certificate": "Certificat racine Alipay",
     "Alipay seller ID": "ID vendeur Alipay",

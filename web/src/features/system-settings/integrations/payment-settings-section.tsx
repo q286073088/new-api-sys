@@ -951,7 +951,7 @@ export function PaymentSettingsSection({
                   {t('Official Alipay')}
                 </TabsTrigger>
                 <TabsTrigger value='alipay-ai-web'>
-                  {t('Alipay AI Web Payment')}
+                  {t('Alipay')}
                 </TabsTrigger>
                 <TabsTrigger value='wechat-official'>
                   {t('Official WeChat Pay')}

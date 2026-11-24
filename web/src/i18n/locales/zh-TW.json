@@ -454,7 +454,6 @@
     "Alerts with the top 3 users whose settled net spend exceeds the threshold. Windows shorter than 10 minutes may be missed between checks.": "警報僅列出已結算淨消費超過門檻的前 3 名使用者。統計區間小於 10 分鐘時，兩次檢測之間的消費可能漏檢。",
     "Ali": "阿里百煉",
     "Alipay": "支付寶",
-    "Alipay AI Web Payment": "支付寶 AI 網頁收款",
     "Alipay public key": "支付寶公鑰",
     "Alipay root certificate": "支付寶根憑證",
     "Alipay seller ID": "支付寶賣家 ID",
