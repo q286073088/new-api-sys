@@ -152,11 +152,41 @@ export function OfficialPaymentSettings(props: {
           )}
         </p>
         {isAlipayAIWeb && (
-          <p className='text-muted-foreground text-sm'>
-            {t(
-              'Uses Alipay page payment for desktop and mobile web browsers.'
-            )}
-          </p>
+          <div className='text-muted-foreground space-y-1 text-sm'>
+            <p>
+              {t(
+                'Uses Alipay page payment for desktop and mobile web browsers.'
+              )}
+            </p>
+            <ul className='list-disc space-y-1 pl-5'>
+              <li>
+                {t(
+                  'Open and sign the Alipay AI web payment product in Alipay Open Platform before using this channel.'
+                )}
+              </li>
+              <li>
+                {t(
+                  'Use the App ID, application private key, and Alipay public key or certificates from the same production application.'
+                )}
+              </li>
+              <li>{t('Turn off Sandbox mode for production payments.')}</li>
+              <li>
+                {t(
+                  'Configure a shared HTTPS public callback address to receive asynchronous payment notifications.'
+                )}
+              </li>
+              <li>
+                {t(
+                  'If no callback address is configured, the browser return is followed by an active Alipay order query; production deployments should still configure and verify a public callback.'
+                )}
+              </li>
+              <li>
+                {t(
+                  'An empty Alipay seller ID uses the Alipay account associated with the App ID.'
+                )}
+              </li>
+            </ul>
+          </div>
         )}
         <SettingsFormGrid>
           {(

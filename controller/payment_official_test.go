@@ -61,6 +61,8 @@ type officialGatewayFixture struct {
 	prepayCalls                        int
 	lastPayload                        map[string]any
 	payerCents                         *int64
+	queryPassback                      string
+	notificationOverrides              url.Values
 }
 
 func newOfficialGatewayFixture(t *testing.T, provider string) *officialGatewayFixture {
@@ -129,6 +131,11 @@ func (f *officialGatewayFixture) respond(t *testing.T, r *http.Request) (*http.R
 		if f.payerCents != nil {
 			payload["buyer_pay_amount"] = decimal.NewFromInt(*f.payerCents).Div(decimal.NewFromInt(100)).StringFixed(2)
 		}
+		passback := f.order.TradeNo
+		if f.queryPassback != "" {
+			passback = f.queryPassback
+		}
+		payload["passback_params"] = passback
 		if f.paid {
 			payload["trade_status"] = "TRADE_SUCCESS"
 		}
@@ -199,10 +206,13 @@ func (f *officialGatewayFixture) notification(t *testing.T, wrongAmount, badSign
 		if f.sellerID != "" {
 			sellerID = f.sellerID
 		}
-		values := url.Values{"app_id": {f.config.AppID}, "seller_id": {sellerID}, "out_trade_no": {f.order.TradeNo},
-			"trade_no": {"upstream-" + f.order.TradeNo}, "total_amount": {money}, "trade_status": {"TRADE_SUCCESS"}, "sign_type": {"RSA2"}}
+		values := url.Values{"notify_type": {alipay.NotifyTypeTradeStatusSync}, "app_id": {f.config.AppID}, "seller_id": {sellerID}, "out_trade_no": {f.order.TradeNo},
+			"trade_no": {"upstream-" + f.order.TradeNo}, "passback_params": {f.order.TradeNo}, "total_amount": {money}, "trade_status": {"TRADE_SUCCESS"}, "sign_type": {"RSA2"}}
 		if f.payerCents != nil {
 			values.Set("buyer_pay_amount", decimal.NewFromInt(*f.payerCents).Div(decimal.NewFromInt(100)).StringFixed(2))
+		}
+		for key, override := range f.notificationOverrides {
+			values[key] = append([]string(nil), override...)
 		}
 		signer, err := alipay.New("test", string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(f.platformKey)})), true)
 		require.NoError(t, err)
@@ -397,6 +407,66 @@ func TestOfficialPaymentQueryAndRetry(t *testing.T) {
 				assert.Equal(t, want, result.Status)
 			})
 		}
+	}
+}
+
+func TestOfficialPaymentAlipayQueryRejectsMismatchedPassback(t *testing.T) {
+	f := newOfficialGatewayFixture(t, model.PaymentProviderAlipayAIWeb)
+	request := service.OfficialPaymentRequest{Provider: f.config.Provider, Kind: "topup", Scene: "desktop", Amount: 10, RequestID: "query-passback-mismatch-1"}
+	quote, err := service.QuoteOfficialPayment(3, request)
+	require.NoError(t, err)
+	request.QuoteID = quote.QuoteID
+	f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "127.0.0.1")
+	require.NoError(t, err)
+	f.paid = true
+	f.queryPassback = "different-order"
+	_, err = service.SyncOfficialPayment(context.Background(), f.order, 3, "")
+	require.ErrorIs(t, err, model.ErrPaymentMethodMismatch)
+	stored, err := model.GetOfficialPaymentOrder(f.order.TradeNo, 3)
+	require.NoError(t, err)
+	assert.Equal(t, common.TopUpStatusPending, stored.Status)
+	assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo(f.order.TradeNo).Status)
+}
+
+func TestOfficialPaymentAlipayNotificationSkipsNonPaymentEvents(t *testing.T) {
+	cases := []struct {
+		name      string
+		overrides url.Values
+		wantError bool
+	}{
+		{name: "refund fields", overrides: url.Values{
+			"refund_status": {"REFUND_SUCCESS"}, "refund_amount": {"1.00"}, "refund_fee": {"0.01"},
+			"gmt_refund": {"2026-11-24 12:00:00"}, "dback_status": {"SUCCESS"}, "dback_amount": {"1.00"},
+		}},
+		{name: "refund request number", overrides: url.Values{"out_request_no": {"refund-request"}}},
+		{name: "refund business number", overrides: url.Values{"out_biz_no": {"refund-business"}}},
+		{name: "unsupported notification type", overrides: url.Values{"notify_type": {"refund"}}},
+		{name: "mismatched passback", overrides: url.Values{"passback_params": {"different-order"}}, wantError: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOfficialGatewayFixture(t, model.PaymentProviderAlipayAIWeb)
+			request := service.OfficialPaymentRequest{Provider: f.config.Provider, Kind: "topup", Scene: "desktop", Amount: 10, RequestID: "notify-boundary-test-1"}
+			quote, err := service.QuoteOfficialPayment(3, request)
+			require.NoError(t, err)
+			request.QuoteID = quote.QuoteID
+			f.order, err = service.CheckoutOfficialPayment(context.Background(), 3, request, "127.0.0.1")
+			require.NoError(t, err)
+			f.notificationOverrides = tc.overrides
+			err = service.HandleOfficialPaymentNotify(context.Background(), f.config.Provider, f.config.Version, f.notification(t, false, false), "")
+			if tc.wantError {
+				require.ErrorIs(t, err, model.ErrPaymentMethodMismatch)
+			} else {
+				require.NoError(t, err)
+			}
+			stored, err := model.GetOfficialPaymentOrder(f.order.TradeNo, 3)
+			require.NoError(t, err)
+			assert.Equal(t, common.TopUpStatusPending, stored.Status)
+			assert.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo(f.order.TradeNo).Status)
+			var buyer model.User
+			require.NoError(t, model.DB.First(&buyer, 3).Error)
+			assert.Zero(t, buyer.Quota)
+		})
 	}
 }
 

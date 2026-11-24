@@ -282,6 +282,31 @@ it('refreshes a returned mobile order and reports success once', async () => {
   expect(onSuccess).toHaveBeenCalledOnce()
 })
 
+it('refreshes a returned Alipay AI web order and reports success once', async () => {
+  const aiWebOrder: OfficialOrder = {
+    ...order,
+    provider: 'alipay_ai_web',
+    action: 'redirect',
+    payment_url: 'https://alipay.example/pay',
+  }
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: aiWebOrder },
+  })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: { ...aiWebOrder, status: 'success' } },
+  })
+  const onSuccess = vi.fn()
+  paymentDialog({ request: null, returnOrder: aiWebOrder.trade_no, onSuccess })
+  expect(
+    await screen.findByRole('dialog', { name: 'Alipay AI Web Payment' })
+  ).toBeInTheDocument()
+  await screen.findByText('Payment successful')
+  expect(post).toHaveBeenCalledWith(
+    `/api/user/official-payments/${aiWebOrder.trade_no}/sync`
+  )
+  expect(onSuccess).toHaveBeenCalledOnce()
+})
+
 it('polls a pending QR order and stops after closing', async () => {
   vi.spyOn(api, 'post').mockResolvedValue({
     data: { success: true, data: order },

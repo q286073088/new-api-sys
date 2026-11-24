@@ -300,7 +300,8 @@ func createOfficialPayment(ctx context.Context, cfg setting.OfficialPaymentConfi
 			return "", "", err
 		}
 		trade := alipay.Trade{NotifyURL: notifyURL, ReturnURL: returnURL, Subject: order.Subject, OutTradeNo: order.TradeNo,
-			TotalAmount: decimal.NewFromInt(order.TotalCents).Div(decimal.NewFromInt(100)).StringFixed(2), SellerId: cfg.MerchantID,
+			PassbackParams: order.TradeNo,
+			TotalAmount:    decimal.NewFromInt(order.TotalCents).Div(decimal.NewFromInt(100)).StringFixed(2), SellerId: cfg.MerchantID,
 			TimeExpire: time.Unix(order.ExpiresAt, 0).In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05")}
 		var link *url.URL
 		if order.Scene == "mobile" && order.Provider != model.PaymentProviderAlipayAIWeb {
@@ -413,7 +414,26 @@ func HandleOfficialPaymentNotify(ctx context.Context, provider string, version i
 		if err != nil {
 			return err
 		}
+		if n.NotifyType == "" {
+			return errors.New("missing Alipay notification type")
+		}
+		if n.NotifyType != alipay.NotifyTypeTradeStatusSync {
+			return nil
+		}
+		// Refunds, chargebacks, and other fund operations can reuse the same
+		// trade number. A verified notification for one of those events must be
+		// acknowledged without settling the original checkout.
+		if n.OutRequestNo != "" || n.OutBizNo != "" || n.RefundStatus != "" || n.RefundAmount != "" ||
+			n.RefundFee != "" || n.GmtRefund != "" || n.DBackStatus != "" || n.DBackAmount != "" {
+			return nil
+		}
+		if n.OutTradeNo == "" || n.TradeNo == "" || n.AppId == "" || n.SellerId == "" || n.TotalAmount == "" {
+			return errors.New("incomplete Alipay payment notification")
+		}
 		if n.AppId != cfg.AppID || n.SellerId == "" || len(n.SellerId) > 64 || (cfg.MerchantID != "" && n.SellerId != cfg.MerchantID) {
+			return model.ErrPaymentMethodMismatch
+		}
+		if n.PassbackParams != "" && n.PassbackParams != n.OutTradeNo {
 			return model.ErrPaymentMethodMismatch
 		}
 		if n.TradeStatus != alipay.TradeStatusSuccess && n.TradeStatus != alipay.TradeStatusFinished {
@@ -499,7 +519,7 @@ func SyncOfficialPayment(ctx context.Context, order *model.OfficialPaymentOrder,
 			}
 			return nil, errors.New("支付宝查单失败")
 		}
-		if r.OutTradeNo != order.TradeNo {
+		if r.OutTradeNo != order.TradeNo || (r.PassbackParams != "" && r.PassbackParams != order.TradeNo) {
 			return nil, model.ErrPaymentMethodMismatch
 		}
 		if r.TradeStatus == alipay.TradeStatusSuccess || r.TradeStatus == alipay.TradeStatusFinished {

@@ -22,6 +22,8 @@ import {
   requireServerSuccess,
 } from '@/lib/server-error-message'
 
+import { PAYMENT_METHOD_NAMES } from './lib/billing'
+
 export type OfficialProvider =
   | 'alipay_official'
   | 'alipay_ai_web'
@@ -75,10 +77,7 @@ export function getOfficialPaymentName(
   provider: OfficialProvider,
   t: (key: string) => string
 ): string {
-  if (provider === 'alipay_ai_web') return t('Alipay AI Web Payment')
-  return provider === 'alipay_official'
-    ? t('Official Alipay')
-    : t('Official WeChat Pay')
+  return t(PAYMENT_METHOD_NAMES[provider])
 }
 export function officialPaymentScene(): 'desktop' | 'mobile' {
   return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)

@@ -511,17 +511,17 @@ func TestOfficialPaymentDatabaseMatrix(t *testing.T) {
 				}
 				var user User
 				require.NoError(t, DB.First(&user, 3).Error)
-				assert.Equal(t, 20000, user.Quota)
+				assert.Equal(t, 30000, user.Quota)
 				var count int64
 				require.NoError(t, DB.Model(&UserSubscription{}).Where("user_id = ?", 3).Count(&count).Error)
-				assert.EqualValues(t, 2, count)
+				assert.EqualValues(t, 3, count)
 				require.NoError(t, migrateDB())
 				var orders []OfficialPaymentOrder
 				require.NoError(t, DB.Find(&orders).Error)
-				assert.Len(t, orders, 4)
+				assert.Len(t, orders, 6)
 				summary, err := InvoiceSummaryForUser(DB, 3)
 				require.NoError(t, err)
-				expected := int64(3600)
+				expected := int64(5400)
 				if upgrade {
 					expected += 1400
 					assert.Equal(t, 14.0, GetTopUpByTradeNo("legacy-official-upgrade").Money)
@@ -531,7 +531,7 @@ func TestOfficialPaymentDatabaseMatrix(t *testing.T) {
 				common.QuotaPerUnit = 17
 				accountSummary, err := GetTopUpUserSummary(3)
 				require.NoError(t, err)
-				expectedQuota := int64(20000)
+				expectedQuota := int64(30000)
 				if upgrade {
 					expectedQuota += 34
 				}
@@ -552,7 +552,7 @@ func TestOfficialPaymentDatabaseMatrix(t *testing.T) {
 					PlatformTradeNo: *orders[0].PlatformTradeNo, AppID: duplicate.AppID, MerchantID: duplicate.MerchantID, Currency: "CNY", TotalCents: duplicate.TotalCents}
 				require.Error(t, CompleteOfficialPayment(receipt, ""))
 				require.NoError(t, DB.First(&user, 3).Error)
-				assert.Equal(t, 20000, user.Quota)
+				assert.Equal(t, 30000, user.Quota)
 				assert.Equal(t, common.TopUpStatusPending, GetTopUpByTradeNo(duplicate.TradeNo).Status)
 				receipt.PlatformTradeNo = "unique-but-over-limit"
 				require.NoError(t, DB.Model(&User{}).Where("id = ?", 3).Update("quota", common.MaxWalletQuota).Error)
@@ -564,7 +564,7 @@ func TestOfficialPaymentDatabaseMatrix(t *testing.T) {
 
 				// An implicit Alipay seller must support query and notify
 				// receipts racing, without relaxing explicit merchant checks.
-				require.NoError(t, DB.Model(&User{}).Where("id = ?", 3).Update("quota", 20000).Error)
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", 3).Update("quota", 30000).Error)
 				for _, kind := range []string{"topup", "subscription"} {
 					var implicit OfficialPaymentOrder
 					require.NoError(t, DB.Where("provider = ? AND kind = ? AND status = ?", PaymentProviderAlipayOfficial, kind, common.TopUpStatusSuccess).First(&implicit).Error)
@@ -591,9 +591,9 @@ func TestOfficialPaymentDatabaseMatrix(t *testing.T) {
 					assert.Equal(t, common.TopUpStatusSuccess, GetTopUpByTradeNo(implicit.TradeNo).Status)
 				}
 				require.NoError(t, DB.First(&user, 3).Error)
-				assert.Equal(t, 30000, user.Quota)
+				assert.Equal(t, 40000, user.Quota)
 				require.NoError(t, DB.Model(&UserSubscription{}).Where("user_id = ?", 3).Count(&count).Error)
-				assert.EqualValues(t, 3, count)
+				assert.EqualValues(t, 4, count)
 				summary, err = InvoiceSummaryForUser(DB, 3)
 				require.NoError(t, err)
 				assert.Equal(t, expected+1800, summary.AvailableAmountCents)
