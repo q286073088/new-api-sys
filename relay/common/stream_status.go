@@ -46,13 +46,24 @@ type StreamErrorEntry struct {
 	Timestamp time.Time
 }
 
-// StreamDiagnostics is published after all stream workers have stopped.
 type StreamEventDiagnostic struct {
 	At    time.Time `json:"at"`
 	Type  string    `json:"type"`
 	Bytes int       `json:"bytes"`
 }
 
+// TextResponseDiagnosticsContextKey stores the latest completed response attempt.
+const TextResponseDiagnosticsContextKey = "text_response_diagnostics"
+
+// TextResponseDiagnostics contains only state and timing, never response content.
+type TextResponseDiagnostics struct {
+	SnapshotAt            time.Time
+	FirstOutputObservedAt time.Time
+	FirstOutputWrittenAt  time.Time
+	BufferedBytes         int
+}
+
+// StreamDiagnostics is published after all stream workers have stopped.
 type StreamDiagnostics struct {
 	ClientGoneAt           time.Time
 	DrainStartedAt         time.Time
@@ -64,7 +75,10 @@ type StreamDiagnostics struct {
 	BlankLines             int
 	OtherLines             int
 
+	FirstEvent               *StreamEventDiagnostic
 	RecentEvents             []StreamEventDiagnostic
+	EventsAtClientGone       []StreamEventDiagnostic
+	TextResponseAtClientGone *TextResponseDiagnostics
 	UsageEventSeen           bool
 	TerminalEventSeen        bool
 	UpstreamBodyClosedAt     time.Time

@@ -101,7 +101,10 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	streamStartedAt := time.Now()
 	var firstDataAt, lastReadAt time.Time
 	var upstreamReadError error
-	var recentEvents []relaycommon.StreamEventDiagnostic
+	var firstEvent *relaycommon.StreamEventDiagnostic
+	var recentEvents, eventsAtClientGone []relaycommon.StreamEventDiagnostic
+	var textResponseAtClientGone *relaycommon.TextResponseDiagnostics
+	var eventsMu sync.Mutex
 	var scannedLines, commentLines, blankLines, otherLines int
 	var usageEventSeen, terminalEventSeen, scannerErrorAfterCleanup bool
 	var upstreamBodyClosedAt, scannerErrorAt time.Time
@@ -350,10 +353,16 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 				terminalEventSeen = true
 				info.StreamStatus.ObserveDone()
 			}
+			eventDiagnostic := relaycommon.StreamEventDiagnostic{At: lastReadAt.UTC(), Type: eventType, Bytes: len(data)}
+			eventsMu.Lock()
+			if firstEvent == nil {
+				firstEvent = &eventDiagnostic
+			}
 			if len(recentEvents) == 8 {
 				recentEvents = recentEvents[1:]
 			}
-			recentEvents = append(recentEvents, relaycommon.StreamEventDiagnostic{At: lastReadAt.UTC(), Type: eventType, Bytes: len(data)})
+			recentEvents = append(recentEvents, eventDiagnostic)
+			eventsMu.Unlock()
 			if data != "[DONE]" {
 				if firstDataAt.IsZero() {
 					firstDataAt = lastReadAt
@@ -411,9 +420,23 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 	case <-pingFailed:
 		disconnected = true
 	}
+	// A completed worker and client cancellation may become ready together. Capture
+	// either case without changing which branch controls draining or the end reason.
+	if disconnected || c.Request.Context().Err() != nil {
+		// Freeze events observed at disconnect before later upstream reads replace them.
+		eventsMu.Lock()
+		clientGoneAt = time.Now()
+		eventsAtClientGone = append([]relaycommon.StreamEventDiagnostic(nil), recentEvents...)
+		eventsMu.Unlock()
+		if writer, ok := c.Writer.(interface {
+			TextResponseDiagnostics() relaycommon.TextResponseDiagnostics
+		}); ok {
+			snapshot := writer.TextResponseDiagnostics()
+			textResponseAtClientGone = &snapshot
+		}
+	}
 	if disconnected {
 		// Continue reading for a bounded period to recover final upstream usage.
-		clientGoneAt = time.Now()
 		drainStartedAt = clientGoneAt
 		drainTimer = time.NewTimer(clientGoneDrainTimeout)
 		select {
@@ -440,7 +463,10 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		DrainEndedAt:             drainEndedAt,
 		DrainTimedOut:            drainTimedOut,
 		DrainedAfterClientGone:   drainedAfterClientGone,
+		FirstEvent:               firstEvent,
 		RecentEvents:             recentEvents,
+		EventsAtClientGone:       eventsAtClientGone,
+		TextResponseAtClientGone: textResponseAtClientGone,
 		ScannedLines:             scannedLines,
 		CommentLines:             commentLines,
 		BlankLines:               blankLines,

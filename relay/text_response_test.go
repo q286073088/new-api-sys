@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1052,4 +1053,232 @@ func TestGuardedResponsesKeepaliveWithIdleTimeout(t *testing.T) {
 			require.Contains(t, string(body), "upstream-completed")
 		})
 	}
+}
+
+type textDiagnosticsProbeWriter struct {
+	gin.ResponseWriter
+	captured chan struct{}
+}
+
+func (w *textDiagnosticsProbeWriter) TextResponseDiagnostics() relaycommon.TextResponseDiagnostics {
+	snapshot := w.ResponseWriter.(interface {
+		TextResponseDiagnostics() relaycommon.TextResponseDiagnostics
+	}).TextResponseDiagnostics()
+	select {
+	case w.captured <- struct{}{}:
+	default:
+	}
+	return snapshot
+}
+
+func TestTextResponseDisconnectDiagnosticsPreserveSnapshot(t *testing.T) {
+	previousTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = previousTimeout })
+	for _, withOutput := range []bool{false, true} {
+		t.Run(fmt.Sprintf("output=%t", withOutput), func(t *testing.T) {
+			clientCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader("private request body")).WithContext(clientCtx)
+			finish := guardTextResponse(c)
+			captured := make(chan struct{}, 1)
+			c.Writer = &textDiagnosticsProbeWriter{ResponseWriter: c.Writer, captured: captured}
+			reader, upstream := io.Pipe()
+			defer upstream.Close()
+			info := &relaycommon.RelayInfo{StartTime: time.Now(), IsStream: true, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{}}
+			handled := make(chan error, 16)
+			finished := make(chan struct{})
+			go func() {
+				defer close(finished)
+				helper.StreamScannerHandler(c, &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: reader}, info, func(data string, _ *helper.StreamResult) {
+					handled <- helper.StringData(c, data)
+				})
+			}()
+			_, err := io.WriteString(upstream, "data: {\"type\":\"response.created\",\"response\":{\"secret\":\"private response body\"}}\n\n")
+			require.NoError(t, err)
+			select {
+			case err := <-handled:
+				require.NoError(t, err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("prelude was not handled")
+			}
+			if withOutput {
+				_, err = io.WriteString(upstream, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"private output\"}\n\n")
+				require.NoError(t, err)
+				select {
+				case err := <-handled:
+					require.NoError(t, err)
+				case <-time.After(5 * time.Second):
+					t.Fatal("output was not handled")
+				}
+			}
+			cancel()
+			select {
+			case <-captured:
+			case <-time.After(5 * time.Second):
+				t.Fatal("disconnect snapshot was not captured")
+			}
+			for range 9 {
+				_, err = io.WriteString(upstream, "data: {\"type\":\"response.in_progress\"}\n\n")
+				require.NoError(t, err)
+			}
+			_, err = io.WriteString(upstream, "data: [DONE]\n\n")
+			require.NoError(t, err)
+			select {
+			case <-finished:
+			case <-time.After(5 * time.Second):
+				t.Fatal("stream did not finish after upstream terminal")
+			}
+			require.NotNil(t, finish(types.NewOpenAIError(io.EOF, types.ErrorCodeBadResponse, http.StatusBadGateway)))
+			other := service.GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 0, 1)
+			var logged map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(other.JSONString(), &logged))
+			admin, ok := logged["admin_info"].(map[string]any)
+			require.True(t, ok)
+			diagnostics, ok := admin["request_diagnostics"].(map[string]any)
+			require.True(t, ok)
+			first, ok := diagnostics["first_upstream_event"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, "response.created", first["type"])
+			atDisconnect, ok := diagnostics["upstream_events_at_client_gone"].([]any)
+			require.True(t, ok)
+			require.NotEmpty(t, atDisconnect)
+			assert.Equal(t, "response.created", atDisconnect[0].(map[string]any)["type"])
+			recent, ok := diagnostics["recent_upstream_events"].([]any)
+			require.True(t, ok)
+			require.Len(t, recent, 8)
+			assert.Equal(t, "[DONE]", recent[len(recent)-1].(map[string]any)["type"])
+			assert.NotEqual(t, "response.created", recent[0].(map[string]any)["type"])
+			assert.Contains(t, diagnostics, "text_response", "final diagnostics survive restoring the original response writer")
+			snapshot, ok := diagnostics["text_response_at_client_gone"].(map[string]any)
+			require.True(t, ok)
+			assert.NotEmpty(t, snapshot["snapshot_at"])
+			if withOutput {
+				assert.Equal(t, float64(0), snapshot["buffered_bytes"])
+				assert.NotEmpty(t, snapshot["first_output_observed_at"])
+				assert.NotEmpty(t, snapshot["first_output_write_completed_at"])
+			} else {
+				assert.Greater(t, snapshot["buffered_bytes"].(float64), float64(0))
+				assert.NotContains(t, snapshot, "first_output_observed_at")
+				assert.NotContains(t, snapshot, "first_output_write_completed_at")
+			}
+			assert.NotContains(t, logged, "request_diagnostics")
+			assert.NotContains(t, other.JSONString(), "private request body")
+			assert.NotContains(t, other.JSONString(), "private response body")
+			assert.NotContains(t, other.JSONString(), "private output")
+		})
+	}
+}
+
+type textDiagnosticsFailureWriter struct {
+	gin.ResponseWriter
+	short bool
+}
+
+func (w *textDiagnosticsFailureWriter) Write(p []byte) (int, error) {
+	if w.short {
+		return len(p) - 1, nil
+	}
+	return 0, io.ErrClosedPipe
+}
+
+func TestTextResponseDiagnosticsFailedOutputWrite(t *testing.T) {
+	for _, short := range []bool{false, true} {
+		t.Run(fmt.Sprintf("short=%t", short), func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			c.Writer = &textDiagnosticsFailureWriter{ResponseWriter: c.Writer, short: short}
+			finish := guardTextResponse(c)
+			defer finish(types.NewOpenAIError(io.EOF, types.ErrorCodeBadResponse, http.StatusBadGateway))
+			c.Writer.Header().Set("Content-Type", "text/event-stream")
+			_, err := c.Writer.Write([]byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"output\"}\n\n"))
+			require.Error(t, err)
+			snapshot := c.Writer.(interface {
+				TextResponseDiagnostics() relaycommon.TextResponseDiagnostics
+			}).TextResponseDiagnostics()
+			assert.False(t, snapshot.FirstOutputObservedAt.IsZero())
+			assert.True(t, snapshot.FirstOutputWrittenAt.IsZero())
+		})
+	}
+}
+
+type textDiagnosticsBlockingWriter struct {
+	gin.ResponseWriter
+	entered chan struct{}
+	proceed chan struct{}
+}
+
+func (w *textDiagnosticsBlockingWriter) Write(p []byte) (int, error) {
+	close(w.entered)
+	<-w.proceed
+	return w.ResponseWriter.Write(p)
+}
+
+func TestTextResponseDiagnosticsWhileOutputWriteBlocked(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	blocked := &textDiagnosticsBlockingWriter{ResponseWriter: c.Writer, entered: make(chan struct{}), proceed: make(chan struct{})}
+	c.Writer = blocked
+	finish := guardTextResponse(c)
+	c.Writer.Header().Set("Content-Type", "text/event-stream")
+	writer := c.Writer
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(blocked.proceed) }) }
+	defer release()
+	defer func() { release(); finish(nil) }()
+	written := make(chan error, 1)
+	go func() {
+		_, err := writer.Write([]byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"output\"}\n\n"))
+		written <- err
+	}()
+	select {
+	case <-blocked.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("downstream write did not start")
+	}
+	captured := make(chan relaycommon.TextResponseDiagnostics, 1)
+	go func() {
+		captured <- writer.(interface {
+			TextResponseDiagnostics() relaycommon.TextResponseDiagnostics
+		}).TextResponseDiagnostics()
+	}()
+	select {
+	case snapshot := <-captured:
+		assert.False(t, snapshot.FirstOutputObservedAt.IsZero())
+		assert.True(t, snapshot.FirstOutputWrittenAt.IsZero())
+		assert.Positive(t, snapshot.BufferedBytes)
+	case <-time.After(5 * time.Second):
+		t.Fatal("diagnostics blocked behind the downstream write")
+	}
+	release()
+	select {
+	case err := <-written:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("downstream write did not finish")
+	}
+}
+
+func TestTextResponseSlowFirstOutputRetainsDiagnostics(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	finish := guardTextResponse(c)
+	defer finish(nil)
+	c.Writer.Header().Set("Content-Type", "text/event-stream")
+	start := time.Now().Add(-11 * time.Second)
+	info := &relaycommon.RelayInfo{StartTime: start, FirstResponseTime: start.Add(time.Second), IsStream: true, ChannelMeta: &relaycommon.ChannelMeta{}}
+	_, err := c.Writer.Write([]byte("data: {\"type\":\"response.output_text.delta\",\"delta\":\"output\"}\n\n"))
+	require.NoError(t, err)
+	other := service.GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 1, 0, 1)
+	var logged map[string]any
+	require.NoError(t, common.UnmarshalJsonStr(other.JSONString(), &logged))
+	admin := logged["admin_info"].(map[string]any)
+	diagnostics, ok := admin["request_diagnostics"].(map[string]any)
+	require.True(t, ok)
+	assert.Contains(t, diagnostics["slow_stages"], "downstream_first_output")
+	text, ok := diagnostics["text_response"].(map[string]any)
+	require.True(t, ok)
+	assert.NotEmpty(t, text["first_output_write_completed_at"])
+	assert.NotContains(t, logged, "request_diagnostics")
 }

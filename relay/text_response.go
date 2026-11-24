@@ -7,9 +7,12 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -23,13 +26,15 @@ const textResponseKeepaliveOnlyKey = "text_response_keepalive_only"
 // Scanner keepalives may write concurrently with upstream frames.
 type textResponseWriter struct {
 	gin.ResponseWriter
-	mu            sync.Mutex
-	pending       bytes.Buffer
-	frame         bytes.Buffer
-	status        int
-	committed     bool
-	released      bool
-	keepaliveOnly bool
+	mu                 sync.Mutex
+	pending            bytes.Buffer
+	frame              bytes.Buffer
+	status             int
+	committed          bool
+	released           bool
+	keepaliveOnly      bool
+	diagnosticState    relaycommon.TextResponseDiagnostics
+	diagnosticSnapshot atomic.Pointer[relaycommon.TextResponseDiagnostics]
 }
 
 func guardTextResponse(c *gin.Context) func(*types.NewAPIError) *types.NewAPIError {
@@ -45,7 +50,10 @@ func guardTextResponse(c *gin.Context) func(*types.NewAPIError) *types.NewAPIErr
 	return func(apiErr *types.NewAPIError) *types.NewAPIError {
 		writer.mu.Lock()
 		defer writer.mu.Unlock()
-		defer func() { c.Set(textResponseKeepaliveOnlyKey, original.Written() && writer.keepaliveOnly) }()
+		defer func() {
+			c.Set(relaycommon.TextResponseDiagnosticsContextKey, writer.TextResponseDiagnostics())
+			c.Set(textResponseKeepaliveOnlyKey, original.Written() && writer.keepaliveOnly)
+		}()
 		c.Writer = original
 		if apiErr == nil {
 			if err := writer.release(); err != nil {
@@ -74,6 +82,22 @@ func guardTextResponse(c *gin.Context) func(*types.NewAPIError) *types.NewAPIErr
 		}
 		return apiErr
 	}
+}
+
+// TextResponseDiagnostics does not wait for an in-progress downstream write.
+func (w *textResponseWriter) TextResponseDiagnostics() relaycommon.TextResponseDiagnostics {
+	var result relaycommon.TextResponseDiagnostics
+	if snapshot := w.diagnosticSnapshot.Load(); snapshot != nil {
+		result = *snapshot
+	}
+	result.SnapshotAt = time.Now()
+	return result
+}
+
+// The caller holds mu; readers get an immutable snapshot without taking it.
+func (w *textResponseWriter) publishDiagnostics() {
+	snapshot := w.diagnosticState
+	w.diagnosticSnapshot.Store(&snapshot)
 }
 
 func (w *textResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -129,6 +153,8 @@ func (w *textResponseWriter) Write(p []byte) (int, error) {
 	}
 	w.pending.Write(p)
 	if strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
+		w.diagnosticState.BufferedBytes = w.pending.Len()
+		w.publishDiagnostics()
 		w.frame.Write(p)
 		for {
 			line, err := w.frame.ReadString('\n')
@@ -139,6 +165,10 @@ func (w *textResponseWriter) Write(p []byte) (int, error) {
 			}
 			data, ok := strings.CutPrefix(strings.TrimSpace(line), "data:")
 			if ok && textStreamHasOutput(strings.TrimSpace(data)) {
+				if w.diagnosticState.FirstOutputObservedAt.IsZero() {
+					w.diagnosticState.FirstOutputObservedAt = time.Now()
+					w.publishDiagnostics()
+				}
 				if err := w.release(); err != nil {
 					return 0, err
 				}
@@ -149,6 +179,8 @@ func (w *textResponseWriter) Write(p []byte) (int, error) {
 	if !w.released && strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") && w.pending.Len() > 256<<10 {
 		w.pending.Reset()
 		w.frame.Reset()
+		w.diagnosticState.BufferedBytes = 0
+		w.publishDiagnostics()
 		return 0, errors.New("upstream response prelude exceeds limit without output")
 	}
 
@@ -177,6 +209,11 @@ func (w *textResponseWriter) release() error {
 	}
 	w.pending.Reset()
 	w.frame.Reset()
+	w.diagnosticState.BufferedBytes = 0
+	if err == nil && !w.diagnosticState.FirstOutputObservedAt.IsZero() && w.diagnosticState.FirstOutputWrittenAt.IsZero() {
+		w.diagnosticState.FirstOutputWrittenAt = time.Now()
+	}
+	w.publishDiagnostics()
 	return err
 }
 

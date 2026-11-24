@@ -83,7 +83,7 @@ func TestClientDisconnectLogIncludesAdminConnectionDiagnostics(t *testing.T) {
 	assert.Equal(t, float64(http.StatusOK), diagnostics["upstream_status"])
 	assert.Equal(t, "upstream-trace-123", diagnostics["upstream_request_id"])
 	assert.Equal(t, "gateway-trace-456", diagnostics["gateway_request_id"])
-	assert.Equal(t, float64(5), diagnostics["diagnostics_version"])
+	assert.Equal(t, float64(6), diagnostics["diagnostics_version"])
 	assert.Equal(t, "Asia/Shanghai (UTC+08:00)", diagnostics["timezone"])
 	assert.NotEmpty(t, diagnostics["request_phases"])
 	bodyRead, ok := diagnostics["request_body_read"].(map[string]any)
@@ -146,7 +146,7 @@ func TestSuccessfulSlowRequestsRetainAdminDiagnostics(t *testing.T) {
 			diagnostics, ok := admin["request_diagnostics"].(map[string]any)
 			require.True(t, ok, "successful slow requests need the same diagnostic timeline as failures")
 			assert.Contains(t, diagnostics["slow_stages"], stage)
-			assert.Equal(t, float64(5), diagnostics["diagnostics_version"])
+			assert.Equal(t, float64(6), diagnostics["diagnostics_version"])
 			assert.NotContains(t, logged, "request_diagnostics", "transport metadata is administrator-only")
 			if stage == "before_relay" {
 				assert.Equal(t, float64(30000), diagnostics["before_relay_elapsed_ms"])

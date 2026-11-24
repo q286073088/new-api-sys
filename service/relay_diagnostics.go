@@ -19,6 +19,19 @@ func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo
 		return
 	}
 	ss, upstream := info.StreamStatus, info.UpstreamDiagnostics
+	var textResponse *relaycommon.TextResponseDiagnostics
+	if info.IsStream {
+		if writer, ok := ctx.Writer.(interface {
+			TextResponseDiagnostics() relaycommon.TextResponseDiagnostics
+		}); ok {
+			snapshot := writer.TextResponseDiagnostics()
+			textResponse = &snapshot
+		} else if value, ok := ctx.Get(relaycommon.TextResponseDiagnosticsContextKey); ok {
+			if snapshot, ok := value.(relaycommon.TextResponseDiagnostics); ok {
+				textResponse = &snapshot
+			}
+		}
+	}
 	clientErr := ctx.Request.Context().Err()
 	streamFailed := ss != nil && (!ss.IsNormalEnd() || ss.HasErrors() || ss.ResponseFailed() || ss.EndError != nil)
 	upstreamFailed := upstream != nil && (upstream.Err != nil || upstream.StatusCode >= 400)
@@ -29,6 +42,9 @@ func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo
 	}
 	if !info.StartTime.IsZero() && info.FirstResponseTime.After(info.StartTime) && info.FirstResponseTime.Sub(info.StartTime) >= 10*time.Second {
 		slowStages = append(slowStages, "first_response")
+	}
+	if textResponse != nil && !info.StartTime.IsZero() && textResponse.FirstOutputWrittenAt.Sub(info.StartTime) >= 10*time.Second {
+		slowStages = append(slowStages, "downstream_first_output")
 	}
 	if upstream != nil {
 		if !info.StartTime.IsZero() && upstream.StartedAt.Sub(info.StartTime) >= 10*time.Second {
@@ -47,7 +63,7 @@ func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo
 	}
 
 	diagnostics := map[string]any{
-		"diagnostics_version":    5,
+		"diagnostics_version":    6,
 		"gateway_request_id":     info.RequestId,
 		"gateway_version":        common.Version,
 		"request_path":           ctx.Request.URL.Path,
@@ -82,6 +98,9 @@ func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo
 		diagnostics["downstream_status"] = ctx.Writer.Status()
 		diagnostics["downstream_headers_written"] = ctx.Writer.Written()
 		diagnostics["downstream_written_bytes"] = max(0, ctx.Writer.Size())
+	}
+	if textResponse != nil {
+		diagnostics["text_response"] = textResponseDiagnosticFields(*textResponse)
 	}
 	if clientErr != nil {
 		diagnostics["client_context_error"] = clientErr.Error()
@@ -182,6 +201,20 @@ func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo
 			events = append(events, map[string]any{"at": common.DiagnosticTime(event.At), "type": event.Type, "bytes": event.Bytes})
 		}
 		diagnostics["recent_upstream_events"] = events
+		if stream.FirstEvent != nil {
+			event := stream.FirstEvent
+			diagnostics["first_upstream_event"] = map[string]any{"at": common.DiagnosticTime(event.At), "type": event.Type, "bytes": event.Bytes}
+		}
+		if !stream.ClientGoneAt.IsZero() {
+			eventsAtDisconnect := make([]map[string]any, 0, len(stream.EventsAtClientGone))
+			for _, event := range stream.EventsAtClientGone {
+				eventsAtDisconnect = append(eventsAtDisconnect, map[string]any{"at": common.DiagnosticTime(event.At), "type": event.Type, "bytes": event.Bytes})
+			}
+			diagnostics["upstream_events_at_client_gone"] = eventsAtDisconnect
+			if snapshot := stream.TextResponseAtClientGone; snapshot != nil {
+				diagnostics["text_response_at_client_gone"] = textResponseDiagnosticFields(*snapshot)
+			}
+		}
 		diagnostics["usage_event_seen"] = stream.UsageEventSeen
 		diagnostics["terminal_event_seen"] = stream.TerminalEventSeen
 		if !stream.UpstreamBodyClosedAt.IsZero() {
@@ -228,6 +261,20 @@ func appendRelayRequestDiagnostics(ctx *gin.Context, info *relaycommon.RelayInfo
 		diagnostics["downstream_keepalive"] = common.RequestKeepaliveSnapshot(ctx.Request.Context())
 	}
 	other.SetAdmin("request_diagnostics", diagnostics)
+}
+
+func textResponseDiagnosticFields(snapshot relaycommon.TextResponseDiagnostics) map[string]any {
+	fields := map[string]any{"buffered_bytes": snapshot.BufferedBytes}
+	if !snapshot.SnapshotAt.IsZero() {
+		fields["snapshot_at"] = common.DiagnosticTime(snapshot.SnapshotAt)
+	}
+	if !snapshot.FirstOutputObservedAt.IsZero() {
+		fields["first_output_observed_at"] = common.DiagnosticTime(snapshot.FirstOutputObservedAt)
+	}
+	if !snapshot.FirstOutputWrittenAt.IsZero() {
+		fields["first_output_write_completed_at"] = common.DiagnosticTime(snapshot.FirstOutputWrittenAt)
+	}
+	return fields
 }
 
 // Bound untrusted diagnostic text and redact both credential formats and the
