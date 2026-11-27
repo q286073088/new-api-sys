@@ -267,11 +267,15 @@ func main() {
 	common.SysLog("server exited")
 }
 
-const defaultBrandDescription = "Unified AI API gateway and admin dashboard."
+const defaultBrandDescription = "Unified AI API gateway supporting OpenAI, Anthropic Claude, Google Gemini, DeepSeek, and Grok with zero data retention and pay-as-you-go billing."
+
+const defaultBrandKeywords = "AI API Gateway, OpenAI API, Anthropic Claude API, Gemini API, DeepSeek API, LLM Gateway, Unified AI API, Prompt Cache"
 
 var legacyBrandMetadataNames = map[string]struct{}{
 	"title":               {},
 	"description":         {},
+	"keywords":            {},
+	"robots":              {},
 	"og:type":             {},
 	"og:site_name":        {},
 	"og:title":            {},
@@ -287,6 +291,45 @@ var legacyBrandMetadataNames = map[string]struct{}{
 func isValidPreviewURL(parsed *url.URL) bool {
 	return parsed != nil && parsed.Hostname() != "" && parsed.User == nil &&
 		(strings.EqualFold(parsed.Scheme, "http") || strings.EqualFold(parsed.Scheme, "https"))
+}
+
+// buildBrandJSONLD 生成用于搜索引擎与 AI 检索的 Schema.org 结构化数据。
+func buildBrandJSONLD(name, siteURL, logoURL string) string {
+	app := map[string]any{
+		"@type":               "SoftwareApplication",
+		"name":                name,
+		"description":         defaultBrandDescription,
+		"applicationCategory": "DeveloperApplication",
+		"operatingSystem":     "Any",
+		"offers": map[string]any{
+			"@type":         "Offer",
+			"price":         "0",
+			"priceCurrency": "USD",
+		},
+	}
+	website := map[string]any{
+		"@type":       "WebSite",
+		"name":        name,
+		"description": defaultBrandDescription,
+	}
+	if siteURL != "" {
+		app["url"] = siteURL + "/"
+		website["url"] = siteURL + "/"
+	}
+	if logoURL != "" {
+		app["image"] = logoURL
+	}
+	payload := map[string]any{
+		"@context": "https://schema.org",
+		"@graph":   []any{website, app},
+	}
+	raw, err := common.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	// 防止 JSON 内容中出现 </script> 闭合标签导致 HTML 注入
+	safe := strings.ReplaceAll(string(raw), "<", `\u003c`)
+	return strings.ReplaceAll(safe, ">", `\u003e`)
 }
 
 // renderIndexPage renders the shell with the configured brand at startup. A
@@ -331,6 +374,7 @@ func renderIndexPage(page []byte) []byte {
 			}
 		}
 	}
+	rawLogo := pageLogo
 	pageLogo = html.EscapeString(pageLogo)
 
 	var meta strings.Builder
@@ -338,6 +382,12 @@ func renderIndexPage(page []byte) []byte {
 	meta.WriteString("<title>" + pageName + "</title>\n")
 	meta.WriteString(`<meta name="title" content="` + pageName + `" />` + "\n")
 	meta.WriteString(`<meta name="description" content="` + brandDescription + `" />` + "\n")
+	meta.WriteString(`<meta name="keywords" content="` + defaultBrandKeywords + `" />` + "\n")
+	meta.WriteString(`<meta name="robots" content="index, follow" />` + "\n")
+	meta.WriteString(`<link rel="alternate" type="text/plain" href="/llms.txt" title="LLMs.txt" />` + "\n")
+	if siteURL != "" {
+		meta.WriteString(`<link rel="canonical" href="` + html.EscapeString(siteURL) + `/" />` + "\n")
+	}
 	meta.WriteString(`<meta property="og:type" content="website" />` + "\n")
 	meta.WriteString(`<meta property="og:site_name" content="` + pageName + `" />` + "\n")
 	meta.WriteString(`<meta property="og:title" content="` + pageName + `" />` + "\n")
@@ -352,6 +402,9 @@ func renderIndexPage(page []byte) []byte {
 	meta.WriteString(`<meta name="twitter:card" content="summary" />` + "\n")
 	meta.WriteString(`<meta name="twitter:title" content="` + pageName + `" />` + "\n")
 	meta.WriteString(`<meta name="twitter:description" content="` + brandDescription + `" />` + "\n")
+	if jsonLD := buildBrandJSONLD(name, siteURL, rawLogo); jsonLD != "" {
+		meta.WriteString(`<script type="application/ld+json" data-seo-managed="server">` + jsonLD + `</script>` + "\n")
+	}
 	meta.WriteString("<!--/brand-meta-->")
 
 	const startMarker = "<!--brand-meta-->"

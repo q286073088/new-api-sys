@@ -22,6 +22,11 @@ type WebAssets struct {
 func SetWebRouter(router *gin.Engine, assets WebAssets, pluginDispatcher gin.HandlerFunc) {
 	frontendFS := common.EmbedFolder(assets.BuildFS, "web/dist")
 
+	router.GET("/robots.txt", middleware.RouteTag("web"), controller.GetRobotsTxt)
+	router.GET("/sitemap.xml", middleware.RouteTag("web"), controller.GetSitemapXML)
+	router.GET("/llms.txt", middleware.RouteTag("web"), controller.GetLLMsTxt)
+	router.GET("/llms-full.txt", middleware.RouteTag("web"), controller.GetLLMsFullTxt)
+
 	router.NoRoute(
 		pluginDispatcher,
 		middleware.RouteTag("web"),

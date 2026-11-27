@@ -3,7 +3,9 @@ import { useTranslation } from 'react-i18next'
 
 import { RichContent } from '@/components/rich-content'
 import { useTheme } from '@/context/theme-provider'
+import { useSystemConfig } from '@/hooks/use-system-config'
 import { isLikelyHtml } from '@/lib/content-format'
+import { setStructuredData } from '@/lib/seo'
 
 import { FlystarAdvantages } from './components/flystar-advantages'
 import { FlystarArchitecture } from './components/flystar-architecture'
@@ -23,7 +25,38 @@ export function Home() {
   const { i18n, t } = useTranslation()
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const { resolvedTheme } = useTheme()
+  const { systemName } = useSystemConfig()
   const { content, isLoaded, isUrl } = useHomePageContent()
+
+  useEffect(() => {
+    if (!isLoaded || content) {
+      setStructuredData('home-app', null)
+      return
+    }
+    const origin = typeof window !== 'undefined' ? window.location.origin : ''
+    const brandName = systemName?.trim() || 'FLYSTAR AI Gateway'
+    setStructuredData('home-app', {
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareApplication',
+      name: brandName,
+      applicationCategory: 'DeveloperApplication',
+      operatingSystem: 'Any',
+      url: origin ? `${origin}/` : undefined,
+      description:
+        'Unified AI API gateway supporting OpenAI, Anthropic Claude, Google Gemini, DeepSeek, and Grok with zero data retention and pay-as-you-go billing.',
+      featureList: [
+        'OpenAI SDK Compatibility',
+        'Anthropic SDK Compatibility',
+        'Zero Data Retention Memory Passthrough',
+        'Native Prompt Cache Support',
+        'Extended Thinking & Tool Use',
+        'Pay-as-You-Go Token Billing',
+      ],
+    })
+    return () => {
+      setStructuredData('home-app', null)
+    }
+  }, [content, isLoaded, systemName])
 
   const syncIframePreferences = useCallback(() => {
     try {

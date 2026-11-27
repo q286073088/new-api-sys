@@ -23,9 +23,11 @@ import {
   Outlet,
   redirect,
   useNavigate,
+  useRouterState,
 } from '@tanstack/react-router'
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools'
 import { useEffect } from 'react'
+import { useTranslation } from 'react-i18next'
 
 import { NavigationProgress } from '@/components/navigation-progress'
 import { Toaster } from '@/components/ui/sonner'
@@ -36,6 +38,7 @@ import { GeneralError } from '@/features/errors/general-error'
 import { NotFoundError } from '@/features/errors/not-found-error'
 import { getSetupStatus } from '@/features/setup/api'
 import { useSystemConfig } from '@/hooks/use-system-config'
+import { toIntlLocale } from '@/i18n/languages'
 import {
   bootstrapAuthentication,
   clearAuthenticatedClientState,
@@ -43,14 +46,26 @@ import {
 } from '@/lib/auth-session'
 import { subscribeAuthSessionEvents } from '@/lib/auth-session-sync'
 import { resolveLegacyRoute } from '@/lib/legacy-route'
+import { resolveRouteSeoMeta, updateDocumentSeo } from '@/lib/seo'
 import { useAuthStore } from '@/stores/auth-store'
 
 function RootComponent() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const { i18n, t } = useTranslation()
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
 
   // Load system configuration (logo, system name, etc.) from backend
-  useSystemConfig({ autoLoad: true })
+  const { systemName } = useSystemConfig({ autoLoad: true })
+
+  useEffect(() => {
+    const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+    const seoMeta = resolveRouteSeoMeta(pathname, systemName, t)
+    updateDocumentSeo({
+      ...seoMeta,
+      locale,
+    })
+  }, [i18n.language, i18n.resolvedLanguage, pathname, systemName, t])
 
   useEffect(
     () =>
