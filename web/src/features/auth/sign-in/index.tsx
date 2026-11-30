@@ -32,18 +32,21 @@ export function SignIn() {
 
   return (
     <AuthLayout>
-      <div className='w-full space-y-8'>
+      <div className='w-full space-y-6'>
         <div className='space-y-2'>
-          <h2 className='text-center text-2xl font-semibold tracking-tight sm:text-left'>
+          <p className='text-[11px] font-semibold tracking-[0.18em] text-amber-600 uppercase dark:text-amber-400'>
+            {t('Welcome back')}
+          </p>
+          <h2 className='text-3xl font-bold tracking-tight'>
             {t('Sign in')}
           </h2>
           {!status?.self_use_mode_enabled &&
             status?.register_enabled !== false && (
-              <p className='text-muted-foreground text-left text-sm sm:text-base'>
+              <p className='text-muted-foreground text-sm'>
                 {t("Don't have an account?")}{' '}
                 <Link
                   to='/sign-up'
-                  className='hover:text-primary font-medium underline underline-offset-4'
+                  className='text-foreground hover:text-amber-600 dark:hover:text-amber-400 font-medium underline decoration-amber-500/60 underline-offset-4'
                 >
                   {t('Sign up')}
                 </Link>

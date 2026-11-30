@@ -398,7 +398,7 @@ export function UserAuthForm({
             {/* Submit Button */}
             <Button
               type='submit'
-              className='mt-2 w-full justify-center gap-2'
+              className='mt-2 h-11 w-full justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 font-semibold text-zinc-950 shadow-md shadow-amber-500/20 hover:from-amber-400 hover:to-orange-400'
               disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
             >
               {isLoading ? <Loader2 className='animate-spin' /> : <LogIn />}
