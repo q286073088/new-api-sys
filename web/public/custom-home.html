@@ -2337,7 +2337,7 @@ print(res.content)</code></pre>
             <div class="calc-models-grid">
               <label for="m_ds" class="calc-model-card lbl-ds" data-model="deepseek-v4.1-flash">
                 <span class="m-card-name">deepseek-v4.1-flash</span>
-                <span class="m-card-badge">95%缓存 · 3折</span>
+                <span class="m-card-badge">99%缓存 · 3折</span>
               </label>
               <label for="m_claude" class="calc-model-card lbl-claude" data-model="gpt-6.2-sol">
                 <span class="m-card-name">gpt-6.2-sol</span>
@@ -2354,7 +2354,7 @@ print(res.content)</code></pre>
             </div>
             <div class="select-wrapper" style="margin-top: 10px; display: none;">
               <select class="calc-select" id="calcModelSelect">
-                <option value="deepseek-v4.1-flash" data-cache="0.95" data-discount="0.3" data-label="3折特惠" data-hit="0.03" data-miss="0.30" data-out="1.20" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
+                <option value="deepseek-v4.1-flash" data-cache="0.99" data-discount="0.3" data-label="3折特惠" data-hit="0.03" data-miss="0.30" data-out="1.20" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
                 <option value="gpt-6.2-sol" data-cache="0.90" data-discount="0.3" data-label="3折特惠" data-hit="0.03" data-miss="0.60" data-out="2.40" data-origmiss="2.00" data-origout="8.00">gpt-6.2-sol</option>
                 <option value="claude-opus-5-5" data-cache="0.90" data-discount="0.4" data-label="4折特惠" data-hit="0.08" data-miss="1.60" data-out="6.00" data-origmiss="4.00" data-origout="15.00">claude-opus-5-5</option>
                 <option value="gpt-6.2-astra" data-cache="0.90" data-discount="0.3" data-label="3折特惠" data-hit="0.30" data-miss="3.00" data-out="9.00" data-origmiss="10.00" data-origout="30.00">gpt-6.2-astra</option>
@@ -2382,31 +2382,31 @@ print(res.content)</code></pre>
           <div class="calc-field">
             <div class="slider-label-row">
               <label class="calc-label">真实生产环境流量分布模型</label>
-              <span class="cache-hit-tag" id="cacheHitRateTag">✓ 智能上下文缓存命中率: 95%</span>
+              <span class="cache-hit-tag" id="cacheHitRateTag">✓ 智能上下文缓存命中率: 99%</span>
             </div>
             <div class="ratio-bar-box">
-              <div class="ratio-segment hit" id="ratioSegHit" style="width: 91.2%; white-space: nowrap; overflow: hidden;">缓存命中: 91.2%</div>
-              <div class="ratio-segment miss" id="ratioSegMiss" style="width: 4.8%; white-space: nowrap; overflow: hidden;">4.8%</div>
+              <div class="ratio-segment hit" id="ratioSegHit" style="width: 95.04%; white-space: nowrap; overflow: hidden;">缓存命中: 95.04%</div>
+              <div class="ratio-segment miss" id="ratioSegMiss" style="width: 0.96%; min-width: 8px; white-space: nowrap; overflow: hidden;"></div>
               <div class="ratio-segment out" id="ratioSegOut" style="width: 4.0%; white-space: nowrap; overflow: hidden;">4%</div>
             </div>
             <div class="ratio-legend-row">
-              <span class="legend-item"><span class="legend-dot hit"></span> <span id="legendHitText">命中缓存输入 (91.2%)</span></span>
-              <span class="legend-item"><span class="legend-dot miss"></span> <span id="legendMissText">首次未缓存输入 (4.8%)</span></span>
+              <span class="legend-item"><span class="legend-dot hit"></span> <span id="legendHitText">命中缓存输入 (95.04%)</span></span>
+              <span class="legend-item"><span class="legend-dot miss"></span> <span id="legendMissText">首次未缓存输入 (0.96%)</span></span>
               <span class="legend-item"><span class="legend-dot out"></span> 模型生成输出 (4.0%)</span>
             </div>
           </div>
         </div>
 
         <div class="calc-results-col">
-          <!-- 1. deepseek-v4.1-flash（95%缓存，3折，按输入1输出4计算） -->
+          <!-- 1. deepseek-v4.1-flash（99%缓存，3折，按输入1输出4计算） -->
           <div class="result-card result-detail-view" id="view_ds">
             <div class="result-card-header">
               <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag">平台专属 3折 · 叠加 95% 缓存立省 92%</span>
+              <span class="save-tag">平台专属 3折 · 叠加 99% 缓存立省 93%</span>
             </div>
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val">8.98</span>
+              <span class="price-val">7.94</span>
               <span class="price-sub">折后实付 / 1亿Tokens</span>
             </div>
             <div class="result-breakdown">
@@ -2415,12 +2415,12 @@ print(res.content)</code></pre>
                 <span style="color: var(--brand-orange); font-weight: 700;">3折特惠 (原厂价 × 0.3)</span>
               </div>
               <div class="breakdown-row">
-                <span>缓存命中输入 (91.2% 命中):</span>
-                <span>¥2.74 (91.2M Tokens)</span>
+                <span>缓存命中输入 (95.04% 命中):</span>
+                <span>¥2.85 (95.04M Tokens)</span>
               </div>
               <div class="breakdown-row">
-                <span>首次未缓存输入 (4.8% 首次未命中):</span>
-                <span>¥1.44 (4.8M Tokens)</span>
+                <span>首次未缓存输入 (0.96% 首次未命中):</span>
+                <span>¥0.29 (0.96M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>模型输出回复 (4.0% 输出):</span>
@@ -3000,11 +3000,13 @@ print(res.content)</code></pre>
       var totalInputMillion = totalTokensMillion * 0.96;
       var totalOutputMillion = totalTokensMillion * 0.04;
 
-      var hitRatio = (96 * cacheRate).toFixed(1);
-      var missRatio = (96 * (1 - cacheRate)).toFixed(1);
+      var hitRatio = String(Number((96 * cacheRate).toFixed(2)));
+      var missRatio = String(Number((96 * (1 - cacheRate)).toFixed(2)));
 
       var hitInputMillion = totalInputMillion * cacheRate;
       var missInputMillion = totalInputMillion * (1 - cacheRate);
+      var hitTokensLabel = String(Number(hitInputMillion.toFixed(2)));
+      var missTokensLabel = String(Number(missInputMillion.toFixed(2)));
 
       var costHit = hitInputMillion * priceHitPer1M;
       var costMiss = missInputMillion * priceMissPer1M;
@@ -3032,7 +3034,8 @@ print(res.content)</code></pre>
       }
       if (ratioSegMiss) {
         ratioSegMiss.style.width = missRatio + '%';
-        ratioSegMiss.textContent = missRatio + '%';
+        ratioSegMiss.style.minWidth = parseFloat(missRatio) < 3 ? '8px' : '0px';
+        ratioSegMiss.textContent = parseFloat(missRatio) >= 3 ? (missRatio + '%') : '';
       }
       if (legendHitText) legendHitText.textContent = '命中缓存输入 (' + hitRatio + '%)';
       if (legendMissText) legendMissText.textContent = '首次未缓存输入 (' + missRatio + '%)';
@@ -3050,9 +3053,9 @@ print(res.content)</code></pre>
         if (rows.length >= 5) {
           rows[0].children[1].textContent = discountLabel + ' (原厂价 × ' + discountFactor + ')';
           rows[1].children[0].textContent = '缓存命中输入 (' + hitRatio + '% 命中):';
-          rows[1].children[1].textContent = '¥' + costHit.toFixed(2) + ' (' + hitInputMillion.toFixed(1) + 'M Tokens)';
+          rows[1].children[1].textContent = '¥' + costHit.toFixed(2) + ' (' + hitTokensLabel + 'M Tokens)';
           rows[2].children[0].textContent = '首次未缓存输入 (' + missRatio + '% 首次未命中):';
-          rows[2].children[1].textContent = '¥' + costMiss.toFixed(2) + ' (' + missInputMillion.toFixed(1) + 'M Tokens)';
+          rows[2].children[1].textContent = '¥' + costMiss.toFixed(2) + ' (' + missTokensLabel + 'M Tokens)';
           rows[3].children[1].textContent = '¥' + costOut.toFixed(2) + ' (' + totalOutputMillion.toFixed(1) + 'M Tokens)';
           rows[4].children[1].textContent = '约 ¥' + costOriginal.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         }
