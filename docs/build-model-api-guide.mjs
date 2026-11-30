@@ -13,7 +13,7 @@ const { JSDOM } = await import(pathToFileURL(require.resolve("jsdom")).href);
 const source = await readFile(new URL("./model-api-guide.zh-CN.md", import.meta.url), "utf8");
 const highlighter = await createHighlighter({
   themes: ["vitesse-dark"],
-  langs: ["bash", "http", "python", "javascript", "json"],
+  langs: ["bash", "http", "python", "javascript", "json", "toml", "yaml"],
 });
 const codeSamples = [];
 const sections = [];
@@ -27,7 +27,9 @@ const sectionIds = [
   "retrieval",
   "audio",
   "tasks",
-  "clients",
+  "coding-tools",
+  "desktop-clients",
+  "automation",
   "troubleshooting",
   "limits",
 ];
@@ -41,7 +43,9 @@ const sectionLabels = [
   "向量与重排序",
   "语音与实时交互",
   "视频与异步任务",
-  "客户端配置",
+  "AI 编程工具",
+  "桌面客户端",
+  "自动化平台",
   "错误与重试",
   "接入边界",
 ];
@@ -85,6 +89,8 @@ const markdown = new Marked({
           javascript: "Node.js",
           http: "HTTP",
           json: "JSON",
+          toml: "TOML",
+          yaml: "YAML",
         }[lang] || lang;
       const code = highlighter.codeToHtml(token.text, { lang, theme: "vitesse-dark" });
       return `<figure class="code-block"><figcaption><span class="code-language">${label}</span><button type="button" class="copy-code" data-copy-code="${id}" aria-label="复制 ${label} 代码"><svg class="icon" aria-hidden="true"><use href="#icon-copy"/></svg><span>复制</span></button></figcaption>${code}</figure>`;
@@ -145,13 +151,14 @@ for (const [index, section] of sections.entries()) {
   const next = sections[index + 1];
   const pager = `<nav class="page-navigation" aria-label="章节翻页">${previous ? `<a href="#${previous.id}"><small>← 上一章</small><strong>${previous.label}</strong></a>` : "<span></span>"}${next ? `<a class="next-page" href="#${next.id}"><small>下一章 →</small><strong>${next.label}</strong></a>` : "<span></span>"}</nav>`;
   panels.push(
-    `<section class="doc-panel" data-section="${section.id}" ${index ? "hidden" : ""}><div class="document-layout"><div class="prose">${index === 0 ? "<!-- INTRO -->" : ""}${html}${pager}</div><aside class="on-this-page"><p>本页目录</p>${toc || `<a href="#${section.id}">${section.label}</a>`}<div class="aside-note">API 根地址<code>api.flystarglobal.com</code><a href="#images">图片编辑怎么调用？ ↗</a></div></aside></div></section>`,
+    `<section class="doc-panel" data-section="${section.id}" ${index ? "hidden" : ""}><div class="document-layout"><div class="prose">${index === 0 ? "<!-- INTRO -->" : ""}${html}${pager}</div><aside class="on-this-page"><p>本页目录</p>${toc || `<a href="#${section.id}">${section.label}</a>`}<div class="aside-note">API 根地址<code>api.flystarai.com</code><a href="#images">图片编辑怎么调用？ ↗</a></div></aside></div></section>`,
   );
 }
 const groups = [
   { title: "开始接入", start: 0, end: 2 },
   { title: "模型与接口", start: 2, end: 9 },
-  { title: "开发资源", start: 9, end: 12 },
+  { title: "应用与集成", start: 9, end: 12 },
+  { title: "排障与参考", start: 12, end: 14 },
 ];
 const navigation = groups
   .map(

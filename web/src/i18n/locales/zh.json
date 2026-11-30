@@ -3656,6 +3656,7 @@
     "Limited quota total": "有限额度总额",
     "Limited quota used": "有限额度已用",
     "Limits only token-specific Auto snapshots. Global Auto inheritance remains unlimited.": "仅限制令牌专属的 Auto 快照；继承全局 Auto 时不受此限制。",
+    "Optional. Leave empty to use the built-in API guide.": "可选。留空时使用内置的 API 接入指南。",
     "Limits token selection to a probability mass": "按概率质量限制词元选择范围",
     "LingYiWanWu": "LingYiWanWu",
     "Link to your documentation site": "您的文档站点链接",

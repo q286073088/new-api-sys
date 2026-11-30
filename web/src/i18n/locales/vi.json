@@ -3656,6 +3656,7 @@
     "Limited quota total": "Tổng hạn mức giới hạn",
     "Limited quota used": "Hạn mức giới hạn đã dùng",
     "Limits only token-specific Auto snapshots. Global Auto inheritance remains unlimited.": "Chỉ giới hạn cấu hình Auto riêng của token. Việc kế thừa Auto toàn cục không bị giới hạn.",
+    "Optional. Leave empty to use the built-in API guide.": "Tùy chọn. Để trống để dùng hướng dẫn API tích hợp.",
     "Limits token selection to a probability mass": "Giới hạn lựa chọn token theo khối xác suất",
     "LingYiWanWu": "LingYiWanWu",
     "Link to your documentation site": "Liên kết đến trang web tài liệu của bạn",

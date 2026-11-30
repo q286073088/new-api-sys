@@ -3656,6 +3656,7 @@
     "Limited quota total": "Общий лимит",
     "Limited quota used": "Использовано лимита",
     "Limits only token-specific Auto snapshots. Global Auto inheritance remains unlimited.": "Ограничивает только снимки Auto для отдельных токенов. Глобальное наследование Auto не ограничено.",
+    "Optional. Leave empty to use the built-in API guide.": "Необязательно. Оставьте пустым, чтобы использовать встроенное руководство по API.",
     "Limits token selection to a probability mass": "Ограничивает выбор токенов суммарной вероятностью",
     "LingYiWanWu": "LingYiWanWu",
     "Link to your documentation site": "Ссылка на ваш сайт документации",

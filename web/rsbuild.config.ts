@@ -78,6 +78,11 @@ export default defineConfig(({ envMode }) => {
       distPath: {
         root: 'dist',
       },
+      // The built-in API guide lives outside web/ so the gateway can embed it
+      // with the rest of the dashboard assets.
+      copy: [
+        { from: '../docs/model-api-guide.html', to: 'model-api-guide.html' },
+      ],
       // Rely on Rsbuild default legalComments ("linked" → per-chunk *.LICENSE.txt) in all modes.
       // Do not set "none" in production: that strips minifier-preserved third-party notices and
       // extracted license files, which some distributions require for open-source compliance.

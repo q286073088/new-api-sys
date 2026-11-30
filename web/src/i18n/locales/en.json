@@ -3656,6 +3656,7 @@
     "Limited quota total": "Limited quota total",
     "Limited quota used": "Limited quota used",
     "Limits only token-specific Auto snapshots. Global Auto inheritance remains unlimited.": "Limits only token-specific Auto snapshots. Global Auto inheritance remains unlimited.",
+    "Optional. Leave empty to use the built-in API guide.": "Optional. Leave empty to use the built-in API guide.",
     "Limits token selection to a probability mass": "Limits token selection to a probability mass",
     "LingYiWanWu": "LingYiWanWu",
     "Link to your documentation site": "Link to your documentation site",

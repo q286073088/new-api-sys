@@ -3656,6 +3656,7 @@
     "Limited quota total": "有限クォータ総量",
     "Limited quota used": "有限クォータ使用量",
     "Limits only token-specific Auto snapshots. Global Auto inheritance remains unlimited.": "トークン固有の Auto スナップショットだけを制限します。グローバル Auto の継承には上限がありません。",
+    "Optional. Leave empty to use the built-in API guide.": "任意。空欄の場合は組み込みの API ガイドを使用します。",
     "Limits token selection to a probability mass": "確率質量でトークン選択を制限します",
     "LingYiWanWu": "LingYiWanWu",
     "Link to your documentation site": "ドキュメントサイトへのリンク",

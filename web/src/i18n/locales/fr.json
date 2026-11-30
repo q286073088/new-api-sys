@@ -3656,6 +3656,7 @@
     "Limited quota total": "Quota limité total",
     "Limited quota used": "Quota limité utilisé",
     "Limits only token-specific Auto snapshots. Global Auto inheritance remains unlimited.": "Limite uniquement les instantanés Auto propres aux jetons. L’héritage Auto global reste illimité.",
+    "Optional. Leave empty to use the built-in API guide.": "Facultatif. Laisser vide pour utiliser le guide API intégré.",
     "Limits token selection to a probability mass": "Limite la sélection des tokens par masse de probabilité",
     "LingYiWanWu": "LingYiWanWu",
     "Link to your documentation site": "Lien vers votre site de documentation",
