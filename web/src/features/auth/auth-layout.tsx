@@ -50,8 +50,6 @@ const PROVIDER_MARQUEE_ITEMS: ProviderMarqueeItem[] = [
 
 function AuthShowcasePanel() {
   const { t } = useTranslation()
-  const siteOrigin =
-    typeof window !== 'undefined' ? window.location.origin : ''
 
   const stats = [
     { value: '100+', label: t('Available Models') },
@@ -219,9 +217,9 @@ function AuthShowcasePanel() {
           ))}
         </div>
 
-        {siteOrigin ? (
-          <div className='font-mono text-xs text-zinc-500'>{siteOrigin}</div>
-        ) : null}
+        <div className='font-mono text-xs tracking-wide text-[#a8a59e]'>
+          {t('FLYSTAR · Peace of Mind with Every Call')}
+        </div>
       </div>
     </aside>
   )
