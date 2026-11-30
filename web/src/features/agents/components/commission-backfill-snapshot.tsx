@@ -232,12 +232,19 @@ export function CommissionBackfillSnapshot(props: {
               header: t('Covered rate'),
               cell: (commission) => fmt.rate(commission.covered_rate_bps),
             },
-            {
-              id: 'deduction',
-              header: t('Referral deduction'),
-              cell: (commission) =>
-                fmt.money(commission.referral_deduction_cents),
-            },
+            ...(row.agent_commissions.some(
+              (commission) => commission.referral_deduction_cents > 0
+            )
+              ? [
+                  {
+                    id: 'deduction',
+                    header: t('Historical referral deduction'),
+                    cell: (
+                      commission: (typeof row.agent_commissions)[number]
+                    ) => fmt.money(commission.referral_deduction_cents),
+                  },
+                ]
+              : []),
             {
               id: 'amount',
               header: t('Commission amount'),

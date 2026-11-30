@@ -21,6 +21,7 @@ export interface AgentSettings {
   delay_days: number
   minimum_withdrawal_cents: number
   withdrawal_fee_bps: number
+  balance_transfer_rate_bps: number
 }
 
 export interface AgentLevel {
@@ -156,6 +157,7 @@ export interface AgentPathNode {
 export interface AgentBalanceTransferQuote {
   amount_cents: number
   quota: number
+  conversion_rate_bps: number
   base_price: string
   quota_per_unit: string
 }

@@ -182,8 +182,8 @@ func agentRatio(amount, numerator, denominator int64, round bool) int64 {
 	}
 	return product.Int64()
 }
-func agentCommissionCents(paid int64, rate, covered int, deduction int64) int64 {
-	return max(int64(0), agentRatio(paid, int64(max(0, rate-covered)), 10000, false)-deduction)
+func agentCommissionCents(paid int64, rate, covered int) int64 {
+	return agentRatio(paid, int64(max(0, rate-covered)), 10000, false)
 }
 func agentAccount(tx *gorm.DB, userID int) (*AgentAccount, error) {
 	account := AgentAccount{UserID: userID}

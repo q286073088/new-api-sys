@@ -209,10 +209,14 @@ export function BalanceTransfer(props: {
           if (!open && !mutation.isPending) setQuote(null)
         }}
         title={t('Confirm balance transfer')}
-        desc={t('Transfer {{amount}} to API balance ({{quota}})?', {
-          amount: fmt.money(quote?.amount_cents ?? 0),
-          quota: formatQuota(quote?.quota ?? 0),
-        })}
+        desc={t(
+          'Transfer {{amount}} to API balance ({{quota}}) using a {{rate}} conversion multiplier?',
+          {
+            amount: fmt.money(quote?.amount_cents ?? 0),
+            quota: formatQuota(quote?.quota ?? 0),
+            rate: fmt.rate(quote?.conversion_rate_bps ?? 10000),
+          }
+        )}
         handleConfirm={submit}
         isLoading={mutation.isPending}
       />

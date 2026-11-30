@@ -172,7 +172,8 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 	if order.ReferralBaseQuota != nil {
 		p.BaseQuota, p.BaseSource = *order.ReferralBaseQuota, "order_snapshot"
 	} else {
-		quote, err := QuoteAgentBalanceTransfer(p.PaidCents)
+		// Referral bases use only the recharge price, never the agent cash multiplier.
+		quote, err := quoteAgentCashConversion(p.PaidCents, setting.AgentBalanceTransferDefaultRateBPS)
 		if err != nil {
 			p.BlockedReason = "invalid_base"
 			return p, nil
@@ -189,7 +190,6 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 		return nil, err
 	}
 	p.Path = path
-	var rewardQuota int64
 	if referral.Enabled {
 		for i, rate := range []float64{referral.Level1Percent, referral.Level2Percent} {
 			if i >= len(path) {
@@ -207,12 +207,10 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 				directID = path[i-1].UserID
 			}
 			p.ReferralRewards = append(p.ReferralRewards, ReferralReward{TopUpID: order.Id, UserID: path[i].UserID, InviteeID: order.UserId, DirectInviteeID: directID, Level: i + 1, BaseQuota: p.BaseQuota, Rate: rate, Quota: quota, Status: ReferralRewardPending})
-			rewardQuota += int64(quota)
 		}
 	}
 	if agents.Enabled {
-		deduction := agentRatio(p.PaidCents, rewardQuota, int64(p.BaseQuota), false)
-		p.AgentCommissions = planAgentCommissions(order, path, p.PaidCents, deduction)
+		p.AgentCommissions = planAgentCommissions(order, path, p.PaidCents)
 	}
 	positive := len(p.ReferralRewards) > 0
 	for _, commission := range p.AgentCommissions {

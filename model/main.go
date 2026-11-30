@@ -388,6 +388,9 @@ func migrateDB() error {
 	if err != nil {
 		return err
 	}
+	if err := migrateAgentBalanceTransferRate(DB); err != nil {
+		return err
+	}
 	if err := InitializeInvoiceOrderCutover(DB); err != nil {
 		return err
 	}

@@ -87,7 +87,7 @@ func agentInvitationPath(tx *gorm.DB, userID int) ([]agentPathNode, error) {
 
 // planAgentCommissions is shared by paid top-ups and explicit historical backfills.
 // The enclosing snapshot stores the path once; persistence attaches it to each row.
-func planAgentCommissions(topUp *TopUp, path []agentPathNode, paidCents, deduction int64) []AgentCommission {
+func planAgentCommissions(topUp *TopUp, path []agentPathNode, paidCents int64) []AgentCommission {
 	commissions := []AgentCommission{}
 	covered := 0
 	for _, node := range path {
@@ -97,16 +97,16 @@ func planAgentCommissions(topUp *TopUp, path []agentPathNode, paidCents, deducti
 		commissions = append(commissions, AgentCommission{
 			TopUpID: topUp.Id, TradeNo: topUp.TradeNo, UserID: node.UserID, InviteeID: topUp.UserId,
 			PaidCents: paidCents, RateBPS: node.RateBPS, CoveredRateBPS: covered,
-			ReferralDeductionCents: deduction, AmountCents: agentCommissionCents(paidCents, node.RateBPS, covered, deduction),
-			Status: "pending",
+			AmountCents: agentCommissionCents(paidCents, node.RateBPS, covered),
+			Status:      "pending",
 		})
 		covered = max(covered, node.RateBPS)
 	}
 	return commissions
 }
 
-// Called in the same payment transaction, after ordinary rewards exist. No
-// background task ever discovers old top-ups to calculate new commissions.
+// Called in the payment transaction for eligible CNY top-ups. Agent commissions
+// use verified cash receipts and never inspect ordinary referral rewards.
 func snapshotAgentCommissions(tx *gorm.DB, topUp *TopUp) error {
 	var existing AgentOrderSnapshot
 	if err := tx.First(&existing, topUp.Id).Error; err == nil {
@@ -153,21 +153,7 @@ func snapshotAgentCommissions(tx *gorm.DB, topUp *TopUp) error {
 	if err := tx.Create(&snapshot).Error; err != nil {
 		return err
 	}
-	var rewards []ReferralReward
-	if err := tx.Where("top_up_id = ?", topUp.Id).Find(&rewards).Error; err != nil {
-		return err
-	}
-	var rewardQuota int64
-	for _, reward := range rewards {
-		if reward.Status != ReferralRewardCancelled {
-			rewardQuota += int64(reward.Quota)
-		}
-	}
-	var deduction int64
-	if topUp.ReferralBaseQuota != nil && *topUp.ReferralBaseQuota > 0 {
-		deduction = agentRatio(snapshot.PaidCents, rewardQuota, int64(*topUp.ReferralBaseQuota), false)
-	}
-	for _, commission := range planAgentCommissions(topUp, path, snapshot.PaidCents, deduction) {
+	for _, commission := range planAgentCommissions(topUp, path, snapshot.PaidCents) {
 		commission.PathSnapshot = snapshot.PathSnapshot
 		commission.CreatedAt = topUp.CompleteTime
 		commission.AvailableAt = topUp.CompleteTime + int64(config.DelayDays)*86400

@@ -20,9 +20,28 @@ func setupAgentDatabase(t *testing.T, dialect string) {
 	setupReferralDatabase(t, dialect, false)
 	old := setting.GetAgentSetting()
 	t.Cleanup(func() { require.NoError(t, setting.UpdateAgentSetting(common.GetJsonString(old))) })
-	require.NoError(t, setting.UpdateAgentSetting(`{"enabled":true,"delay_days":3,"minimum_withdrawal_cents":100,"withdrawal_fee_bps":0}`))
+	require.NoError(t, setting.UpdateAgentSetting(`{"enabled":true,"delay_days":3,"minimum_withdrawal_cents":100,"withdrawal_fee_bps":0,"balance_transfer_rate_bps":10000}`))
 	require.NoError(t, setting.UpdateReferralSetting(`{"enabled":true,"level1_percent":3,"level2_percent":2,"delay_days":3}`))
 	t.Setenv("CRYPTO_SECRET", "agent-durable-test-key")
+}
+
+func TestAgentBalanceTransferRateSettingCompatibility(t *testing.T) {
+	legacy := `{"enabled":true,"delay_days":3,"minimum_withdrawal_cents":10000,"withdrawal_fee_bps":0}`
+	parsed, err := setting.ParseAgentSetting(legacy)
+	require.NoError(t, err)
+	assert.Equal(t, 10000, parsed.BalanceTransferRateBPS, "legacy settings keep the original one-to-one conversion")
+
+	for _, rate := range []int{10000, 99999} {
+		value := fmt.Sprintf(`{"enabled":true,"delay_days":3,"minimum_withdrawal_cents":10000,"withdrawal_fee_bps":0,"balance_transfer_rate_bps":%d}`, rate)
+		parsed, err := setting.ParseAgentSetting(value)
+		require.NoError(t, err)
+		assert.Equal(t, rate, parsed.BalanceTransferRateBPS)
+	}
+	for _, rate := range []int{0, 9999, 100000} {
+		value := fmt.Sprintf(`{"enabled":true,"delay_days":3,"minimum_withdrawal_cents":10000,"withdrawal_fee_bps":0,"balance_transfer_rate_bps":%d}`, rate)
+		_, err := setting.ParseAgentSetting(value)
+		assert.Error(t, err)
+	}
 }
 
 // Twelve invitation edges ensure agents are not limited to ordinary referral depth.
@@ -61,11 +80,11 @@ func TestAgentCommissionDatabaseMatrix(t *testing.T) {
 				rates []int
 				want  []int64
 			}{
-				{[]int{3000}, []int64{2500}},
-				{[]int{3000, 1000}, []int64{1500, 500}},
-				{[]int{3000, 2000, 1000}, []int64{500, 500, 500}},
-				{[]int{3000, 1000, 4000}, []int64{0, 0, 3500}},
-				{[]int{3000, 3000}, []int64{0, 2500}},
+				{[]int{3000}, []int64{3000}},
+				{[]int{3000, 1000}, []int64{2000, 1000}},
+				{[]int{3000, 2000, 1000}, []int64{1000, 1000, 1000}},
+				{[]int{3000, 1000, 4000}, []int64{0, 0, 4000}},
+				{[]int{3000, 3000}, []int64{0, 3000}},
 			}
 			for i, tc := range cases {
 				buyer, ids := agentTestTeam(t, i, tc.rates)
@@ -76,7 +95,7 @@ func TestAgentCommissionDatabaseMatrix(t *testing.T) {
 				for j, c := range records {
 					assert.Equal(t, ids[j], c.UserID)
 					assert.Equal(t, tc.want[j], c.AmountCents)
-					assert.EqualValues(t, 500, c.ReferralDeductionCents)
+					assert.Zero(t, c.ReferralDeductionCents)
 					assert.EqualValues(t, 10000, c.PaidCents)
 					assert.Equal(t, c.CreatedAt+3*86400, c.AvailableAt)
 				}
@@ -140,18 +159,26 @@ func TestAgentCashEligibilityAndReferralInteraction(t *testing.T) {
 			order := agentTestTopUp(t, buyer, "agent-referral-overlap", 10000)
 			var overlap AgentCommission
 			require.NoError(t, DB.Where("top_up_id = ? AND user_id = ?", order.Id, buyerUser.InviterId).First(&overlap).Error)
-			assert.EqualValues(t, 2500, overlap.AmountCents)
+			assert.EqualValues(t, 3000, overlap.AmountCents)
 			var reward ReferralReward
 			require.NoError(t, DB.Where("top_up_id = ? AND user_id = ?", order.Id, buyerUser.InviterId).First(&reward).Error)
 			assert.Equal(t, 3000, reward.Quota)
+			require.NoError(t, setting.UpdateReferralSetting(`{"enabled":false,"level1_percent":3,"level2_percent":2,"delay_days":3}`))
+			noReferralOrder := agentTestTopUp(t, buyer, "agent-no-referral-reward", 10000)
+			var noReferralCommission AgentCommission
+			require.NoError(t, DB.Where("top_up_id = ?", noReferralOrder.Id).First(&noReferralCommission).Error)
+			assert.EqualValues(t, 3000, noReferralCommission.AmountCents)
+			var noReferralRewardCount int64
+			require.NoError(t, DB.Model(&ReferralReward{}).Where("top_up_id = ?", noReferralOrder.Id).Count(&noReferralRewardCount).Error)
+			assert.Zero(t, noReferralRewardCount)
 			// Only one parent: no phantom second-level deduction.
 			direct := User{Username: "agent-direct", AffCode: "agent-direct", InviterId: ids[0], Status: common.UserStatusEnabled}
 			require.NoError(t, DB.Create(&direct).Error)
 			directOrder := agentTestTopUp(t, direct.Id, "agent-missing-second", 10000)
 			overlap = AgentCommission{}
 			require.NoError(t, DB.Where("top_up_id = ?", directOrder.Id).First(&overlap).Error)
-			assert.EqualValues(t, 2700, overlap.AmountCents)
-			assert.EqualValues(t, 300, overlap.ReferralDeductionCents)
+			assert.EqualValues(t, 3000, overlap.AmountCents)
+			assert.Zero(t, overlap.ReferralDeductionCents)
 			for i, tc := range []struct {
 				currency string
 				paid     int64
@@ -424,7 +451,7 @@ func agentTransferRequest(t *testing.T, cents int64, key string) AgentBalanceTra
 	t.Helper()
 	quote, err := QuoteAgentBalanceTransfer(cents)
 	require.NoError(t, err)
-	return AgentBalanceTransferRequest{AmountCents: cents, Quota: quote.Quota, BasePrice: quote.BasePrice, QuotaPerUnit: quote.QuotaPerUnit, RequestKey: key}
+	return AgentBalanceTransferRequest{AmountCents: cents, Quota: quote.Quota, ConversionRateBPS: quote.ConversionRateBPS, BasePrice: quote.BasePrice, QuotaPerUnit: quote.QuotaPerUnit, RequestKey: key}
 }
 
 func TestAgentBalanceTransferDatabaseMatrix(t *testing.T) {
@@ -441,6 +468,7 @@ func TestAgentBalanceTransferDatabaseMatrix(t *testing.T) {
 			require.NoError(t, DB.Model(&AgentAccount{}).Where("user_id = ?", user.Id).Updates(map[string]any{"available_cents": 20000, "frozen_cents": 1000}).Error)
 			request := agentTransferRequest(t, 7300, "transfer-request-001")
 			assert.Equal(t, 5000000, request.Quota, "base price only, without recharge discounts")
+			assert.Equal(t, 10000, request.ConversionRateBPS)
 			assert.Equal(t, "7.3", request.BasePrice)
 			transfer, err := TransferAgentBalance(user.Id, request)
 			require.NoError(t, err)
@@ -458,6 +486,12 @@ func TestAgentBalanceTransferDatabaseMatrix(t *testing.T) {
 			_, err = TransferAgentBalance(user.Id, changed)
 			require.ErrorContains(t, err, "基础比例已变更")
 			operation_setting.Price = 7.3
+			require.NoError(t, setting.UpdateAgentSetting(`{"enabled":true,"delay_days":3,"minimum_withdrawal_cents":100,"withdrawal_fee_bps":0,"balance_transfer_rate_bps":11000}`))
+			changedRate := request
+			changedRate.RequestKey = "transfer-rate-changed"
+			_, err = TransferAgentBalance(user.Id, changedRate)
+			require.ErrorContains(t, err, "兑换倍率")
+			require.NoError(t, setting.UpdateAgentSetting(`{"enabled":true,"delay_days":3,"minimum_withdrawal_cents":100,"withdrawal_fee_bps":0,"balance_transfer_rate_bps":10000}`))
 			floor := agentTransferRequest(t, 1, "transfer-request-cent")
 			assert.Equal(t, 684, floor.Quota)
 			_, err = TransferAgentBalance(user.Id, floor)
@@ -542,6 +576,54 @@ func TestAgentBalanceTransferDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestAgentBalanceTransferMultiplierDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupAgentDatabase(t, dialect)
+			operation_setting.Price, common.QuotaPerUnit = 7.3, 500000
+			require.NoError(t, setting.UpdateAgentSetting(`{"enabled":true,"delay_days":3,"minimum_withdrawal_cents":100,"withdrawal_fee_bps":0,"balance_transfer_rate_bps":11000}`))
+
+			user := User{Username: "cash-transfer-uplift", AffCode: "cash-transfer-uplift"}
+			require.NoError(t, DB.Create(&user).Error)
+			level := AgentLevel{Name: "transfer-uplift-level", RateBPS: 1000, Enabled: true}
+			require.NoError(t, SaveAgentLevel(&level, 1))
+			require.NoError(t, SaveAgentMember(&AgentMember{UserID: user.Id, LevelID: level.ID, Enabled: true}, 1))
+			require.NoError(t, DB.Model(&AgentAccount{}).Where("user_id = ?", user.Id).Update("available_cents", 10000).Error)
+
+			quote, err := QuoteAgentBalanceTransfer(7300)
+			require.NoError(t, err)
+			assert.Equal(t, 11000, quote.ConversionRateBPS)
+			assert.Equal(t, 5500000, quote.Quota)
+			floorQuote, err := QuoteAgentBalanceTransfer(1)
+			require.NoError(t, err)
+			assert.Equal(t, 753, floorQuote.Quota, "the final exact conversion is floored to one quota unit")
+
+			request := agentTransferRequest(t, 7300, "transfer-uplift-request")
+			transfer, err := TransferAgentBalance(user.Id, request)
+			require.NoError(t, err)
+			assert.Equal(t, 11000, transfer.ConversionRateBPS)
+			assert.Equal(t, 5500000, transfer.Quota)
+			var saved AgentBalanceTransfer
+			require.NoError(t, DB.First(&saved, transfer.ID).Error)
+			assert.Equal(t, 11000, saved.ConversionRateBPS)
+			var account AgentAccount
+			require.NoError(t, DB.First(&account, user.Id).Error)
+			assert.EqualValues(t, 2700, account.AvailableCents)
+			var updated User
+			require.NoError(t, DB.First(&updated, user.Id).Error)
+			assert.Equal(t, 5500000, updated.Quota)
+
+			require.NoError(t, setting.UpdateAgentSetting(`{"enabled":true,"delay_days":3,"minimum_withdrawal_cents":100,"withdrawal_fee_bps":0,"balance_transfer_rate_bps":99999}`))
+			maxRateQuote, err := QuoteAgentBalanceTransfer(7300)
+			require.NoError(t, err)
+			assert.Equal(t, 99999, maxRateQuote.ConversionRateBPS)
+			assert.Equal(t, 49999500, maxRateQuote.Quota)
+			_, err = QuoteAgentBalanceTransfer(MaxAgentCents)
+			assert.ErrorContains(t, err, "超出允许范围")
+		})
+	}
+}
+
 func TestCommissionBackfillDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
@@ -562,9 +644,9 @@ func TestCommissionBackfillDatabaseMatrix(t *testing.T) {
 			require.Len(t, preview.Path, 12)
 			require.Len(t, preview.ReferralRewards, 2)
 			require.Len(t, preview.AgentCommissions, 2)
-			assert.EqualValues(t, 500, preview.AgentCommissions[0].AmountCents)
-			assert.EqualValues(t, 1500, preview.AgentCommissions[1].AmountCents)
-			assert.EqualValues(t, 500, preview.AgentCommissions[1].ReferralDeductionCents)
+			assert.EqualValues(t, 1000, preview.AgentCommissions[0].AmountCents)
+			assert.EqualValues(t, 2000, preview.AgentCommissions[1].AmountCents)
+			assert.Zero(t, preview.AgentCommissions[1].ReferralDeductionCents)
 			var count int64
 			require.NoError(t, DB.Model(&ReferralReward{}).Count(&count).Error)
 			assert.Zero(t, count, "preview must not create rewards")
@@ -621,10 +703,10 @@ func TestCommissionBackfillDatabaseMatrix(t *testing.T) {
 			}
 			var account AgentAccount
 			require.NoError(t, DB.First(&account, ids[0]).Error)
-			assert.EqualValues(t, 1500, account.AvailableCents)
+			assert.EqualValues(t, 2000, account.AvailableCents)
 			account = AgentAccount{}
 			require.NoError(t, DB.First(&account, ids[1]).Error)
-			assert.EqualValues(t, 500, account.AvailableCents)
+			assert.EqualValues(t, 1000, account.AvailableCents)
 			for _, reward := range rewards {
 				var user User
 				require.NoError(t, DB.First(&user, reward.UserID).Error)
@@ -691,7 +773,7 @@ func TestCommissionBackfillLegacyUpgrade(t *testing.T) {
 			setupReferralDatabase(t, dialect, true)
 			oldAgent := setting.GetAgentSetting()
 			t.Cleanup(func() { require.NoError(t, setting.UpdateAgentSetting(common.GetJsonString(oldAgent))) })
-			require.NoError(t, setting.UpdateAgentSetting(`{"enabled":true,"delay_days":0,"minimum_withdrawal_cents":10000,"withdrawal_fee_bps":0}`))
+			require.NoError(t, setting.UpdateAgentSetting(`{"enabled":true,"delay_days":0,"minimum_withdrawal_cents":10000,"withdrawal_fee_bps":0,"balance_transfer_rate_bps":11000}`))
 			require.NoError(t, setting.UpdateReferralSetting(`{"enabled":true,"level1_percent":3,"level2_percent":2,"delay_days":0}`))
 			referralUsers(t)
 			require.NoError(t, DB.Model(&User{}).Where("id = ?", 3).Updates(map[string]any{"inviter_id": 0, "quota": 765432}).Error)
@@ -720,8 +802,8 @@ func TestCommissionBackfillLegacyUpgrade(t *testing.T) {
 			assert.Equal(t, 50000, preview.BaseQuota, "derive from actual Money and today's base price without discounts")
 			assert.Equal(t, 1500, preview.ReferralRewards[0].Quota)
 			assert.Equal(t, 1000, preview.ReferralRewards[1].Quota)
-			assert.EqualValues(t, 500, preview.AgentCommissions[0].AmountCents)
-			assert.EqualValues(t, 1500, preview.AgentCommissions[1].AmountCents)
+			assert.EqualValues(t, 1000, preview.AgentCommissions[0].AmountCents)
+			assert.EqualValues(t, 2000, preview.AgentCommissions[1].AmountCents)
 			request := CommissionBackfillRequest{TradeNo: legacy.TradeNo, PreviewHash: preview.PreviewHash, Reason: "历史订单补发"}
 			require.NoError(t, BackfillOrderCommissions(request, 1))
 			var buyer, parent, root User

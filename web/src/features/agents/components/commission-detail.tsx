@@ -51,7 +51,14 @@ export function CommissionDetail(props: {
           [t('Commission amount'), fmt.money(row.amount_cents)],
           [t('Commission rate'), fmt.rate(row.rate_bps)],
           [t('Covered rate'), fmt.rate(row.covered_rate_bps)],
-          [t('Referral deduction'), fmt.money(row.referral_deduction_cents)],
+          ...(row.referral_deduction_cents > 0
+            ? [
+                [
+                  t('Historical referral deduction'),
+                  fmt.money(row.referral_deduction_cents),
+                ],
+              ]
+            : []),
           [t('Created At'), fmt.time(row.created_at)],
           [t('Available At'), fmt.time(row.available_at)],
           [t('Settled At'), fmt.time(row.settled_at)],

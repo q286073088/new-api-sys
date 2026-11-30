@@ -36,6 +36,19 @@ type releasedReferralTopUp struct {
 
 func (releasedReferralTopUp) TableName() string { return "top_ups" }
 
+type releasedAgentBalanceTransfer struct {
+	ID           int    `json:"id"`
+	UserID       int    `json:"user_id" gorm:"index;uniqueIndex:idx_agent_transfer_request"`
+	RequestKey   string `json:"-" gorm:"type:varchar(80);uniqueIndex:idx_agent_transfer_request"`
+	AmountCents  int64  `json:"amount_cents"`
+	Quota        int    `json:"quota"`
+	BasePrice    string `json:"base_price" gorm:"type:varchar(340)"`
+	QuotaPerUnit string `json:"quota_per_unit" gorm:"type:varchar(340)"`
+	CreatedAt    int64  `json:"created_at"`
+}
+
+func (releasedAgentBalanceTransfer) TableName() string { return "agent_balance_transfers" }
+
 func setupReferralDatabase(t *testing.T, dialect string, released bool) {
 	t.Helper()
 	dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
@@ -100,7 +113,7 @@ func setupReferralDatabase(t *testing.T, dialect string, released bool) {
 		assert.NoError(t, setting.UpdateReferralSetting(common.GetJsonString(oldReferral)))
 	})
 	if released {
-		require.NoError(t, db.AutoMigrate(&User{}, &releasedReferralTopUp{}, &Option{}))
+		require.NoError(t, db.AutoMigrate(&User{}, &releasedReferralTopUp{}, &releasedAgentBalanceTransfer{}, &Option{}))
 	} else {
 		require.NoError(t, migrateDB())
 		require.NoError(t, migrateDB())
@@ -463,6 +476,8 @@ func TestReferralReleasedSchemaMigration(t *testing.T) {
 		t.Run(dialect, func(t *testing.T) {
 			setupReferralDatabase(t, dialect, true)
 			referralUsers(t)
+			legacyTransfer := releasedAgentBalanceTransfer{UserID: 1, RequestKey: "legacy-transfer-001", AmountCents: 10000, Quota: 1000, BasePrice: "1", QuotaPerUnit: "1000", CreatedAt: 1}
+			require.NoError(t, DB.Create(&legacyTransfer).Error)
 			oldOrder := releasedReferralTopUp{UserId: 3, Amount: 100, Money: 100, TradeNo: "released-order", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess}
 			require.NoError(t, DB.Create(&oldOrder).Error)
 			require.NoError(t, migrateDB())
@@ -472,6 +487,9 @@ func TestReferralReleasedSchemaMigration(t *testing.T) {
 			assert.Empty(t, recorder.schemaMutations(), "restarting must not repeat DDL for referral, agent or invoice tables")
 			var order TopUp
 			require.NoError(t, DB.First(&order, oldOrder.Id).Error)
+			var migratedTransfer AgentBalanceTransfer
+			require.NoError(t, DB.Where("request_key = ?", legacyTransfer.RequestKey).First(&migratedTransfer).Error)
+			assert.Equal(t, 10000, migratedTransfer.ConversionRateBPS, "legacy conversions retain the neutral multiplier")
 			assert.Nil(t, order.ReferralBaseQuota)
 			assert.Equal(t, common.TopUpStatusSuccess, order.Status)
 			assert.EqualValues(t, 100, order.Amount)
