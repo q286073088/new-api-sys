@@ -34,7 +34,7 @@ export function SignIn() {
     <AuthLayout>
       <div className='w-full space-y-6'>
         <div className='space-y-2'>
-          <p className='text-[11px] font-semibold tracking-[0.18em] text-sky-600 uppercase dark:text-sky-400'>
+          <p className='text-[11px] font-semibold tracking-[0.18em] text-[#d97757] uppercase dark:text-[#e08365]'>
             {t('Welcome back')}
           </p>
           <h2 className='text-3xl font-bold tracking-tight'>
@@ -46,7 +46,7 @@ export function SignIn() {
                 {t("Don't have an account?")}{' '}
                 <Link
                   to='/sign-up'
-                  className='text-foreground hover:text-sky-600 dark:hover:text-sky-400 font-medium underline decoration-sky-500/50 underline-offset-4'
+                  className='text-foreground hover:text-[#d97757] dark:hover:text-[#e08365] font-medium underline decoration-[#d97757]/60 underline-offset-4'
                 >
                   {t('Sign up')}
                 </Link>

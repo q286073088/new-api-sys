@@ -398,7 +398,7 @@ export function UserAuthForm({
             {/* Submit Button */}
             <Button
               type='submit'
-              className='mt-2 h-11 w-full justify-center gap-2 rounded-xl bg-zinc-900 font-semibold text-white shadow-sm hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white'
+              className='mt-2 h-11 w-full justify-center gap-2 rounded-xl bg-[#d97757] font-semibold text-white shadow-sm hover:bg-[#c66547] dark:bg-[#d97757] dark:text-[#faf9f5] dark:hover:bg-[#e08365]'
               disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
             >
               {isLoading ? <Loader2 className='animate-spin' /> : <LogIn />}

@@ -20,35 +20,35 @@
 html.dark,
 html[data-theme="dark"],
 .flystar-standalone-page {
-  --bg-primary: #090d14;
-  --bg-surface: #0f1623;
-  --bg-surface-elevated: #162032;
-  --bg-surface-subtle: #111827;
+  --bg-primary: #141413;
+  --bg-surface: #1c1b19;
+  --bg-surface-elevated: #252421;
+  --bg-surface-subtle: #181715;
 
-  --border-subtle: #1e293b;
-  --border-strong: #2d3b52;
-  --border-highlight: #38bdf8;
+  --border-subtle: #2e2c28;
+  --border-strong: #403d37;
+  --border-highlight: #d97757;
 
-  --text-main: #f8fafc;
-  --text-muted: #94a3b8;
-  --text-subtle: #64748b;
+  --text-main: #f5f3ee;
+  --text-muted: #a8a59e;
+  --text-subtle: #78756e;
 
-  --brand-orange: #38bdf8;
-  --brand-orange-hover: #7dd3fc;
-  --brand-orange-subtle: rgba(56, 189, 248, 0.12);
+  --brand-orange: #d97757;
+  --brand-orange-hover: #e08365;
+  --brand-orange-subtle: rgba(217, 119, 87, 0.14);
 
-  --btn-primary-bg: #f8fafc;
-  --btn-primary-hover: #e2e8f0;
-  --btn-primary-text: #090d14;
+  --btn-primary-bg: #d97757;
+  --btn-primary-hover: #e08365;
+  --btn-primary-text: #faf9f5;
 
   --accent-green: #10b981;
   --accent-green-subtle: rgba(16, 185, 129, 0.14);
 
-  --code-bg: #0b101b;
-  --network-dot-color: #253349;
+  --code-bg: #1c1b19;
+  --network-dot-color: #3a3833;
 }
 
-/* 浅色模式体系：兼容 data-theme="light", .light, html:not(.dark), :host(:not(.dark)) 等所有场景 */
+/* 浅色模式体系：Claude Code / Anthropic 暖米白 (#faf9f5) + 陶土珊瑚 (#d97757) */
 .light,
 html.light,
 html[data-theme="light"],
@@ -56,32 +56,32 @@ html[data-theme="light"],
 html:not(.dark) .flystar-standalone-page,
 .light .flystar-standalone-page,
 .flystar-standalone-page.theme-light {
-  --bg-primary: #f6f7f9;
+  --bg-primary: #faf9f5;
   --bg-surface: #ffffff;
-  --bg-surface-elevated: #f1f5f9;
-  --bg-surface-subtle: #f8fafc;
+  --bg-surface-elevated: #f2f0e9;
+  --bg-surface-subtle: #f5f3ec;
 
-  --border-subtle: #e4e7ec;
-  --border-strong: #cbd5e1;
-  --border-highlight: #0284c7;
+  --border-subtle: #e5e2d9;
+  --border-strong: #d6d2c6;
+  --border-highlight: #d97757;
 
-  --text-main: #0f172a;
-  --text-muted: #475569;
-  --text-subtle: #64748b;
+  --text-main: #141413;
+  --text-muted: #5e5d59;
+  --text-subtle: #7a7872;
 
-  --brand-orange: #0284c7;
-  --brand-orange-hover: #0369a1;
-  --brand-orange-subtle: rgba(2, 132, 199, 0.08);
+  --brand-orange: #d97757;
+  --brand-orange-hover: #c66547;
+  --brand-orange-subtle: rgba(217, 119, 87, 0.10);
 
-  --btn-primary-bg: #0f172a;
-  --btn-primary-hover: #1e293b;
+  --btn-primary-bg: #d97757;
+  --btn-primary-hover: #c66547;
   --btn-primary-text: #ffffff;
 
   --accent-green: #059669;
   --accent-green-subtle: rgba(5, 150, 105, 0.10);
 
-  --code-bg: #0b101b;
-  --network-dot-color: #cbd5e1;
+  --code-bg: #1c1b19;
+  --network-dot-color: #d6d2c6;
 }
 
 *, *::before, *::after {
@@ -220,19 +220,19 @@ html[data-theme="light"] .brand-logo-bg {
   height: 7px;
   border-radius: 9999px;
   background-color: var(--accent-green);
-  box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.6);
+  box-shadow: 0 0 0 0 rgba(217, 119, 87, 0.6);
   animation: statusGlow 2.4s infinite cubic-bezier(0.4, 0, 0.6, 1);
 }
 
 @keyframes statusGlow {
   0% {
-    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.6);
+    box-shadow: 0 0 0 0 rgba(217, 119, 87, 0.6);
   }
   70% {
-    box-shadow: 0 0 0 5px rgba(37, 99, 235, 0);
+    box-shadow: 0 0 0 5px rgba(217, 119, 87, 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0);
+    box-shadow: 0 0 0 0 rgba(217, 119, 87, 0);
   }
 }
 
@@ -516,8 +516,8 @@ html[data-theme="light"] .icon-moon {
 }
 
 .hero-terminal-panel {
-  background-color: #0b101b;
-  border: 1px solid #1e293b;
+  background-color: #1c1b19;
+  border: 1px solid #302e2a;
   border-radius: 14px;
   overflow: hidden;
   box-shadow: 0 20px 45px -15px rgba(2, 6, 23, 0.25);
@@ -529,7 +529,7 @@ html[data-theme="light"] .icon-moon {
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  border-bottom: 1px solid #1e293b;
+  border-bottom: 1px solid #302e2a;
   background-color: rgba(255, 255, 255, 0.02);
 }
 
@@ -581,7 +581,7 @@ html[data-theme="light"] .icon-moon {
   overflow-x: auto;
 }
 
-.hero-term-k { color: #7dd3fc; }
+.hero-term-k { color: #e89d83; }
 .hero-term-s { color: #6ee7b7; }
 .hero-term-n { color: #cbd5e1; }
 .hero-term-p { color: #64748b; }
@@ -589,7 +589,7 @@ html[data-theme="light"] .icon-moon {
 .hero-term-footer {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  border-top: 1px solid #1e293b;
+  border-top: 1px solid #302e2a;
   background-color: rgba(255, 255, 255, 0.015);
 }
 
@@ -598,7 +598,7 @@ html[data-theme="light"] .icon-moon {
   font-size: 0.74rem;
   color: #94a3b8;
   text-align: center;
-  border-right: 1px solid #1e293b;
+  border-right: 1px solid #302e2a;
 }
 
 .hero-term-foot-item:last-child {
@@ -903,10 +903,10 @@ html[data-theme="light"] .icon-moon {
   display: block !important;
 }
 
-.c-keyword { color: #38bdf8; font-weight: 600; }
+.c-keyword { color: #e08365; font-weight: 600; }
 .c-comment { color: #94a3b8; font-style: italic; }
 .c-string { color: #34d399; }
-.c-func { color: #38bdf8; }
+.c-func { color: #e08365; }
 .c-number { color: #f59e0b; }
 .c-boolean { color: #f43f5e; }
 
@@ -982,7 +982,7 @@ html[data-theme="light"] .icon-moon {
   background-color: var(--accent-green-subtle);
   padding: 2px 8px;
   border-radius: 4px;
-  border: 1px solid rgba(37, 99, 235, 0.25);
+  border: 1px solid rgba(217, 119, 87, 0.25);
 }
 
 .calc-select {
@@ -1591,7 +1591,7 @@ details.faq-item[open] .faq-answer {
 
 /* 1. 半圆形地球与高空大圆航线动效系统 (Wireframe Globe Hemisphere & Space Flight Arcs) */
 .globe-rim-arc {
-  filter: drop-shadow(0 0 6px rgba(37, 99, 235, 0.45));
+  filter: drop-shadow(0 0 6px rgba(217, 119, 87, 0.45));
 }
 
 .globe-flight-beam {
@@ -1607,7 +1607,7 @@ details.faq-item[open] .faq-answer {
 }
 
 .globe-flight-beam.beam-2 {
-  stroke: #38bdf8;
+  stroke: #e08365;
   stroke-width: 2.2;
   stroke-dasharray: 20 280;
   animation: globeBeamFly 15s linear infinite;
@@ -1623,7 +1623,7 @@ details.faq-item[open] .faq-answer {
 }
 
 .globe-flight-beam.beam-4 {
-  stroke: #38bdf8;
+  stroke: #e08365;
   stroke-width: 1.8;
   stroke-dasharray: 16 220;
   animation: globeBeamFly 14s linear infinite;
@@ -1952,11 +1952,11 @@ details.faq-item[open] .faq-answer {
             </pattern>
             <!-- 半圆地球大气层地平线光晕 -->
             <linearGradient id="globeAtmosphere" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stop-color="#2563eb" stop-opacity="0.05"/>
-              <stop offset="20%" stop-color="#2563eb" stop-opacity="0.45"/>
-              <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.85"/>
-              <stop offset="80%" stop-color="#2563eb" stop-opacity="0.45"/>
-              <stop offset="100%" stop-color="#2563eb" stop-opacity="0.05"/>
+              <stop offset="0%" stop-color="#d97757" stop-opacity="0.05"/>
+              <stop offset="20%" stop-color="#d97757" stop-opacity="0.45"/>
+              <stop offset="50%" stop-color="#e08365" stop-opacity="0.85"/>
+              <stop offset="80%" stop-color="#d97757" stop-opacity="0.45"/>
+              <stop offset="100%" stop-color="#d97757" stop-opacity="0.05"/>
             </linearGradient>
           </defs>
 
@@ -1966,13 +1966,13 @@ details.faq-item[open] .faq-answer {
           <!-- ================== 半圆形地球网格 (Wireframe Globe Hemisphere) ================== -->
           <!-- 1. 地球大气层外缘光晕弧 -->
           <path d="M 200 740 A 560 560 0 0 1 1320 740" stroke="url(#globeAtmosphere)" stroke-width="3" fill="none" opacity="0.65"/>
-          <path d="M 210 740 A 550 550 0 0 1 1310 740" stroke="#2563eb" stroke-width="1.2" stroke-dasharray="3 5" fill="none" opacity="0.35"/>
+          <path d="M 210 740 A 550 550 0 0 1 1310 740" stroke="#d97757" stroke-width="1.2" stroke-dasharray="3 5" fill="none" opacity="0.35"/>
 
           <!-- 2. 地平线半圆形主圆弧 (Main Globe Horizon Arc) -->
-          <path d="M 220 740 A 540 540 0 0 1 1300 740" stroke="#2563eb" stroke-width="2" fill="none" opacity="0.8" class="globe-rim-arc"/>
+          <path d="M 220 740 A 540 540 0 0 1 1300 740" stroke="#d97757" stroke-width="2" fill="none" opacity="0.8" class="globe-rim-arc"/>
 
           <!-- 3. 地球纬线弧 (Latitudes) -->
-          <g class="globe-latitudes" stroke="#2563eb" stroke-width="1" opacity="0.22" fill="none">
+          <g class="globe-latitudes" stroke="#d97757" stroke-width="1" opacity="0.22" fill="none">
             <!-- 北极圈附近微弧 -->
             <path d="M 640 216 Q 760 232 880 216"/>
             <!-- 北纬 60° 纬线弧 -->
@@ -1986,7 +1986,7 @@ details.faq-item[open] .faq-answer {
           </g>
 
           <!-- 4. 地球经线弧 (Longitudes / Meridians) -->
-          <g class="globe-meridians" stroke="#2563eb" stroke-width="1" opacity="0.22" fill="none">
+          <g class="globe-meridians" stroke="#d97757" stroke-width="1" opacity="0.22" fill="none">
             <!-- 本初中央子午线 -->
             <path d="M 760 200 L 760 740"/>
             <!-- 西经经线 1 -->
@@ -2004,7 +2004,7 @@ details.faq-item[open] .faq-answer {
           </g>
 
           <!-- ================== 跨越大洋高空航线轨道 (Space Flight Arcs) ================== -->
-          <g class="globe-flight-tracks" stroke="#2563eb" stroke-width="1.2" opacity="0.32" fill="none">
+          <g class="globe-flight-tracks" stroke="#d97757" stroke-width="1.2" opacity="0.32" fill="none">
             <!-- 航线 1: 亚太 -> 欧洲 -->
             <path d="M 540 420 Q 620 210, 710 320"/>
             <!-- 航线 2: 欧洲 -> 北美 -->
@@ -2030,39 +2030,39 @@ details.faq-item[open] .faq-answer {
           <g class="globe-nodes">
             <!-- 亚太枢纽 (Asia-Pacific) -->
             <g class="globe-node-group" transform="translate(540, 420)">
-              <circle cx="0" cy="0" r="16" stroke="#2563eb" stroke-width="1" class="pulse-ring"/>
-              <circle cx="0" cy="0" r="5" fill="#2563eb"/>
+              <circle cx="0" cy="0" r="16" stroke="#d97757" stroke-width="1" class="pulse-ring"/>
+              <circle cx="0" cy="0" r="5" fill="#d97757"/>
               <circle cx="0" cy="0" r="2" fill="#ffffff"/>
               <text x="-12" y="22" class="globe-hub-tag">亚太 · AP-HUB</text>
             </g>
 
             <!-- 欧洲枢纽 (Europe) -->
             <g class="globe-node-group" transform="translate(710, 320)">
-              <circle cx="0" cy="0" r="16" stroke="#38bdf8" stroke-width="1" class="pulse-ring delay-1"/>
-              <circle cx="0" cy="0" r="5" fill="#38bdf8"/>
+              <circle cx="0" cy="0" r="16" stroke="#e08365" stroke-width="1" class="pulse-ring delay-1"/>
+              <circle cx="0" cy="0" r="5" fill="#e08365"/>
               <circle cx="0" cy="0" r="2" fill="#ffffff"/>
               <text x="0" y="-14" text-anchor="middle" class="globe-hub-tag">欧洲 · EU-CENTRAL</text>
             </g>
 
             <!-- 北美枢纽 (North America) -->
             <g class="globe-node-group" transform="translate(980, 350)">
-              <circle cx="0" cy="0" r="16" stroke="#2563eb" stroke-width="1" class="pulse-ring delay-2"/>
-              <circle cx="0" cy="0" r="5" fill="#2563eb"/>
+              <circle cx="0" cy="0" r="16" stroke="#d97757" stroke-width="1" class="pulse-ring delay-2"/>
+              <circle cx="0" cy="0" r="5" fill="#d97757"/>
               <circle cx="0" cy="0" r="2" fill="#ffffff"/>
               <text x="14" y="20" class="globe-hub-tag">北美 · US-EAST</text>
             </g>
 
             <!-- 南美边缘节点 -->
             <g class="globe-node-group" transform="translate(1060, 580)">
-              <circle cx="0" cy="0" r="10" stroke="#38bdf8" stroke-width="0.8" class="pulse-ring delay-3"/>
-              <circle cx="0" cy="0" r="3.5" fill="#38bdf8" opacity="0.85"/>
+              <circle cx="0" cy="0" r="10" stroke="#e08365" stroke-width="0.8" class="pulse-ring delay-3"/>
+              <circle cx="0" cy="0" r="3.5" fill="#e08365" opacity="0.85"/>
               <text x="12" y="16" class="globe-hub-tag">LATAM</text>
             </g>
 
             <!-- 大洋洲边缘节点 -->
             <g class="globe-node-group" transform="translate(640, 620)">
-              <circle cx="0" cy="0" r="10" stroke="#38bdf8" stroke-width="0.8" class="pulse-ring delay-1"/>
-              <circle cx="0" cy="0" r="3.5" fill="#38bdf8" opacity="0.85"/>
+              <circle cx="0" cy="0" r="10" stroke="#e08365" stroke-width="0.8" class="pulse-ring delay-1"/>
+              <circle cx="0" cy="0" r="3.5" fill="#e08365" opacity="0.85"/>
               <text x="0" y="18" text-anchor="middle" class="globe-hub-tag">OCEANIA</text>
             </g>
           </g>
