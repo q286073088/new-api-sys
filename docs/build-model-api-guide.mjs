@@ -1,8 +1,9 @@
 // Run with: node docs/build-model-api-guide.mjs
-// Two Chinese Markdown sources are built into one self-contained HTML file:
-// the API guide and the AI app setup guide. The app's React Markdown/CopyButton
-// components require its runtime, so this static document reuses marked, Shiki
-// and the actual shared clipboard implementation.
+// One Chinese Markdown source is built into a single self-contained HTML file
+// with three document sets: the console guide, the AI app setup guide and the
+// API reference. The app's React Markdown/CopyButton components require its
+// runtime, so this static document reuses marked, Shiki and the actual shared
+// clipboard implementation.
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire, stripTypeScriptTypes } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -12,19 +13,33 @@ const { Marked, Renderer } = await import(pathToFileURL(require.resolve("marked"
 const { createHighlighter } = await import(pathToFileURL(require.resolve("shiki")).href);
 const { JSDOM } = await import(pathToFileURL(require.resolve("jsdom")).href);
 const source = await readFile(new URL("./model-api-guide.zh-CN.md", import.meta.url), "utf8");
-const [docsSource, appsSource] = source.split("<!-- apps -->");
-const downloadSource = `${docsSource.trimEnd()}
-
-${(appsSource ?? "").trim()}
-`;
+for (const marker of ["<!-- guide -->", "<!-- apps -->", "<!-- docs -->"]) {
+  if (!source.includes(marker)) throw new Error(`Missing ${marker} marker`);
+}
+const [introSource, afterGuide] = source.split("<!-- guide -->");
+const [guideSource, afterApps] = afterGuide.split("<!-- apps -->");
+const [appsSource, docsSource] = afterApps.split("<!-- docs -->");
+const downloadSource = `${source.replaceAll(/<!-- (?:guide|apps|docs) -->\n?/gu, "").trimEnd()}\n`;
 const highlighter = await createHighlighter({
   themes: ["vitesse-dark"],
   langs: ["bash", "http", "python", "javascript", "json", "powershell", "toml", "yaml"],
 });
 const codeSamples = [];
-const sectionIndex = [];
 let currentSection = null;
 
+const guideMeta = [
+  ["guide-dashboard", "数据看板"],
+  ["guide-api-keys", "API 密钥"],
+  ["guide-chat", "聊天"],
+  ["guide-playground", "游乐场"],
+  ["guide-usage-logs", "使用日志"],
+  ["guide-drawing-logs", "绘图日志"],
+  ["guide-task-logs", "任务日志"],
+  ["guide-wallet", "钱包"],
+  ["guide-profile", "个人设置"],
+  ["guide-pricing", "定价"],
+  ["guide-support", "联系客服"],
+];
 const docMeta = [
   ["quickstart", "快速开始"],
   ["endpoints", "接口一览"],
@@ -117,40 +132,52 @@ const markdown = new Marked({
       const code = highlighter.codeToHtml(token.text, { lang, theme: "vitesse-dark" });
       return `<figure class="code-block"><figcaption><span class="code-language">${label}</span><button type="button" class="copy-code" data-copy-code="${id}" aria-label="复制 ${label} 代码"><svg class="icon" aria-hidden="true"><use href="#icon-copy"/></svg><span>复制</span></button></figcaption>${code}</figure>`;
     },
+    image(token) {
+      const alt = escapeHtml(token.text);
+      if (token.href.startsWith("screenshots/")) {
+        return `<span class="doc-figure"><span class="doc-figure-empty">截图待补充<code>${escapeHtml(token.href)}</code></span><span class="doc-figure-caption">${alt}</span></span>`;
+      }
+      const title = token.title ? ` title="${escapeHtml(token.title)}"` : "";
+      return `<img class="doc-figure-image" src="${escapeHtml(token.href)}" alt="${alt}"${title} loading="lazy">`;
+    },
     table(token) {
       return `<div class="table-scroll" role="region" aria-label="参考表格" tabindex="0">${Renderer.prototype.table.call(this, token)}</div>`;
     },
   },
 });
 
-const docSections = [];
-const docTokens = markdown.lexer(docsSource);
-let introduction = "";
-for (const token of docTokens) {
-  if (token.type === "heading" && token.depth === 2) {
-    const meta = docMeta[docSections.length];
-    if (!meta) throw new Error(`Unexpected extra Markdown section: ${token.text}`);
-    currentSection = {
-      id: meta[0],
-      label: meta[1],
-      kind: "docs",
-      title: token.text,
-      tokens: [token],
-      toc: [],
-    };
-    docSections.push(currentSection);
-    continue;
+function parseHeadingSections(markdownSource, metaList, kind) {
+  const sections = [];
+  let section = null;
+  for (const token of markdown.lexer(markdownSource)) {
+    if (token.type === "heading" && token.depth === 2) {
+      const meta = metaList[sections.length];
+      if (!meta) throw new Error(`Unexpected extra ${kind} section: ${token.text}`);
+      section = {
+        id: meta[0],
+        label: meta[1],
+        kind,
+        title: token.text,
+        tokens: [token],
+        toc: [],
+      };
+      sections.push(section);
+      continue;
+    }
+    if (section) section.tokens.push(token);
   }
-  if (docSections.length) docSections.at(-1).tokens.push(token);
-  else introduction += token.raw;
+  if (sections.length !== metaList.length) {
+    throw new Error(`The ${kind} document must match its navigation sections`);
+  }
+  return sections;
 }
-if (docSections.length !== docMeta.length) {
-  throw new Error("The guide must match its navigation sections");
-}
+
+const guideSections = parseHeadingSections(guideSource, guideMeta, "guide");
+const docSections = parseHeadingSections(docsSource, docMeta, "docs");
 
 const apps = [];
 let app = null;
-for (const token of markdown.lexer(appsSource ?? "")) {
+for (const token of markdown.lexer(appsSource)) {
   if (token.type === "heading" && token.depth === 2) {
     const slug = appSlugs.get(token.text);
     if (!slug) throw new Error(`Add an id for the new app: ${token.text}`);
@@ -209,12 +236,6 @@ function collectSearch(page, html) {
   }
 }
 
-const cards = apps
-  .map(
-    (item, index) =>
-      `<a class="app-card" href="#${item.id}"><span class="app-number">${String(index + 1).padStart(2, "0")}</span><span class="app-body"><strong>${escapeHtml(item.label)}</strong><small>${escapeHtml(item.description)}</small></span></a>`,
-  )
-  .join("");
 const categoryIds = new Map(categories.map((category, index) => [category, `apps-group-${index + 1}`]));
 const appGroups = categories
   .map((category) => {
@@ -228,19 +249,16 @@ const appGroups = categories
   })
   .join("");
 const appsIndexHtml = `<div class="apps-hero"><p class="eyebrow"><i></i> FLYSTAR 飞心 / AI APPS</p><h2 id="apps" tabindex="-1">AI 应用</h2><p>按应用类型收录飞心接入教程。选择一个应用查看它的地址、密钥和模型填写方式；每个教程都从最小可用配置开始。地址怎么拼、密钥在哪里创建等通用规则见 <a href="#quickstart">AI 文档 · 开始前准备</a>。</p><p class="apps-count">共 ${apps.length} 个应用 · ${categories.length} 个类别</p></div>${appGroups}`;
+const appsOverview = {
+  id: "apps",
+  label: "应用总览",
+  kind: "apps",
+  title: "AI 应用",
+  toc: categories.map((category) => ({ id: categoryIds.get(category), title: category })),
+  html: appsIndexHtml,
+};
 
-const pages = [
-  ...docSections,
-  {
-    id: "apps",
-    label: "应用总览",
-    kind: "apps",
-    title: "AI 应用",
-    toc: categories.map((category) => ({ id: categoryIds.get(category), title: category })),
-    html: appsIndexHtml,
-  },
-  ...apps,
-];
+const pages = [...guideSections, appsOverview, ...apps, ...docSections];
 
 const rendered = new Map();
 for (const page of pages) {
@@ -254,7 +272,7 @@ for (const page of pages) {
 }
 
 const panelMarkup = pages
-  .map((page, index) => {
+  .map((page) => {
     let html = rendered.get(page.id) ?? page.html;
     if (page.id === "quickstart") {
       html = `<!-- INTRO -->${html}`;
@@ -268,30 +286,32 @@ const panelMarkup = pages
     const toc = page.toc
       .map((item) => `<a href="#${item.id}">${escapeHtml(item.title)}</a>`)
       .join("");
-    const previous = pages[index - 1];
-    const next = pages[index + 1];
+    const siblings = pages.filter((item) => item.kind === page.kind);
+    const siblingIndex = siblings.indexOf(page);
+    const previous = siblings[siblingIndex - 1];
+    const next = siblings[siblingIndex + 1];
     const pager = `<nav class="page-navigation" aria-label="章节翻页">${previous ? `<a href="#${previous.id}"><small>← 上一页</small><strong>${escapeHtml(previous.label)}</strong></a>` : "<span></span>"}${
       next
         ? `<a class="next-page" href="#${next.id}"><small>下一页 →</small><strong>${escapeHtml(next.label)}</strong></a>`
         : "<span></span>"
     }</nav>`;
-    return `<section class="doc-panel" data-section="${page.id}" ${index ? "hidden" : ""}><div class="document-layout"><div class="prose">${html}${pager}</div><aside class="on-this-page"><p>本页目录</p>${toc || (page.kind === "apps" ? `<a href="#apps">AI 应用总览</a>` : `<a href="#${page.id}">${escapeHtml(page.label)}</a>`)}<div class="aside-note">API 根地址<code>api.flystarai.com</code><a href="#quickstart">API 接入指南 ↗</a></div></aside></div></section>`;
+    return `<section class="doc-panel" data-section="${page.id}" ${page.id === "apps" ? "" : "hidden"}><div class="document-layout"><div class="prose">${html}${pager}</div><aside class="on-this-page"><p>本页目录</p>${toc || (page.kind === "apps" ? `<a href="#apps">AI 应用总览</a>` : `<a href="#${page.id}">${escapeHtml(page.label)}</a>`)}<div class="aside-note">API 根地址<code>api.flystarai.com</code><a href="#quickstart">API 接入指南 ↗</a></div></aside></div></section>`;
   })
   .join("\n");
 
+const navItem = (item, badge) =>
+  `<a class="nav-item" href="#${item.id}" data-nav="${item.id}"><span class="nav-marker"></span>${escapeHtml(item.label)}${badge ? `<span class="nav-badge">${badge}</span>` : ""}</a>`;
 const navigation = [
-  { title: "开始接入", items: docSections.slice(0, 2) },
-  { title: "模型与接口", items: docSections.slice(2, 9) },
-  { title: "排障与参考", items: docSections.slice(9) },
-  { title: "AI 应用", items: [pages.find((page) => page.id === "apps"), ...apps] },
+  { kind: "guide", title: "使用指南", items: guideSections },
+  { kind: "apps", title: "AI 应用", items: [appsOverview, ...apps] },
+  { kind: "docs", title: "开始接入", items: docSections.slice(0, 2) },
+  { kind: "docs", title: "模型与接口", items: docSections.slice(2, 9) },
+  { kind: "docs", title: "排障与参考", items: docSections.slice(9) },
 ]
   .map(
     (group) =>
-      `<div class="nav-group"><p>${group.title}</p>${group.items
-        .map(
-          (item) =>
-            `<a class="nav-item" href="#${item.id}" data-nav="${item.id}"><span class="nav-marker"></span>${escapeHtml(item.label)}${item.id === "apps" ? `<span class="nav-badge">${apps.length}</span>` : ""}</a>`,
-        )
+      `<div class="nav-group" data-nav-group="${group.kind}"${group.kind === "apps" ? "" : " hidden"}><p>${group.title}</p>${group.items
+        .map((item) => navItem(item, item.id === "apps" ? String(apps.length) : ""))
         .join("")}</div>`,
   )
   .join("");
@@ -306,7 +326,7 @@ const intro = await new Marked({
       return escapeHtml(token.text);
     },
   },
-}).parse(introduction);
+}).parse(introSource);
 const clipboardSource = stripTypeScriptTypes(
   await readFile(new URL("../web/src/lib/copy-to-clipboard.ts", import.meta.url), "utf8"),
 );
@@ -350,5 +370,5 @@ const outputPath = new URL("./model-api-guide.html", import.meta.url);
 await writeFile(outputPath, output);
 highlighter.dispose();
 console.log(
-  `Built ${fileURLToPath(outputPath)}: ${docSections.length} API sections, ${apps.length} apps, ${codeSamples.length} code samples, ${Math.round(Buffer.byteLength(output) / 1024)} KiB`,
+  `Built ${fileURLToPath(outputPath)}: ${guideSections.length} guide sections, ${apps.length} apps, ${docSections.length} API sections, ${codeSamples.length} code samples, ${Math.round(Buffer.byteLength(output) / 1024)} KiB`,
 );

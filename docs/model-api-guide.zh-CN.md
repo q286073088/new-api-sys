@@ -1,667 +1,212 @@
 # 飞心开发者文档
 
-飞心同时提供两类文档：
+飞心同时提供三类文档：
 
-- **AI 文档**：从创建令牌开始，按任务调用文本、视觉、图片、语音、向量、重排序和异步视频模型。
+- **使用指南**：控制台的数据看板、API 密钥、聊天入口、游乐场、各类日志、钱包、个人设置、定价与客服。
 - **AI 应用**：常用工具的配置教程，包括 AI 编程、桌面客户端、知识库、聊天机器人、翻译工具和自动化平台。
+- **AI 文档**：按任务调用文本、视觉、图片、语音、向量、重排序和异步视频模型的接口说明。
 
-API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台创建的令牌。文中的 `<CHAT_MODEL>` 等占位符须替换为平台中的实际模型 ID；`gpt-image-2` 是图片调用示例，使用前确认当前令牌可访问该模型。模型是否开放、支持哪些参数以及使用价格，以平台当前的模型说明和账号权限为准。
+API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台「API 密钥」创建的令牌。文中的 `<CHAT_MODEL>` 等占位符须替换为平台中的实际模型 ID；`gpt-image-2` 是图片调用示例，使用前确认当前令牌可访问该模型。模型是否开放、支持哪些参数以及使用价格，以平台当前的模型说明和账号权限为准。
 
-## 1. 开始前准备
+<!-- guide -->
 
-1. 登录平台，在“令牌”页面创建用于模型调用的 API Key。
-2. 确认账号余额、令牌额度、所选分组和模型权限。
-3. 在模型广场找到目标模型，复制**模型 ID**，确认对应的 API 路径。不要用展示名称代替模型 ID。
-4. 将平台地址和 API Key 配置到自己的服务端环境。
+## 数据看板
 
-以下命令适用于 macOS、Linux 或 WSL 的 Bash / Zsh。替换占位值后，在同一个终端执行后续示例：
+> 登录后进入控制台，左侧「常规 → 概览」与「常规 → 数据看板」汇总当前账户的调用量、消耗和请求统计；管理员还可以在「管理员 → 经营报表」查看全站数据。
 
-```bash
-export PLATFORM_API_URL='https://api.flystarai.com'
-export PLATFORM_API_KEY='<YOUR_PLATFORM_API_KEY>'
-export CHAT_MODEL='<CHAT_MODEL>'
-```
-
-`PLATFORM_API_URL` 填 API 根地址，不带末尾 `/`，也不带 `/v1`。API Key 使用平台“令牌”页面生成的模型调用密钥；个人资料中的管理令牌不用于这些模型接口。密钥应保存在服务端环境变量中。
-
-大多数接口使用以下请求头：
-
-```http
-Authorization: Bearer <YOUR_PLATFORM_API_KEY>
-Content-Type: application/json
-```
-
-上传图片、音频等文件时使用 `multipart/form-data`，让 cURL 或 SDK 自动生成带 boundary 的 `Content-Type`。
-
-### 1.1 查询当前可见模型
-
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/models" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY"
-```
-
-从响应的 `data[].id` 读取模型 ID。模型列表用于发现模型；具体端点、文件输入、流式能力及参数限制还需查看该模型的说明。
-
-### 1.2 Base URL 应该怎么填
+概览页按时间范围展示请求数、消耗额度、Token 用量和成功率，数据看板则按模型维度拆分调用趋势，用来判断哪些模型消耗最多、哪些请求失败。切换顶部的时间范围会同时刷新所有卡片和图表。
 
-| 使用方式 | 填写内容 |
-| --- | --- |
-| 本指南的 `PLATFORM_API_URL` | `https://api.flystarai.com` |
-| OpenAI Python SDK 的 `base_url` | `https://api.flystarai.com/v1` |
-| OpenAI JavaScript SDK 的 `baseURL` | `https://api.flystarai.com/v1` |
-| 要求完整聊天接口 URL 的客户端 | `https://api.flystarai.com/v1/chat/completions` |
-| Anthropic SDK 的 `base_url` | API 根地址，由 SDK 拼接 `/v1/messages` |
-| Gemini 原生 HTTP 接口 | `https://api.flystarai.com/v1beta/models/<MODEL>:generateContent` |
-
-第三方客户端对 Base URL 的定义不同。保存前检查最终请求地址，避免出现 `/v1/v1/...` 或缺少 `/v1`。
-
-## 2. 按任务选择接口
-
-下表路径均相对于 API 根地址。
-
-| 任务 | 方法与路径 | 请求格式 | 主要返回内容 |
-| --- | --- | --- | --- |
-| 查询模型 | `GET /v1/models` | 无请求体 | 模型列表 |
-| 文本对话、兼容的视觉问答 | `POST /v1/chat/completions` | JSON | `choices`，或 SSE |
-| Responses 模型 | `POST /v1/responses` | JSON | `output`，或 SSE |
-| Claude 原生 Messages | `POST /v1/messages` | JSON | `content`，或 SSE |
-| Gemini 原生生成 | `POST /v1beta/models/<MODEL>:generateContent` | JSON | `candidates` |
-| Gemini 原生流式 | `POST /v1beta/models/<MODEL>:streamGenerateContent?alt=sse` | JSON | SSE |
-| 图片生成 | `POST /v1/images/generations` | JSON | 图片 Base64 或 URL |
-| 图片编辑、图生图 | `POST /v1/images/edits` | 优先使用 multipart | 图片 Base64 或 URL |
-| 异步图片（支持任务模式的模型，见 6.5） | `POST /v1/responses` | JSON，设置 `background: true` | 响应 ID 和 `metadata.task_id` |
-| 查询 Responses 任务 | `GET /v1/responses/<RESPONSE_ID>` | 无请求体 | 状态及完成后的 `output` |
-| 列出任务结果文件 | `GET /v1/tasks/<TASK_ID>/artifacts` | 无请求体 | `artifacts[]` |
-| 文本向量 | `POST /v1/embeddings` | JSON | 向量数组 |
-| 文档重排序 | `POST /v1/rerank` | JSON | 文档索引和相关度 |
-| 语音识别 | `POST /v1/audio/transcriptions` | multipart | 识别文本 |
-| 音频翻译 | `POST /v1/audio/translations` | multipart | 模型支持的翻译文本 |
-| 语音合成 | `POST /v1/audio/speech` | JSON | 音频二进制 |
-| 兼容 OpenAI Video 的视频模型 | `POST /v1/videos` | JSON 或 multipart | 视频任务 ID |
-| 查询视频任务 | `GET /v1/videos/<VIDEO_ID>` | 无请求体 | 状态和进度 |
-| 下载视频结果 | `GET /v1/videos/<VIDEO_ID>/content` | 无请求体 | 视频二进制 |
-| Realtime 模型 | `GET /v1/realtime?model=<MODEL>` | WebSocket 升级 | 双向事件 |
-
-`openai` 表示 Chat Completions 协议，`openai-response` 表示 Responses，`image-generation` 表示图片生成。**图片编辑使用 `/v1/images/edits`**。模型广场的标签可能包含渠道推断或管理员补充的信息，调用时以模型的明确说明和上述具体路径为准。
-
-## 3. 文本对话与视觉问答
-
-### 3.1 最小聊天请求
-
-把 `<CHAT_MODEL>` 替换为可用的聊天模型 ID：
-
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/chat/completions" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "<CHAT_MODEL>",
-    "messages": [
-      {"role": "user", "content": "请用一句话介绍你能帮助我完成哪些任务。"}
-    ]
-  }'
-```
-
-普通文本回答位于 `choices[0].message.content`。多轮对话需要在 `messages` 中附上之前的用户消息和助手回复。
-
-### 3.2 Python SDK：流式输出
-
-在项目虚拟环境中安装 `openai` 后运行。该示例使用第 1 节设置的环境变量：
+![数据看板](screenshots/dashboard.png)
 
-```python
-import os
-from openai import OpenAI
+查看时注意三点：
 
-client = OpenAI(
-    api_key=os.environ["PLATFORM_API_KEY"],
-    base_url=os.environ["PLATFORM_API_URL"].rstrip("/") + "/v1",
-    timeout=120.0,
-    max_retries=0,
-)
-
-stream = client.chat.completions.create(
-    model=os.environ["CHAT_MODEL"],
-    messages=[{"role": "user", "content": "用三个要点解释向量检索。"}],
-    stream=True,
-)
-for chunk in stream:
-    if chunk.choices:
-        text = chunk.choices[0].delta.content
-        if text:
-            print(text, end="", flush=True)
-print()
-```
+1. 统计只包含当前账户有权限看到的请求，管理员才能看到全站汇总。
+2. 消耗按实际结算记录汇总，充值和赠送额度不计入模型消耗。
+3. 图表中的时间按浏览器所在时区展示，跨时区协作时先确认时区。
 
-流式响应使用 SSE；原始 HTTP 客户端应逐个解析事件，不能把整个响应一次性当成 JSON。最后一个统计事件可能没有 `choices`。连接关闭也不总意味着生成完整，应检查协议的结束标记及错误事件。
-
-示例显式关闭 SDK 自动重试，便于在首次接入时看清一次请求的结果；生产重试策略见第 10 节。
-
-### 3.3 Node.js SDK
-
-在 Node.js 项目中安装 `openai`，将以下代码保存为 `.mjs` 文件，在服务端运行：
-
-```javascript
-import OpenAI from 'openai'
-
-const client = new OpenAI({
-  apiKey: process.env.PLATFORM_API_KEY,
-  baseURL: process.env.PLATFORM_API_URL.replace(/\/$/, '') + '/v1',
-  timeout: 120000,
-  maxRetries: 0,
-})
-
-const completion = await client.chat.completions.create({
-  model: process.env.CHAT_MODEL,
-  messages: [{ role: 'user', content: '给我一个学习 Python 的简短建议。' }],
-})
-console.log(completion.choices[0]?.message.content)
-```
+数据看板只用于观察趋势，逐条排查请求请到「使用日志」按模型、令牌和时间筛选。
 
-### 3.4 让视觉模型理解图片
-
-选择明确支持图片输入和 Chat Completions 的模型。将 `<IMAGE_URL>` 替换为上游可读取的图片地址；支持 Data URL 的模型也可使用 `data:image/png;base64,...`。
-
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/chat/completions" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "<VISION_MODEL>",
-    "messages": [{
-      "role": "user",
-      "content": [
-        {"type": "text", "text": "描述这张图片的主要内容。"},
-        {"type": "image_url", "image_url": {"url": "<IMAGE_URL>"}}
-      ]
-    }]
-  }'
-```
-
-图片理解的主要结果是文字；要生成或修改图片，请使用第 6 节的图片接口。
-
-工具调用 `tools` / `tool_choice`、结构化输出 `response_format`、思考强度、采样参数等只对支持它们的模型使用。先验证最小请求，再逐项加入可选参数。模型返回工具调用时，实际工具由你的应用执行，平台不会自动执行你定义的业务函数。
-
-## 4. Responses 接口
-
-模型标注支持 `openai-response` 时可使用：
-
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/responses" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "<RESPONSES_MODEL>",
-    "input": "请用通俗语言解释什么是 API 网关。"
-  }'
-```
-
-Responses 使用 `input`，普通文字在 `output` 数组中的消息内容里。OpenAI SDK 提供 `response.output_text` 便捷读取文字；原始 JSON 不应假定一定存在顶层 `output_text`。
-
-流式调用添加 `"stream": true`，按事件类型解析，例如 `response.output_text.delta` 和 `response.completed`。图片、视频等工具输出需要按对应的输出类型读取，不能只取文字。
-
-`background: true`、`previous_response_id`、响应查询、内置工具以及 `/v1/responses/compact` 的可用性取决于目标模型及平台接入方式。只有平台明确说明支持时才使用，不能仅凭支持 `/v1/responses` 推定这些功能全部可用。
-
-支持任务模式的万相图片模型可使用 `background: true`；完整的提交、查询和图片下载示例见 [6.5 图片异步调用](#images-6-5)。
-
-## 5. Claude 与 Gemini 原生接口
-
-### 5.1 Claude Messages
-
-选择支持 `anthropic` 端点的模型，使用平台令牌：
-
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/messages" \
-  -H "x-api-key: $PLATFORM_API_KEY" \
-  -H 'anthropic-version: 2023-06-01' \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "<CLAUDE_MODEL>",
-    "max_tokens": 1024,
-    "messages": [{"role": "user", "content": "写一段简短的产品介绍。"}]
-  }'
-```
-
-从 `content` 数组中读取 `type: "text"` 的块。Claude 的系统提示放在顶层 `system`，并按 Claude 协议处理工具调用和流式事件。不要直接照搬 Chat Completions 的消息结构。
-
-### 5.2 Gemini 原生生成
-
-先把实际模型 ID 放入环境变量，URL 中不额外添加 `models/` 前缀：
-
-```bash
-export GEMINI_MODEL='<GEMINI_MODEL>'
-
-curl --fail-with-body \
-  "$PLATFORM_API_URL/v1beta/models/$GEMINI_MODEL:generateContent" \
-  -H "x-goog-api-key: $PLATFORM_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "contents": [{
-      "role": "user",
-      "parts": [{"text": "用一个例子解释机器学习。"}]
-    }]
-  }'
-```
-
-从 `candidates[].content.parts[]` 读取结果。普通文字使用 `text`，多模态输出可能使用其他字段。流式地址改为 `:streamGenerateContent?alt=sse`，cURL 可加 `-N` 关闭输出缓冲。
-
-若模型同时开放 OpenAI 兼容协议，也可以按第 3 节接入；原生协议特有字段仍应按对应协议发送。
-
-## 6. 图片生成、编辑与异步调用
-
-6.1–6.4 使用 `gpt-image-2` 演示 Images API；6.5–6.6 使用支持异步任务的万相模型演示另一种调用方式。
-
-### 6.1 文字生成图片
-
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/images/generations" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "gpt-image-2",
-    "prompt": "一只戴眼镜的橘猫在书店读书，温暖自然光，水彩插画",
-    "size": "1024x1024",
-    "n": 1
-  }' \
-  --output generated-image.json
-```
-
-GPT Image 通常返回 `data[].b64_json`；部分兼容服务返回 `data[].url`。收到响应后先检查错误字段和图片字段，不要只读取 `url`。下面用 Python 将 Base64 结果保存为图片；如果返回的是 URL，则输出该地址：
-
-```python
-import base64
-import json
-from pathlib import Path
-
-result = json.loads(Path("generated-image.json").read_text())
-if result.get("error"):
-    raise RuntimeError(result["error"])
-items = result.get("data") or []
-if not items:
-    raise RuntimeError("响应中没有图片数据")
-
-extension = {"png": "png", "jpeg": "jpg", "webp": "webp"}.get(
-    result.get("output_format", "png"), "png"
-)
-for index, item in enumerate(items, start=1):
-    if item.get("b64_json"):
-        path = Path(f"generated-{index}.{extension}")
-        path.write_bytes(base64.b64decode(item["b64_json"], validate=True))
-        print(path)
-    elif item.get("url"):
-        print(item["url"])
-    else:
-        raise RuntimeError(f"第 {index} 个结果没有图片 Base64 或 URL")
-```
-
-本文请求未指定输出格式，解码示例按默认 PNG 处理；若接入的服务使用其他格式，请按其响应或文件内容确定扩展名。图片 URL 可能有有效期，应及时保存结果。
-
-### 6.2 编辑已有图片、图生图
-
-准备本地 `input.png`，请求 `/v1/images/edits`。单图上传使用 `image`：
-
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/images/edits" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -F 'model=gpt-image-2' \
-  -F 'prompt=保留主体和构图，将背景改成黄昏海边，光影自然' \
-  -F 'image=@input.png;type=image/png' \
-  -F 'size=1024x1024' \
-  -F 'n=1' \
-  --output edited-image.json
-```
-
-返回结构与图片生成一致。将上一节解码代码中的输入文件名改为 `edited-image.json` 即可。
-
-不要给上传请求手写 `Content-Type: application/json`，也不要把本地路径作为 JSON 字符串发送；服务器无法读取你电脑上的文件路径。
-
-### 6.3 多张参考图
-
-模型和上游支持多图输入时，重复使用 `image[]`：
-
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/images/edits" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -F 'model=gpt-image-2' \
-  -F 'prompt=把第一张图的商品自然地放入第二张图的场景，保留商品外观' \
-  -F 'image[]=@product.png;type=image/png' \
-  -F 'image[]=@scene.png;type=image/png' \
-  -F 'size=1024x1024' \
-  -F 'n=1' \
-  --output composite-image.json
-```
-
-参考图的数量、文件格式和体积限制以模型说明为准。支持局部重绘的模型还可上传 `mask`；使用与原图尺寸匹配、包含 Alpha 通道的遮罩，并先确认该模型和上游对遮罩的支持。
-
-### 6.4 gpt-image-2 参数选择
-
-| 参数 | 建议 |
-| --- | --- |
-| `model` | 使用平台模型 ID，例如 `gpt-image-2` |
-| `prompt` | 说明目标画面；编辑时明确哪些内容保留、哪些内容改变 |
-| `size` | 首次接入使用 `1024x1024`；其他尺寸先确认上游支持 |
-| `n` | 首次接入使用 `1`，批量上限由模型和平台决定 |
-| `quality` | 官方 GPT Image 2 支持 `low`、`medium`、`high`、`auto`；兼容上游以实际支持为准 |
-| `input_fidelity` | 官方 `gpt-image-2` 自动使用高保真输入，不应额外设置这个参数 |
-| `response_format` | 最小示例省略；同时兼容返回的 `b64_json` 和 `url` |
-
-图片生成常比文本请求耗时长，客户端需要留出足够的等待时间。HTTP 超时不一定意味着上游没有生成图片，避免直接重复提交造成重复任务。
-
-`gpt-image-2` 的直接生成和编辑请使用 Images API。若要通过 Responses 使用图像工具，需选择平台明确支持该工具的主模型，不能把 Images API 的请求体直接发到 `/v1/responses`。
-
-### 6.5 图片异步调用：提交、查询与下载
-
-**平台支持部分图片模型的异步任务，但没有将任意 Images 请求转成后台任务的统一开关。** `/v1/images/generations` 和 `/v1/images/edits` 等待图片结果后返回；即使万相上游返回任务 ID，平台也会在这次 Images 请求内等待任务完成。给这两个接口添加 `async: true` 或 `background: true` 不能启用平台异步任务，`stream: true` 也不等于先返回任务 ID。
-
-需要“先取得任务 ID，稍后查询图片”时，可以通过 `/v1/responses` 调用支持异步任务的图片模型，并设置 `background: true`。以下以 `wan2.6-t2i` 为例：管理员需已启用 `alibaba` 任务插件、配置对应模型渠道，且当前令牌有权调用该模型。此示例不适用于直接调用 `gpt-image-2`。
-
-**第一步：提交图片任务。** 使用 `input` 描述画面；省略 `stream`，保持普通 JSON 响应：
-
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/responses" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "wan2.6-t2i",
-    "input": "一只戴眼镜的橘猫在书店读书，温暖自然光，水彩插画",
-    "background": true,
-    "size": "1024x1024",
-    "n": 1
-  }'
-```
-
-上游接收任务后，平台返回 HTTP 200。以下为响应中的关键字段示意，此时 `output` 通常为空：
-
-```json
-{
-  "id": "resp_example",
-  "status": "queued",
-  "background": true,
-  "output": [],
-  "metadata": {
-    "task_id": "task_example",
-    "task_status": "queued",
-    "retrieval_path": "/v1/responses/resp_example"
-  }
-}
-```
-
-**分别保存 `id` 和 `metadata.task_id`。** `id` 用于 Responses 查询，`metadata.task_id` 用于通用任务与结果文件接口；不要混用，也不要自行替换 ID 前缀。
-
-**第二步：轮询任务。** 将下面两个占位值替换为本次提交响应中的实际值：
-
-```bash
-export RESPONSE_ID='<ID_FROM_CREATE_RESPONSE>'
-export TASK_ID='<METADATA_TASK_ID_FROM_CREATE_RESPONSE>'
-
-curl --fail-with-body "$PLATFORM_API_URL/v1/responses/$RESPONSE_ID" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY"
-```
-
-`status` 为 `queued` 或 `in_progress` 时继续等待；建议每 3–5 秒查询一次，并设置客户端总等待期限。`completed` 表示成功；`failed` 表示失败，查看 `error`。其他状态不能当作成功。也可以使用提交响应中的 `metadata.retrieval_path` 作为查询路径。
-
-万相插件完成后的 `output[].content[]` 包含带图片链接的 `output_text`，不是 Images API 的 `data[].b64_json`。程序下载图片建议使用下一步的结果文件接口。
-
-**第三步：列出并下载图片。** 任务完成后，使用 `TASK_ID` 列出文件：
-
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/tasks/$TASK_ID/artifacts" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY"
-```
-
-从 `artifacts[]` 中选择 `type: "image"` 的条目，复制它的 `key`（例如 `image-1`），然后下载：
-
-```bash
-export ARTIFACT_KEY='<IMAGE_KEY_FROM_ARTIFACTS_RESPONSE>'
-
-curl --fail-with-body \
-  "$PLATFORM_API_URL/v1/tasks/$TASK_ID/artifacts/$ARTIFACT_KEY/content" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  --output async-image.png
-```
-
-多张图片需逐一下载；文件扩展名按实际图片格式调整。查询和下载均使用有权访问原任务的账号令牌。
-
-`background: true` 在上游提交完成、任务保存后才返回，并不会提前结束同步上游的生成过程。当前 `alibaba` 插件中的 Qwen-Image、Z-Image 使用同步上游，即使通过 Responses 设置该参数，提交阶段仍需等待出图。`gpt-image-2` 的 Images 调用目前也没有“提交即返回任务 ID”的平台封装；需要这种效果时，应选择支持任务模式的模型，或由自己的服务端队列管理 Images 请求。
-
-### 6.6 万相原生异步接口
-
-需要使用阿里原生请求结构时，可以直接调用平台提供的 `/ali/...` 路径。与 6.5 的 Responses 方式二选一即可；不要为了查询同一张图片再提交一次。
-
-以下同样以 `wan2.6-t2i` 为例。此接口使用 `input.messages` 和 `parameters`，客户端不需要额外发送 `X-DashScope-Async`，平台会按该异步路径设置上游请求：
-
-```bash
-curl --fail-with-body \
-  "$PLATFORM_API_URL/ali/api/v1/services/aigc/image-generation/generation" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "wan2.6-t2i",
-    "input": {
-      "messages": [{
-        "role": "user",
-        "content": [{"text": "一只戴眼镜的橘猫在书店读书，水彩插画"}]
-      }]
-    },
-    "parameters": {"n": 1, "size": "1024*1024"}
-  }'
-```
-
-提交响应的 `output.task_id` 是平台公开任务 ID，`output.task_status` 为 `PENDING`。保存该 ID 后查询：
-
-```bash
-export TASK_ID='<OUTPUT_TASK_ID_FROM_CREATE_RESPONSE>'
-
-curl --fail-with-body "$PLATFORM_API_URL/ali/api/v1/tasks/$TASK_ID" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY"
-```
-
-读取 `output.task_status`：`PENDING`、`RUNNING` 继续等待，`SUCCEEDED` 表示完成，`FAILED`、`CANCELED` 表示失败或取消；`UNKNOWN` 不能作为成功。错误说明可能位于 `message` 或 `output.message`。
-
-本例成功后的图片 URL 位于 `output.choices[].message.content[].image`。也可直接沿用 6.5 的 `GET /v1/tasks/$TASK_ID/artifacts` 和下载步骤。若改用通用查询 `GET /v1/tasks/$TASK_ID`，状态字段变为顶层 `status`，取值为 `SUCCESS`、`FAILURE` 等，见 [9.2 通用任务查询](#tasks-9-2)。
-
-不同万相模型使用的原生异步提交路径如下，不能只替换模型名而保留错误的请求结构：
-
-| 模型 | 原生异步提交路径 | 输入要点 |
-| --- | --- | --- |
-| `wan2.6-t2i`、`wan2.6-image`、`wan2.7-image`、`wan2.7-image-pro` | `/ali/api/v1/services/aigc/image-generation/generation` | `input.messages`；普通图生图在 `content` 中同时提供 `image` URL 和 `text`，`wan2.6-t2i` 仅支持文生图 |
-| `wan2.2-t2i-flash`、`wan2.5-t2i-preview`、`wanx2.1-t2i-plus` 等 | `/ali/api/v1/services/aigc/text2image/image-synthesis` | `input.prompt`，成功图片通常位于 `output.results[].url` |
-| `wan2.5-i2i-preview`、`wanx2.1-imageedit` | `/ali/api/v1/services/aigc/image2image/image-synthesis` | 前者使用 `input.images`，后者使用 `input.base_image_url` 和 `input.function` |
-
-上述模型均可通过 `/ali/api/v1/tasks/<TASK_ID>` 查询。`/ali/api/v1/services/aigc/multimodal-generation/generation` 是同步图片路径，不用于先返回任务 ID 的调用。
-
-## 7. 向量与重排序
-
-### 7.1 文本向量 Embeddings
-
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/embeddings" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "<EMBEDDING_MODEL>",
-    "input": ["如何接入模型 API？", "如何进行图片编辑？"]
-  }'
-```
-
-从 `data[].embedding` 读取向量，用 `data[].index` 对应输入。建库和检索应使用相同模型与维度；`dimensions` 只在模型支持时设置。
-
-### 7.2 文档重排序 Rerank
-
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/rerank" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "<RERANK_MODEL>",
-    "query": "如何编辑已有图片？",
-    "documents": [
-      "通过 images/edits 上传原图并描述修改要求。",
-      "通过 embeddings 将文本转换为向量。"
-    ],
-    "top_n": 2
-  }'
-```
+## API 密钥
 
-从 `results[]` 读取 `index` 和 `relevance_score`。这里使用 `/v1/rerank`；不要直接沿用其他服务的 `/rerank` 地址。
+> 「常规 → API 密钥」用于创建、查看和编辑调用模型接口所需的令牌，对应控制台地址 `/keys`。API Key 只在这里创建，个人资料中的登录凭据不能用于模型调用。
 
-## 8. 语音识别与合成
+创建步骤：
 
-### 8.1 音频转文字
+1. 点击右上角「创建 API 密钥」，填写名称，选择分组和可用模型。
+2. 按需设置额度上限、过期时间和 IP 白名单；不确定时先留空，后续可以再改。
+3. 保存后复制生成的密钥，立即保存到密码管理器或服务端环境变量。
 
-准备 `speech.mp3` 并替换模型 ID：
+![API 密钥列表](screenshots/api-keys.png)
 
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/audio/transcriptions" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -F 'model=<TRANSCRIPTION_MODEL>' \
-  -F 'file=@speech.mp3;type=audio/mpeg' \
-  -F 'response_format=json'
-```
+![创建 API 密钥](screenshots/create-api-key.png)
 
-通常从 `text` 读取识别结果。文件格式、大小及时间戳选项按模型说明设置。支持音频翻译的模型可使用 `/v1/audio/translations`；目标语言和能力由模型决定。
+列表中的每一行显示密钥名称、分组、已用额度、剩余额度和最近使用时间。点击「编辑」可以调整额度与限制，点击「禁用」会立即停止该令牌的调用，删除后无法恢复。
 
-### 8.2 文字转语音
+令牌安全要求：
 
-`<VOICE>` 需替换为该语音模型支持的音色：
+- 一个应用使用一个独立令牌，便于单独限流和吊销。
+- 不要把完整密钥写入代码仓库、前端代码、截图、聊天记录或公开日志。
+- 怀疑泄露时先禁用再删除，然后检查使用日志中的异常调用。
+- 密钥只在创建时完整显示一次，遗失后只能重新生成。
 
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/audio/speech" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "<TTS_MODEL>",
-    "input": "欢迎使用聚合模型平台。",
-    "voice": "<VOICE>",
-    "response_format": "mp3"
-  }' \
-  --output speech-output.mp3
-```
+## 聊天
 
-成功响应是音频二进制，不要调用 JSON 解析。下载失败时检查 HTTP 状态与错误正文，避免把错误 JSON 当成音频播放。
+> 「聊天 → 聊天」提供常用聊天应用的快捷入口，用当前账户的 API Key 和接口地址一键打开应用，或把配置导入到本地客户端。
 
-### 8.3 实时语音
+列表会读取平台配置的聊天应用模板，点击后按应用支持的协议生成跳转链接或配置。需要导入配置的应用要先在本地安装对应客户端；也可以按「AI 应用」中的教程手动填写地址、密钥和模型。
 
-平台开放对应模型时，可通过 `wss://api.flystarai.com/v1/realtime?model=<REALTIME_MODEL>` 建立 WebSocket，并在服务端握手中携带平台 Bearer 令牌。会话设置、音频编码和消息事件遵循该模型的 Realtime 协议；普通 HTTP POST 或 SSE 客户端不能代替 WebSocket 客户端。
+![聊天应用入口](screenshots/chat-presets.png)
 
-## 9. 视频、音乐等异步模型
+使用前确认：
 
-这类模型通常遵循“提交 → 查询进度 → 获取结果”的过程。提交成功只代表任务被接收，生成是否成功要看终态。
+1. 已经创建可用的 API Key，并包含要使用的模型分组。
+2. 本地客户端版本支持导入链接，浏览器弹出打开外部应用时选择允许。
+3. 导入后检查客户端中的接口地址是否为 `https://api.flystarai.com` 或 `https://api.flystarai.com/v1`，与对应教程一致。
 
-### 9.1 OpenAI Video 兼容模型
+跳转只携带配置，不会替你安装软件；应用内的模型选择、上下文和工具权限仍由客户端自己管理。
 
-仅对模型说明明确提供 `/v1/videos` 的模型使用。以下 `4` 秒和 `720x1280` 是请求示例，需按所选模型支持的时长、尺寸调整：
+## 游乐场
 
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/videos" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "model": "<VIDEO_MODEL>",
-    "prompt": "一只小猫在草地上奔跑，镜头平稳跟随，柔和日光",
-    "seconds": "4",
-    "size": "720x1280"
-  }'
-```
+> 「聊天 → 游乐场」是控制台内置的调试页面，可以直接选择模型、调整参数并发送请求，适合在不写代码的情况下验证令牌和模型是否可用。
 
-记录响应中的 `id`，查询时使用平台返回的 ID：
+使用步骤：
 
-```bash
-export VIDEO_ID='<ID_FROM_CREATE_RESPONSE>'
+1. 打开游乐场，在模型选择器中选择要测试的模型。
+2. 选择已启用的令牌，按需调整温度、最大输出等参数。
+3. 输入测试消息发送，确认能够正常返回。
 
-curl --fail-with-body "$PLATFORM_API_URL/v1/videos/$VIDEO_ID" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY"
-```
+![游乐场](screenshots/playground.png)
 
-常见状态为 `queued`、`in_progress`、`completed`、`failed`。建议间隔数秒查询，并给客户端设置总等待期限。成功后下载：
+游乐场走的是与 API 相同的计费链路，每次发送都会产生真实消耗。排查时先用一句短消息确认连通，再逐步加入系统提示、图片或工具调用。
 
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/videos/$VIDEO_ID/content" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  --output video.mp4
-```
+如果返回 401，检查所选令牌是否有效；返回 403 或模型不存在，检查令牌分组是否包含该模型；返回 429，说明触发了速率限制，降低频率后重试。
 
-图生视频的参考文件字段通常为 `input_reference`，需按该模型说明使用 multipart 上传。不要把其他厂商的请求格式原样套入 `/v1/videos`。
+## 使用日志
 
-### 9.2 厂商专用模型与通用任务查询
+> 「常规 → 使用日志」按请求记录令牌分组、模型、消耗和结果，页面内再分为「通用日志」「绘图日志」「任务日志」三个标签页；这里只显示当前账户有权查看的调用记录，是排查计费和失败原因的主要入口。
 
-音乐、特定视频和部分图像模型可能使用专用提交路径。平台会提供该模型的提交地址、请求字段及可用模型 ID；这些路径可能带平台前缀，与厂商官方域名下的路径不同。
+每一行对应一次模型请求，包含时间、模型 ID、令牌名称、分组、提示与补全 Token、消耗额度和状态。点击记录可以展开请求详情，查看错误的 HTTP 状态与返回正文。
 
-图片异步任务的完整示例见 [6.5 Responses 调用](#images-6-5) 和 [6.6 万相原生调用](#images-6-6)。Responses 使用响应中的 `metadata.task_id`，万相原生接口使用 `output.task_id`，作为下面通用接口的 `TASK_ID`。
+![使用日志](screenshots/usage-logs.png)
 
-通用任务提交入口为 `POST /v1/tasks/<PLUGIN_KEY>`，但 `<PLUGIN_KEY>` 和提交体由对应模型的接入说明确定，不能统一假定只需要 `model` 和 `prompt`。优先使用该模型已公开的原生或兼容接口示例。
+常用筛选方式：
 
-对于平台返回的通用任务 ID，可按下列方式查询：
+- 按时间范围定位某次调用，跨时区时先确认页面时区。
+- 按模型或令牌筛选，区分是单个应用的问题还是全局问题。
+- 按状态筛选失败请求，结合错误正文判断是参数、权限还是上游问题。
 
-```bash
-export TASK_ID='<PUBLIC_TASK_ID>'
+日志存在延迟，刚发出的请求可能几秒后才出现。日志只用于核对，不包含完整密钥；分享排障信息时不要附带 Authorization 请求头。
 
-curl --fail-with-body "$PLATFORM_API_URL/v1/tasks/$TASK_ID" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY"
-```
+## 绘图日志
 
-通用任务状态与 OpenAI Video 不同：`NOT_START`、`SUBMITTED`、`QUEUED`、`IN_PROGRESS` 表示尚未完成，`SUCCESS` 表示成功，`FAILURE` 表示失败。失败原因位于 `fail_reason`。未知状态不可当作成功，应结合任务记录排查。
+> 在「常规 → 使用日志」中切换到「绘图日志」标签页（也可以直接打开 `/usage-logs/drawing`），这里记录图片生成与编辑类任务，包括 Midjourney 任务和平台支持的图片任务。
 
-成功后列出结果文件：
+每条记录显示任务 ID、模型、提交时间、状态和消耗。任务从提交到完成可能经历排队、生成和下载多个阶段，列表中的状态以平台最近一次同步结果为准。
 
-```bash
-curl --fail-with-body "$PLATFORM_API_URL/v1/tasks/$TASK_ID/artifacts" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY"
-```
+![绘图日志](screenshots/drawing-logs.png)
 
-响应的 `artifacts[]` 包含 `key`、`type`、`mime_type` 和 `content_url`。按返回的类型保存图片、音频或视频；也可使用以下路径获取指定文件：
+排查图片任务时按以下顺序检查：
 
-```bash
-export ARTIFACT_KEY='<KEY_FROM_ARTIFACTS_RESPONSE>'
+1. 任务是否已经提交成功，是否拿到任务 ID。
+2. 状态是否仍在排队或生成中，图片任务通常比文本慢。
+3. 失败时查看错误正文，确认是提示词、尺寸、参考图还是上游限流导致。
+4. 已产生任务时优先查询任务，不要无条件重复提交。
 
-curl --fail-with-body \
-  "$PLATFORM_API_URL/v1/tasks/$TASK_ID/artifacts/$ARTIFACT_KEY/content" \
-  -H "Authorization: Bearer $PLATFORM_API_KEY" \
-  --output result.bin
-```
+图片结果会保留在任务记录中，下载链接可能过期，需要长期保存时及时转存。
 
-查询使用有权访问原任务的账号令牌。同步图片接口会直接返回图片，不要依赖它一定提供可再次查询的任务 ID。
+## 任务日志
 
-## 10. 错误排查与重试
+> 「常规 → 任务日志」（或「使用日志」中的「任务日志」标签页）记录视频生成、音乐生成等异步任务，对应平台的任务协议，与同步的文本和图片请求分开管理。
 
-先读取 HTTP 状态码及返回的错误正文。OpenAI 兼容接口通常返回 `error.message`，其他原生协议的错误结构可能不同。
+任务日志按任务 ID 展示提交时间、模型、状态、进度和结果地址。异步任务需要先提交再轮询，日志中的状态就是平台向上游查询后的结果。
 
-| 现象 | 优先检查 |
-| --- | --- |
-| `401` | 是否使用平台模型令牌、令牌是否完整且有效、鉴权头是否正确 |
-| `403` | 账号与令牌权限、模型限制、分组限制及 IP 白名单 |
-| `400` | 请求体、模型参数、图片文件字段、尺寸和上下文限制 |
-| `404` | API 根地址、重复 `/v1`、接口路径以及任务 ID |
-| 模型不存在或无可用渠道 | 模型 ID 拼写、所选分组、令牌限制、平台模型当前可用性 |
-| 额度不足 | 账号余额和令牌自身的剩余额度 |
-| `429` | 账号或模型速率限制、并发限制、上游限流 |
-| `5xx` 或超时 | 平台/上游状态、客户端等待时间，以及是否已产生任务 |
-| 图片响应中没有 `url` | 是否返回了 `data[].b64_json` |
-| 图片添加 `async: true` 后仍在等待 | Images API 没有统一异步开关；支持任务模式的模型应按 6.5 或 6.6 提交 |
-| 异步图片查询返回 `404` | 是否把 Responses 的 `id` 和 `metadata.task_id` 混用，或用了其他账号无权访问的任务 ID |
-| SSE 收到 HTTP 200 后失败 | 后续事件中是否出现错误，是否收到了正常结束事件 |
-| 视频提交成功但没有结果 | 是否仍在排队/生成，是否已经查询终态和结果文件 |
+![任务日志](screenshots/task-logs.png)
 
-对限流和短暂故障使用有限次数的指数退避，并在响应提供 `Retry-After` 时遵循它。文本生成、图片生成和任务提交可能已经开始执行；超时后先检查记录，已有任务 ID 时优先查询任务，不要无条件重新提交。除非平台明确提供保证，不要假定接口支持幂等提交。
+处理异步任务时注意：
 
-提交排障信息时附上请求时间、模型 ID、接口路径、HTTP 状态、错误正文、平台返回的请求 ID（若有）和任务 ID。不要附上完整 API Key。
+- 提交成功后立即保存任务 ID，后续查询和下载都依赖它。
+- 任务处于排队或生成中时不要重复提交，避免重复计费。
+- 查询到终态后再下载结果，链接过期需要重新查询。
+- 失败的请求先看错误正文，再决定修改参数还是换模型重试。
 
-## 11. 当前接入边界
+视频和音乐模型的价格通常按次或按秒计算，提交前确认当前分组的价格与额度。
 
-平台提供多种兼容协议，但不是任意厂商 SDK 全部接口的替代品。当前实现中，`/v1/files`、`/v1/images/variations`、旧版 fine-tunes 路由以及模型 token-count 专用接口未提供完整实现；不要把它们作为本文示例的前置依赖。
+## 钱包
 
-图片编辑直接上传文件即可，不需要先调用 `/v1/files`。某个模型需要厂商专有参数或专用接口时，以平台为该模型提供的单独说明为准。
+> 「个人 → 钱包」用于充值、兑换码兑换、查看余额和推荐奖励，是账户额度的唯一入口。
 
----
+页面顶部显示当前余额、累计充值和累计消耗。充值区可以选择支付方式与金额，确认后跳转到对应的支付页面；兑换码区输入卡密后立即到账。
 
-文档核对日期：2026-11-30。本文按当前 new-api 项目路由和协议实现编写，未代替实际部署环境的逐模型连通性验证。
+![钱包](screenshots/wallet.png)
 
-参考资料：
+充值与额度说明：
 
-- [OpenAI Images API 指南](https://developers.openai.com/api/docs/guides/image-generation)
-- [OpenAI GPT Image 2 模型说明](https://developers.openai.com/api/docs/models/gpt-image-2)
-- 项目路由：`router/relay-router.go`、`router/task-plugin-protocol-router.go`、`router/task-router.go`
-- 项目任务协议：`docs/plugin-api/v1.md`
-- 图片任务实现：`controller/plugin_protocol_image.go`、`controller/plugin_protocol.go`、`plugins/tasks/alibaba/plugin.js`
+- 余额按平台配置的货币展示，实际扣费以模型价格和分组倍率为准。
+- 充值到账后无需刷新令牌，额度限制按令牌自身设置独立计算。
+- 兑换码一次性使用，兑换后不能撤回。
+- 推荐奖励在使用日志中单独记录，不计入模型消耗。
+
+支付遇到问题时先确认订单状态，再联系客服并提供订单号和时间，不要发送完整支付凭证截图。
+
+## 个人设置
+
+> 「个人 → 个人资料」与「个人 → 安全与访问」用于查看账号信息、绑定登录方式、修改密码和管理安全设置。
+
+个人资料页展示用户名、角色、注册时间和当前分组。可用模型区域列出当前账户可以调用的模型，点击模型名可以复制模型 ID，配置应用时直接粘贴。
+
+![个人设置](screenshots/profile.png)
+
+![可用模型](screenshots/profile-models.png)
+
+账户绑定支持配置平台开启的第三方登录方式，绑定后可以用对应账号登录；解绑前确认还有其他可用的登录方式，避免把自己锁在账号外。
+
+![账户绑定](screenshots/profile-bind.png)
+
+安全设置中可以修改密码、重置登录凭据和管理会话。修改密码后其他设备上的会话可能失效，需要重新登录。
+
+![安全设置](screenshots/profile-security.png)
+
+其它设置包括：
+
+- 通知设置：配置接收通知的方式，平台支持邮件和 Webhook 时按提示填写。
+- 价格设置：控制是否接受未单独设置价格的模型，关闭后这类模型不会出现在可用列表中。
+- IP 记录：开启后在使用日志中显示请求来源 IP，便于排查异常调用。
+
+![通知设置](screenshots/profile-notifications.png)
+
+## 定价
+
+> 顶部导航「模型广场」或地址 `/pricing` 展示模型的基础价格与计价类型，是选择模型和控制成本的参考。
+
+模型卡片显示模型 ID、输入输出单价和计价方式。点击卡片可以查看官方定价、不同分组的实际消耗价格，以及动态计费或按次计费的说明。
+
+![模型广场](screenshots/pricing.png)
+
+![价格说明](screenshots/pricing-detail.png)
+
+查看价格时注意：
+
+1. 实际扣费 = 模型价格 × 分组倍率 × 用量，分组倍率在令牌或用户分组中配置。
+2. 缓存命中的输入、图片张数、视频秒数等计费口径以模型说明为准。
+3. 动态计费会随上游价格变化，重要业务先按当前价格估算再上线。
+4. 模型广场展示的是当前可见模型，账户没有权限的模型不会出现。
+
+## 联系客服
+
+> 控制台任意页面右上角都有「联系客服」按钮，可咨询账户、充值、额度、接口接入和使用日志等问题。
+
+点击右上角的「联系客服」打开对话框，扫码或复制客服账号。咨询时准备好账号、请求时间和具体问题，涉及调用失败时附上模型 ID、接口路径、HTTP 状态和错误正文。
+
+![联系客服](screenshots/support.png)
+
+支持范围：
+
+- 账户、充值、余额、API Key、接口可用性和调用记录等平台服务问题。
+- 平台文档中的接口用法、参数和错误含义。
+
+第三方客户端、本地环境、网络代理、脚本改造、私有部署和机器人配置属于应用侧问题，请先按「AI 应用」中的对应教程排查；需要代为配置时按客服说明申请技术支持。
+
+客服工作时间以控制台公告为准，非工作时间提交的问题会在下一个工作时段处理。
 
 <!-- apps -->
 
@@ -1425,3 +970,661 @@ AstrBot 同时兼容 OpenAI Chat Completions 和 Responses 接口。推荐选择
 | 首个模型 | 飞心模型 ID，如 `<MODEL_ID>` |
 
 点击“保存服务”。在服务详情页确认模型、接口地址和 API Key，API Key 下方显示“检查通过”即表示连接正常。回到“通用设置”，在“默认网页翻译服务”中选择刚添加的服务即可开始使用。
+
+<!-- docs -->
+
+## 1. 开始前准备
+
+1. 登录平台，在“令牌”页面创建用于模型调用的 API Key。
+2. 确认账号余额、令牌额度、所选分组和模型权限。
+3. 在模型广场找到目标模型，复制**模型 ID**，确认对应的 API 路径。不要用展示名称代替模型 ID。
+4. 将平台地址和 API Key 配置到自己的服务端环境。
+
+以下命令适用于 macOS、Linux 或 WSL 的 Bash / Zsh。替换占位值后，在同一个终端执行后续示例：
+
+```bash
+export PLATFORM_API_URL='https://api.flystarai.com'
+export PLATFORM_API_KEY='<YOUR_PLATFORM_API_KEY>'
+export CHAT_MODEL='<CHAT_MODEL>'
+```
+
+`PLATFORM_API_URL` 填 API 根地址，不带末尾 `/`，也不带 `/v1`。API Key 使用平台“令牌”页面生成的模型调用密钥；个人资料中的管理令牌不用于这些模型接口。密钥应保存在服务端环境变量中。
+
+大多数接口使用以下请求头：
+
+```http
+Authorization: Bearer <YOUR_PLATFORM_API_KEY>
+Content-Type: application/json
+```
+
+上传图片、音频等文件时使用 `multipart/form-data`，让 cURL 或 SDK 自动生成带 boundary 的 `Content-Type`。
+
+### 1.1 查询当前可见模型
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/models" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY"
+```
+
+从响应的 `data[].id` 读取模型 ID。模型列表用于发现模型；具体端点、文件输入、流式能力及参数限制还需查看该模型的说明。
+
+### 1.2 Base URL 应该怎么填
+
+| 使用方式 | 填写内容 |
+| --- | --- |
+| 本指南的 `PLATFORM_API_URL` | `https://api.flystarai.com` |
+| OpenAI Python SDK 的 `base_url` | `https://api.flystarai.com/v1` |
+| OpenAI JavaScript SDK 的 `baseURL` | `https://api.flystarai.com/v1` |
+| 要求完整聊天接口 URL 的客户端 | `https://api.flystarai.com/v1/chat/completions` |
+| Anthropic SDK 的 `base_url` | API 根地址，由 SDK 拼接 `/v1/messages` |
+| Gemini 原生 HTTP 接口 | `https://api.flystarai.com/v1beta/models/<MODEL>:generateContent` |
+
+第三方客户端对 Base URL 的定义不同。保存前检查最终请求地址，避免出现 `/v1/v1/...` 或缺少 `/v1`。
+
+## 2. 按任务选择接口
+
+下表路径均相对于 API 根地址。
+
+| 任务 | 方法与路径 | 请求格式 | 主要返回内容 |
+| --- | --- | --- | --- |
+| 查询模型 | `GET /v1/models` | 无请求体 | 模型列表 |
+| 文本对话、兼容的视觉问答 | `POST /v1/chat/completions` | JSON | `choices`，或 SSE |
+| Responses 模型 | `POST /v1/responses` | JSON | `output`，或 SSE |
+| Claude 原生 Messages | `POST /v1/messages` | JSON | `content`，或 SSE |
+| Gemini 原生生成 | `POST /v1beta/models/<MODEL>:generateContent` | JSON | `candidates` |
+| Gemini 原生流式 | `POST /v1beta/models/<MODEL>:streamGenerateContent?alt=sse` | JSON | SSE |
+| 图片生成 | `POST /v1/images/generations` | JSON | 图片 Base64 或 URL |
+| 图片编辑、图生图 | `POST /v1/images/edits` | 优先使用 multipart | 图片 Base64 或 URL |
+| 异步图片（支持任务模式的模型，见 6.5） | `POST /v1/responses` | JSON，设置 `background: true` | 响应 ID 和 `metadata.task_id` |
+| 查询 Responses 任务 | `GET /v1/responses/<RESPONSE_ID>` | 无请求体 | 状态及完成后的 `output` |
+| 列出任务结果文件 | `GET /v1/tasks/<TASK_ID>/artifacts` | 无请求体 | `artifacts[]` |
+| 文本向量 | `POST /v1/embeddings` | JSON | 向量数组 |
+| 文档重排序 | `POST /v1/rerank` | JSON | 文档索引和相关度 |
+| 语音识别 | `POST /v1/audio/transcriptions` | multipart | 识别文本 |
+| 音频翻译 | `POST /v1/audio/translations` | multipart | 模型支持的翻译文本 |
+| 语音合成 | `POST /v1/audio/speech` | JSON | 音频二进制 |
+| 兼容 OpenAI Video 的视频模型 | `POST /v1/videos` | JSON 或 multipart | 视频任务 ID |
+| 查询视频任务 | `GET /v1/videos/<VIDEO_ID>` | 无请求体 | 状态和进度 |
+| 下载视频结果 | `GET /v1/videos/<VIDEO_ID>/content` | 无请求体 | 视频二进制 |
+| Realtime 模型 | `GET /v1/realtime?model=<MODEL>` | WebSocket 升级 | 双向事件 |
+
+`openai` 表示 Chat Completions 协议，`openai-response` 表示 Responses，`image-generation` 表示图片生成。**图片编辑使用 `/v1/images/edits`**。模型广场的标签可能包含渠道推断或管理员补充的信息，调用时以模型的明确说明和上述具体路径为准。
+
+## 3. 文本对话与视觉问答
+
+### 3.1 最小聊天请求
+
+把 `<CHAT_MODEL>` 替换为可用的聊天模型 ID：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "<CHAT_MODEL>",
+    "messages": [
+      {"role": "user", "content": "请用一句话介绍你能帮助我完成哪些任务。"}
+    ]
+  }'
+```
+
+普通文本回答位于 `choices[0].message.content`。多轮对话需要在 `messages` 中附上之前的用户消息和助手回复。
+
+### 3.2 Python SDK：流式输出
+
+在项目虚拟环境中安装 `openai` 后运行。该示例使用第 1 节设置的环境变量：
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    api_key=os.environ["PLATFORM_API_KEY"],
+    base_url=os.environ["PLATFORM_API_URL"].rstrip("/") + "/v1",
+    timeout=120.0,
+    max_retries=0,
+)
+
+stream = client.chat.completions.create(
+    model=os.environ["CHAT_MODEL"],
+    messages=[{"role": "user", "content": "用三个要点解释向量检索。"}],
+    stream=True,
+)
+for chunk in stream:
+    if chunk.choices:
+        text = chunk.choices[0].delta.content
+        if text:
+            print(text, end="", flush=True)
+print()
+```
+
+流式响应使用 SSE；原始 HTTP 客户端应逐个解析事件，不能把整个响应一次性当成 JSON。最后一个统计事件可能没有 `choices`。连接关闭也不总意味着生成完整，应检查协议的结束标记及错误事件。
+
+示例显式关闭 SDK 自动重试，便于在首次接入时看清一次请求的结果；生产重试策略见第 10 节。
+
+### 3.3 Node.js SDK
+
+在 Node.js 项目中安装 `openai`，将以下代码保存为 `.mjs` 文件，在服务端运行：
+
+```javascript
+import OpenAI from 'openai'
+
+const client = new OpenAI({
+  apiKey: process.env.PLATFORM_API_KEY,
+  baseURL: process.env.PLATFORM_API_URL.replace(/\/$/, '') + '/v1',
+  timeout: 120000,
+  maxRetries: 0,
+})
+
+const completion = await client.chat.completions.create({
+  model: process.env.CHAT_MODEL,
+  messages: [{ role: 'user', content: '给我一个学习 Python 的简短建议。' }],
+})
+console.log(completion.choices[0]?.message.content)
+```
+
+### 3.4 让视觉模型理解图片
+
+选择明确支持图片输入和 Chat Completions 的模型。将 `<IMAGE_URL>` 替换为上游可读取的图片地址；支持 Data URL 的模型也可使用 `data:image/png;base64,...`。
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/chat/completions" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "<VISION_MODEL>",
+    "messages": [{
+      "role": "user",
+      "content": [
+        {"type": "text", "text": "描述这张图片的主要内容。"},
+        {"type": "image_url", "image_url": {"url": "<IMAGE_URL>"}}
+      ]
+    }]
+  }'
+```
+
+图片理解的主要结果是文字；要生成或修改图片，请使用第 6 节的图片接口。
+
+工具调用 `tools` / `tool_choice`、结构化输出 `response_format`、思考强度、采样参数等只对支持它们的模型使用。先验证最小请求，再逐项加入可选参数。模型返回工具调用时，实际工具由你的应用执行，平台不会自动执行你定义的业务函数。
+
+## 4. Responses 接口
+
+模型标注支持 `openai-response` 时可使用：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/responses" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "<RESPONSES_MODEL>",
+    "input": "请用通俗语言解释什么是 API 网关。"
+  }'
+```
+
+Responses 使用 `input`，普通文字在 `output` 数组中的消息内容里。OpenAI SDK 提供 `response.output_text` 便捷读取文字；原始 JSON 不应假定一定存在顶层 `output_text`。
+
+流式调用添加 `"stream": true`，按事件类型解析，例如 `response.output_text.delta` 和 `response.completed`。图片、视频等工具输出需要按对应的输出类型读取，不能只取文字。
+
+`background: true`、`previous_response_id`、响应查询、内置工具以及 `/v1/responses/compact` 的可用性取决于目标模型及平台接入方式。只有平台明确说明支持时才使用，不能仅凭支持 `/v1/responses` 推定这些功能全部可用。
+
+支持任务模式的万相图片模型可使用 `background: true`；完整的提交、查询和图片下载示例见 [6.5 图片异步调用](#images-6-5)。
+
+## 5. Claude 与 Gemini 原生接口
+
+### 5.1 Claude Messages
+
+选择支持 `anthropic` 端点的模型，使用平台令牌：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/messages" \
+  -H "x-api-key: $PLATFORM_API_KEY" \
+  -H 'anthropic-version: 2023-06-01' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "<CLAUDE_MODEL>",
+    "max_tokens": 1024,
+    "messages": [{"role": "user", "content": "写一段简短的产品介绍。"}]
+  }'
+```
+
+从 `content` 数组中读取 `type: "text"` 的块。Claude 的系统提示放在顶层 `system`，并按 Claude 协议处理工具调用和流式事件。不要直接照搬 Chat Completions 的消息结构。
+
+### 5.2 Gemini 原生生成
+
+先把实际模型 ID 放入环境变量，URL 中不额外添加 `models/` 前缀：
+
+```bash
+export GEMINI_MODEL='<GEMINI_MODEL>'
+
+curl --fail-with-body \
+  "$PLATFORM_API_URL/v1beta/models/$GEMINI_MODEL:generateContent" \
+  -H "x-goog-api-key: $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "contents": [{
+      "role": "user",
+      "parts": [{"text": "用一个例子解释机器学习。"}]
+    }]
+  }'
+```
+
+从 `candidates[].content.parts[]` 读取结果。普通文字使用 `text`，多模态输出可能使用其他字段。流式地址改为 `:streamGenerateContent?alt=sse`，cURL 可加 `-N` 关闭输出缓冲。
+
+若模型同时开放 OpenAI 兼容协议，也可以按第 3 节接入；原生协议特有字段仍应按对应协议发送。
+
+## 6. 图片生成、编辑与异步调用
+
+6.1–6.4 使用 `gpt-image-2` 演示 Images API；6.5–6.6 使用支持异步任务的万相模型演示另一种调用方式。
+
+### 6.1 文字生成图片
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/images/generations" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "gpt-image-2",
+    "prompt": "一只戴眼镜的橘猫在书店读书，温暖自然光，水彩插画",
+    "size": "1024x1024",
+    "n": 1
+  }' \
+  --output generated-image.json
+```
+
+GPT Image 通常返回 `data[].b64_json`；部分兼容服务返回 `data[].url`。收到响应后先检查错误字段和图片字段，不要只读取 `url`。下面用 Python 将 Base64 结果保存为图片；如果返回的是 URL，则输出该地址：
+
+```python
+import base64
+import json
+from pathlib import Path
+
+result = json.loads(Path("generated-image.json").read_text())
+if result.get("error"):
+    raise RuntimeError(result["error"])
+items = result.get("data") or []
+if not items:
+    raise RuntimeError("响应中没有图片数据")
+
+extension = {"png": "png", "jpeg": "jpg", "webp": "webp"}.get(
+    result.get("output_format", "png"), "png"
+)
+for index, item in enumerate(items, start=1):
+    if item.get("b64_json"):
+        path = Path(f"generated-{index}.{extension}")
+        path.write_bytes(base64.b64decode(item["b64_json"], validate=True))
+        print(path)
+    elif item.get("url"):
+        print(item["url"])
+    else:
+        raise RuntimeError(f"第 {index} 个结果没有图片 Base64 或 URL")
+```
+
+本文请求未指定输出格式，解码示例按默认 PNG 处理；若接入的服务使用其他格式，请按其响应或文件内容确定扩展名。图片 URL 可能有有效期，应及时保存结果。
+
+### 6.2 编辑已有图片、图生图
+
+准备本地 `input.png`，请求 `/v1/images/edits`。单图上传使用 `image`：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/images/edits" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -F 'model=gpt-image-2' \
+  -F 'prompt=保留主体和构图，将背景改成黄昏海边，光影自然' \
+  -F 'image=@input.png;type=image/png' \
+  -F 'size=1024x1024' \
+  -F 'n=1' \
+  --output edited-image.json
+```
+
+返回结构与图片生成一致。将上一节解码代码中的输入文件名改为 `edited-image.json` 即可。
+
+不要给上传请求手写 `Content-Type: application/json`，也不要把本地路径作为 JSON 字符串发送；服务器无法读取你电脑上的文件路径。
+
+### 6.3 多张参考图
+
+模型和上游支持多图输入时，重复使用 `image[]`：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/images/edits" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -F 'model=gpt-image-2' \
+  -F 'prompt=把第一张图的商品自然地放入第二张图的场景，保留商品外观' \
+  -F 'image[]=@product.png;type=image/png' \
+  -F 'image[]=@scene.png;type=image/png' \
+  -F 'size=1024x1024' \
+  -F 'n=1' \
+  --output composite-image.json
+```
+
+参考图的数量、文件格式和体积限制以模型说明为准。支持局部重绘的模型还可上传 `mask`；使用与原图尺寸匹配、包含 Alpha 通道的遮罩，并先确认该模型和上游对遮罩的支持。
+
+### 6.4 gpt-image-2 参数选择
+
+| 参数 | 建议 |
+| --- | --- |
+| `model` | 使用平台模型 ID，例如 `gpt-image-2` |
+| `prompt` | 说明目标画面；编辑时明确哪些内容保留、哪些内容改变 |
+| `size` | 首次接入使用 `1024x1024`；其他尺寸先确认上游支持 |
+| `n` | 首次接入使用 `1`，批量上限由模型和平台决定 |
+| `quality` | 官方 GPT Image 2 支持 `low`、`medium`、`high`、`auto`；兼容上游以实际支持为准 |
+| `input_fidelity` | 官方 `gpt-image-2` 自动使用高保真输入，不应额外设置这个参数 |
+| `response_format` | 最小示例省略；同时兼容返回的 `b64_json` 和 `url` |
+
+图片生成常比文本请求耗时长，客户端需要留出足够的等待时间。HTTP 超时不一定意味着上游没有生成图片，避免直接重复提交造成重复任务。
+
+`gpt-image-2` 的直接生成和编辑请使用 Images API。若要通过 Responses 使用图像工具，需选择平台明确支持该工具的主模型，不能把 Images API 的请求体直接发到 `/v1/responses`。
+
+### 6.5 图片异步调用：提交、查询与下载
+
+**平台支持部分图片模型的异步任务，但没有将任意 Images 请求转成后台任务的统一开关。** `/v1/images/generations` 和 `/v1/images/edits` 等待图片结果后返回；即使万相上游返回任务 ID，平台也会在这次 Images 请求内等待任务完成。给这两个接口添加 `async: true` 或 `background: true` 不能启用平台异步任务，`stream: true` 也不等于先返回任务 ID。
+
+需要“先取得任务 ID，稍后查询图片”时，可以通过 `/v1/responses` 调用支持异步任务的图片模型，并设置 `background: true`。以下以 `wan2.6-t2i` 为例：管理员需已启用 `alibaba` 任务插件、配置对应模型渠道，且当前令牌有权调用该模型。此示例不适用于直接调用 `gpt-image-2`。
+
+**第一步：提交图片任务。** 使用 `input` 描述画面；省略 `stream`，保持普通 JSON 响应：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/responses" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "wan2.6-t2i",
+    "input": "一只戴眼镜的橘猫在书店读书，温暖自然光，水彩插画",
+    "background": true,
+    "size": "1024x1024",
+    "n": 1
+  }'
+```
+
+上游接收任务后，平台返回 HTTP 200。以下为响应中的关键字段示意，此时 `output` 通常为空：
+
+```json
+{
+  "id": "resp_example",
+  "status": "queued",
+  "background": true,
+  "output": [],
+  "metadata": {
+    "task_id": "task_example",
+    "task_status": "queued",
+    "retrieval_path": "/v1/responses/resp_example"
+  }
+}
+```
+
+**分别保存 `id` 和 `metadata.task_id`。** `id` 用于 Responses 查询，`metadata.task_id` 用于通用任务与结果文件接口；不要混用，也不要自行替换 ID 前缀。
+
+**第二步：轮询任务。** 将下面两个占位值替换为本次提交响应中的实际值：
+
+```bash
+export RESPONSE_ID='<ID_FROM_CREATE_RESPONSE>'
+export TASK_ID='<METADATA_TASK_ID_FROM_CREATE_RESPONSE>'
+
+curl --fail-with-body "$PLATFORM_API_URL/v1/responses/$RESPONSE_ID" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY"
+```
+
+`status` 为 `queued` 或 `in_progress` 时继续等待；建议每 3–5 秒查询一次，并设置客户端总等待期限。`completed` 表示成功；`failed` 表示失败，查看 `error`。其他状态不能当作成功。也可以使用提交响应中的 `metadata.retrieval_path` 作为查询路径。
+
+万相插件完成后的 `output[].content[]` 包含带图片链接的 `output_text`，不是 Images API 的 `data[].b64_json`。程序下载图片建议使用下一步的结果文件接口。
+
+**第三步：列出并下载图片。** 任务完成后，使用 `TASK_ID` 列出文件：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/tasks/$TASK_ID/artifacts" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY"
+```
+
+从 `artifacts[]` 中选择 `type: "image"` 的条目，复制它的 `key`（例如 `image-1`），然后下载：
+
+```bash
+export ARTIFACT_KEY='<IMAGE_KEY_FROM_ARTIFACTS_RESPONSE>'
+
+curl --fail-with-body \
+  "$PLATFORM_API_URL/v1/tasks/$TASK_ID/artifacts/$ARTIFACT_KEY/content" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  --output async-image.png
+```
+
+多张图片需逐一下载；文件扩展名按实际图片格式调整。查询和下载均使用有权访问原任务的账号令牌。
+
+`background: true` 在上游提交完成、任务保存后才返回，并不会提前结束同步上游的生成过程。当前 `alibaba` 插件中的 Qwen-Image、Z-Image 使用同步上游，即使通过 Responses 设置该参数，提交阶段仍需等待出图。`gpt-image-2` 的 Images 调用目前也没有“提交即返回任务 ID”的平台封装；需要这种效果时，应选择支持任务模式的模型，或由自己的服务端队列管理 Images 请求。
+
+### 6.6 万相原生异步接口
+
+需要使用阿里原生请求结构时，可以直接调用平台提供的 `/ali/...` 路径。与 6.5 的 Responses 方式二选一即可；不要为了查询同一张图片再提交一次。
+
+以下同样以 `wan2.6-t2i` 为例。此接口使用 `input.messages` 和 `parameters`，客户端不需要额外发送 `X-DashScope-Async`，平台会按该异步路径设置上游请求：
+
+```bash
+curl --fail-with-body \
+  "$PLATFORM_API_URL/ali/api/v1/services/aigc/image-generation/generation" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "wan2.6-t2i",
+    "input": {
+      "messages": [{
+        "role": "user",
+        "content": [{"text": "一只戴眼镜的橘猫在书店读书，水彩插画"}]
+      }]
+    },
+    "parameters": {"n": 1, "size": "1024*1024"}
+  }'
+```
+
+提交响应的 `output.task_id` 是平台公开任务 ID，`output.task_status` 为 `PENDING`。保存该 ID 后查询：
+
+```bash
+export TASK_ID='<OUTPUT_TASK_ID_FROM_CREATE_RESPONSE>'
+
+curl --fail-with-body "$PLATFORM_API_URL/ali/api/v1/tasks/$TASK_ID" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY"
+```
+
+读取 `output.task_status`：`PENDING`、`RUNNING` 继续等待，`SUCCEEDED` 表示完成，`FAILED`、`CANCELED` 表示失败或取消；`UNKNOWN` 不能作为成功。错误说明可能位于 `message` 或 `output.message`。
+
+本例成功后的图片 URL 位于 `output.choices[].message.content[].image`。也可直接沿用 6.5 的 `GET /v1/tasks/$TASK_ID/artifacts` 和下载步骤。若改用通用查询 `GET /v1/tasks/$TASK_ID`，状态字段变为顶层 `status`，取值为 `SUCCESS`、`FAILURE` 等，见 [9.2 通用任务查询](#tasks-9-2)。
+
+不同万相模型使用的原生异步提交路径如下，不能只替换模型名而保留错误的请求结构：
+
+| 模型 | 原生异步提交路径 | 输入要点 |
+| --- | --- | --- |
+| `wan2.6-t2i`、`wan2.6-image`、`wan2.7-image`、`wan2.7-image-pro` | `/ali/api/v1/services/aigc/image-generation/generation` | `input.messages`；普通图生图在 `content` 中同时提供 `image` URL 和 `text`，`wan2.6-t2i` 仅支持文生图 |
+| `wan2.2-t2i-flash`、`wan2.5-t2i-preview`、`wanx2.1-t2i-plus` 等 | `/ali/api/v1/services/aigc/text2image/image-synthesis` | `input.prompt`，成功图片通常位于 `output.results[].url` |
+| `wan2.5-i2i-preview`、`wanx2.1-imageedit` | `/ali/api/v1/services/aigc/image2image/image-synthesis` | 前者使用 `input.images`，后者使用 `input.base_image_url` 和 `input.function` |
+
+上述模型均可通过 `/ali/api/v1/tasks/<TASK_ID>` 查询。`/ali/api/v1/services/aigc/multimodal-generation/generation` 是同步图片路径，不用于先返回任务 ID 的调用。
+
+## 7. 向量与重排序
+
+### 7.1 文本向量 Embeddings
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/embeddings" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "<EMBEDDING_MODEL>",
+    "input": ["如何接入模型 API？", "如何进行图片编辑？"]
+  }'
+```
+
+从 `data[].embedding` 读取向量，用 `data[].index` 对应输入。建库和检索应使用相同模型与维度；`dimensions` 只在模型支持时设置。
+
+### 7.2 文档重排序 Rerank
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/rerank" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "<RERANK_MODEL>",
+    "query": "如何编辑已有图片？",
+    "documents": [
+      "通过 images/edits 上传原图并描述修改要求。",
+      "通过 embeddings 将文本转换为向量。"
+    ],
+    "top_n": 2
+  }'
+```
+
+从 `results[]` 读取 `index` 和 `relevance_score`。这里使用 `/v1/rerank`；不要直接沿用其他服务的 `/rerank` 地址。
+
+## 8. 语音识别与合成
+
+### 8.1 音频转文字
+
+准备 `speech.mp3` 并替换模型 ID：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/audio/transcriptions" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -F 'model=<TRANSCRIPTION_MODEL>' \
+  -F 'file=@speech.mp3;type=audio/mpeg' \
+  -F 'response_format=json'
+```
+
+通常从 `text` 读取识别结果。文件格式、大小及时间戳选项按模型说明设置。支持音频翻译的模型可使用 `/v1/audio/translations`；目标语言和能力由模型决定。
+
+### 8.2 文字转语音
+
+`<VOICE>` 需替换为该语音模型支持的音色：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/audio/speech" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "<TTS_MODEL>",
+    "input": "欢迎使用聚合模型平台。",
+    "voice": "<VOICE>",
+    "response_format": "mp3"
+  }' \
+  --output speech-output.mp3
+```
+
+成功响应是音频二进制，不要调用 JSON 解析。下载失败时检查 HTTP 状态与错误正文，避免把错误 JSON 当成音频播放。
+
+### 8.3 实时语音
+
+平台开放对应模型时，可通过 `wss://api.flystarai.com/v1/realtime?model=<REALTIME_MODEL>` 建立 WebSocket，并在服务端握手中携带平台 Bearer 令牌。会话设置、音频编码和消息事件遵循该模型的 Realtime 协议；普通 HTTP POST 或 SSE 客户端不能代替 WebSocket 客户端。
+
+## 9. 视频、音乐等异步模型
+
+这类模型通常遵循“提交 → 查询进度 → 获取结果”的过程。提交成功只代表任务被接收，生成是否成功要看终态。
+
+### 9.1 OpenAI Video 兼容模型
+
+仅对模型说明明确提供 `/v1/videos` 的模型使用。以下 `4` 秒和 `720x1280` 是请求示例，需按所选模型支持的时长、尺寸调整：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/videos" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "<VIDEO_MODEL>",
+    "prompt": "一只小猫在草地上奔跑，镜头平稳跟随，柔和日光",
+    "seconds": "4",
+    "size": "720x1280"
+  }'
+```
+
+记录响应中的 `id`，查询时使用平台返回的 ID：
+
+```bash
+export VIDEO_ID='<ID_FROM_CREATE_RESPONSE>'
+
+curl --fail-with-body "$PLATFORM_API_URL/v1/videos/$VIDEO_ID" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY"
+```
+
+常见状态为 `queued`、`in_progress`、`completed`、`failed`。建议间隔数秒查询，并给客户端设置总等待期限。成功后下载：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/videos/$VIDEO_ID/content" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  --output video.mp4
+```
+
+图生视频的参考文件字段通常为 `input_reference`，需按该模型说明使用 multipart 上传。不要把其他厂商的请求格式原样套入 `/v1/videos`。
+
+### 9.2 厂商专用模型与通用任务查询
+
+音乐、特定视频和部分图像模型可能使用专用提交路径。平台会提供该模型的提交地址、请求字段及可用模型 ID；这些路径可能带平台前缀，与厂商官方域名下的路径不同。
+
+图片异步任务的完整示例见 [6.5 Responses 调用](#images-6-5) 和 [6.6 万相原生调用](#images-6-6)。Responses 使用响应中的 `metadata.task_id`，万相原生接口使用 `output.task_id`，作为下面通用接口的 `TASK_ID`。
+
+通用任务提交入口为 `POST /v1/tasks/<PLUGIN_KEY>`，但 `<PLUGIN_KEY>` 和提交体由对应模型的接入说明确定，不能统一假定只需要 `model` 和 `prompt`。优先使用该模型已公开的原生或兼容接口示例。
+
+对于平台返回的通用任务 ID，可按下列方式查询：
+
+```bash
+export TASK_ID='<PUBLIC_TASK_ID>'
+
+curl --fail-with-body "$PLATFORM_API_URL/v1/tasks/$TASK_ID" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY"
+```
+
+通用任务状态与 OpenAI Video 不同：`NOT_START`、`SUBMITTED`、`QUEUED`、`IN_PROGRESS` 表示尚未完成，`SUCCESS` 表示成功，`FAILURE` 表示失败。失败原因位于 `fail_reason`。未知状态不可当作成功，应结合任务记录排查。
+
+成功后列出结果文件：
+
+```bash
+curl --fail-with-body "$PLATFORM_API_URL/v1/tasks/$TASK_ID/artifacts" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY"
+```
+
+响应的 `artifacts[]` 包含 `key`、`type`、`mime_type` 和 `content_url`。按返回的类型保存图片、音频或视频；也可使用以下路径获取指定文件：
+
+```bash
+export ARTIFACT_KEY='<KEY_FROM_ARTIFACTS_RESPONSE>'
+
+curl --fail-with-body \
+  "$PLATFORM_API_URL/v1/tasks/$TASK_ID/artifacts/$ARTIFACT_KEY/content" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  --output result.bin
+```
+
+查询使用有权访问原任务的账号令牌。同步图片接口会直接返回图片，不要依赖它一定提供可再次查询的任务 ID。
+
+## 10. 错误排查与重试
+
+先读取 HTTP 状态码及返回的错误正文。OpenAI 兼容接口通常返回 `error.message`，其他原生协议的错误结构可能不同。
+
+| 现象 | 优先检查 |
+| --- | --- |
+| `401` | 是否使用平台模型令牌、令牌是否完整且有效、鉴权头是否正确 |
+| `403` | 账号与令牌权限、模型限制、分组限制及 IP 白名单 |
+| `400` | 请求体、模型参数、图片文件字段、尺寸和上下文限制 |
+| `404` | API 根地址、重复 `/v1`、接口路径以及任务 ID |
+| 模型不存在或无可用渠道 | 模型 ID 拼写、所选分组、令牌限制、平台模型当前可用性 |
+| 额度不足 | 账号余额和令牌自身的剩余额度 |
+| `429` | 账号或模型速率限制、并发限制、上游限流 |
+| `5xx` 或超时 | 平台/上游状态、客户端等待时间，以及是否已产生任务 |
+| 图片响应中没有 `url` | 是否返回了 `data[].b64_json` |
+| 图片添加 `async: true` 后仍在等待 | Images API 没有统一异步开关；支持任务模式的模型应按 6.5 或 6.6 提交 |
+| 异步图片查询返回 `404` | 是否把 Responses 的 `id` 和 `metadata.task_id` 混用，或用了其他账号无权访问的任务 ID |
+| SSE 收到 HTTP 200 后失败 | 后续事件中是否出现错误，是否收到了正常结束事件 |
+| 视频提交成功但没有结果 | 是否仍在排队/生成，是否已经查询终态和结果文件 |
+
+对限流和短暂故障使用有限次数的指数退避，并在响应提供 `Retry-After` 时遵循它。文本生成、图片生成和任务提交可能已经开始执行；超时后先检查记录，已有任务 ID 时优先查询任务，不要无条件重新提交。除非平台明确提供保证，不要假定接口支持幂等提交。
+
+提交排障信息时附上请求时间、模型 ID、接口路径、HTTP 状态、错误正文、平台返回的请求 ID（若有）和任务 ID。不要附上完整 API Key。
+
+## 11. 当前接入边界
+
+平台提供多种兼容协议，但不是任意厂商 SDK 全部接口的替代品。当前实现中，`/v1/files`、`/v1/images/variations`、旧版 fine-tunes 路由以及模型 token-count 专用接口未提供完整实现；不要把它们作为本文示例的前置依赖。
+
+图片编辑直接上传文件即可，不需要先调用 `/v1/files`。某个模型需要厂商专有参数或专用接口时，以平台为该模型提供的单独说明为准。
+
+---
+
+文档核对日期：2026-11-30。本文按当前 new-api 项目路由和协议实现编写，未代替实际部署环境的逐模型连通性验证。
+
+参考资料：
+
+- [OpenAI Images API 指南](https://developers.openai.com/api/docs/guides/image-generation)
+- [OpenAI GPT Image 2 模型说明](https://developers.openai.com/api/docs/models/gpt-image-2)
+- 项目路由：`router/relay-router.go`、`router/task-plugin-protocol-router.go`、`router/task-router.go`
+- 项目任务协议：`docs/plugin-api/v1.md`
+- 图片任务实现：`controller/plugin_protocol_image.go`、`controller/plugin_protocol.go`、`plugins/tasks/alibaba/plugin.js`
