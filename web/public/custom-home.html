@@ -20,28 +20,28 @@
 html.dark,
 html[data-theme="dark"],
 .flystar-standalone-page {
-  --bg-primary: #0b0f17;
-  --bg-surface: #121824;
-  --bg-surface-elevated: #1a2232;
-  --bg-surface-subtle: #151c2a;
+  --bg-primary: #080d14;
+  --bg-surface: #0e1623;
+  --bg-surface-elevated: #152033;
+  --bg-surface-subtle: #111a29;
 
-  --border-subtle: #202b3d;
-  --border-strong: #2e3d55;
-  --border-highlight: #ea580c;
+  --border-subtle: #1e293b;
+  --border-strong: #2d3d54;
+  --border-highlight: #10b981;
 
   --text-main: #f1f5f9;
   --text-muted: #94a3b8;
   --text-subtle: #64748b;
 
-  --brand-orange: #ea580c;
-  --brand-orange-hover: #f97316;
-  --brand-orange-subtle: rgba(234, 88, 12, 0.12);
+  --brand-orange: #10b981;
+  --brand-orange-hover: #14b8a6;
+  --brand-orange-subtle: rgba(16, 185, 129, 0.14);
 
   --accent-green: #10b981;
-  --accent-green-subtle: rgba(16, 185, 129, 0.12);
+  --accent-green-subtle: rgba(16, 185, 129, 0.14);
 
-  --code-bg: #0d121c;
-  --network-dot-color: #2d3748;
+  --code-bg: #0b111c;
+  --network-dot-color: #253349;
 }
 
 /* 浅色模式体系：兼容 data-theme="light", .light, html:not(.dark), :host(:not(.dark)) 等所有场景 */
@@ -52,28 +52,28 @@ html[data-theme="light"],
 html:not(.dark) .flystar-standalone-page,
 .light .flystar-standalone-page,
 .flystar-standalone-page.theme-light {
-  --bg-primary: #f6f8fa;
+  --bg-primary: #f8fafb;
   --bg-surface: #ffffff;
-  --bg-surface-elevated: #eef2f6;
-  --bg-surface-subtle: #f8fafc;
+  --bg-surface-elevated: #eef5f2;
+  --bg-surface-subtle: #f3f7f5;
 
   --border-subtle: #e2e8f0;
   --border-strong: #cbd5e1;
-  --border-highlight: #ea580c;
+  --border-highlight: #059669;
 
   --text-main: #0f172a;
   --text-muted: #475569;
   --text-subtle: #64748b;
 
-  --brand-orange: #ea580c;
-  --brand-orange-hover: #c2410c;
-  --brand-orange-subtle: rgba(234, 88, 12, 0.08);
+  --brand-orange: #059669;
+  --brand-orange-hover: #047857;
+  --brand-orange-subtle: rgba(5, 150, 105, 0.10);
 
   --accent-green: #059669;
-  --accent-green-subtle: rgba(5, 150, 105, 0.08);
+  --accent-green-subtle: rgba(5, 150, 105, 0.10);
 
-  --code-bg: #1e2430;
-  --network-dot-color: #d1d5db;
+  --code-bg: #0e1623;
+  --network-dot-color: #cbd5e1;
 }
 
 *, *::before, *::after {
@@ -386,12 +386,12 @@ html[data-theme="light"] .icon-moon {
 .btn-primary {
   background-color: var(--brand-orange);
   color: #ffffff;
-  border: 1px solid #c2410c;
+  border: 1px solid #059669;
 }
 
 .btn-primary:hover {
   background-color: var(--brand-orange-hover);
-  border-color: #ea580c;
+  border-color: #10b981;
 }
 
 .btn-secondary {
@@ -791,7 +791,7 @@ html[data-theme="light"] .icon-moon {
   display: block !important;
 }
 
-.c-keyword { color: #f97316; font-weight: 600; }
+.c-keyword { color: #14b8a6; font-weight: 600; }
 .c-comment { color: #94a3b8; font-style: italic; }
 .c-string { color: #34d399; }
 .c-func { color: #38bdf8; }
@@ -1479,7 +1479,7 @@ details.faq-item[open] .faq-answer {
 
 /* 1. 半圆形地球与高空大圆航线动效系统 (Wireframe Globe Hemisphere & Space Flight Arcs) */
 .globe-rim-arc {
-  filter: drop-shadow(0 0 6px rgba(234, 88, 12, 0.45));
+  filter: drop-shadow(0 0 6px rgba(16, 185, 129, 0.45));
 }
 
 .globe-flight-beam {
@@ -1495,7 +1495,7 @@ details.faq-item[open] .faq-answer {
 }
 
 .globe-flight-beam.beam-2 {
-  stroke: #f97316;
+  stroke: #14b8a6;
   stroke-width: 2.2;
   stroke-dasharray: 20 280;
   animation: globeBeamFly 15s linear infinite;
@@ -1511,7 +1511,7 @@ details.faq-item[open] .faq-answer {
 }
 
 .globe-flight-beam.beam-4 {
-  stroke: #f97316;
+  stroke: #14b8a6;
   stroke-width: 1.8;
   stroke-dasharray: 16 220;
   animation: globeBeamFly 14s linear infinite;
@@ -1840,11 +1840,11 @@ details.faq-item[open] .faq-answer {
             </pattern>
             <!-- 半圆地球大气层地平线光晕 -->
             <linearGradient id="globeAtmosphere" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stop-color="#ea580c" stop-opacity="0.05"/>
-              <stop offset="20%" stop-color="#ea580c" stop-opacity="0.45"/>
-              <stop offset="50%" stop-color="#f97316" stop-opacity="0.85"/>
-              <stop offset="80%" stop-color="#ea580c" stop-opacity="0.45"/>
-              <stop offset="100%" stop-color="#ea580c" stop-opacity="0.05"/>
+              <stop offset="0%" stop-color="#10b981" stop-opacity="0.05"/>
+              <stop offset="20%" stop-color="#10b981" stop-opacity="0.45"/>
+              <stop offset="50%" stop-color="#14b8a6" stop-opacity="0.85"/>
+              <stop offset="80%" stop-color="#10b981" stop-opacity="0.45"/>
+              <stop offset="100%" stop-color="#10b981" stop-opacity="0.05"/>
             </linearGradient>
           </defs>
 
@@ -1854,13 +1854,13 @@ details.faq-item[open] .faq-answer {
           <!-- ================== 半圆形地球网格 (Wireframe Globe Hemisphere) ================== -->
           <!-- 1. 地球大气层外缘光晕弧 -->
           <path d="M 200 740 A 560 560 0 0 1 1320 740" stroke="url(#globeAtmosphere)" stroke-width="3" fill="none" opacity="0.65"/>
-          <path d="M 210 740 A 550 550 0 0 1 1310 740" stroke="#ea580c" stroke-width="1.2" stroke-dasharray="3 5" fill="none" opacity="0.35"/>
+          <path d="M 210 740 A 550 550 0 0 1 1310 740" stroke="#10b981" stroke-width="1.2" stroke-dasharray="3 5" fill="none" opacity="0.35"/>
 
           <!-- 2. 地平线半圆形主圆弧 (Main Globe Horizon Arc) -->
-          <path d="M 220 740 A 540 540 0 0 1 1300 740" stroke="#ea580c" stroke-width="2" fill="none" opacity="0.8" class="globe-rim-arc"/>
+          <path d="M 220 740 A 540 540 0 0 1 1300 740" stroke="#10b981" stroke-width="2" fill="none" opacity="0.8" class="globe-rim-arc"/>
 
           <!-- 3. 地球纬线弧 (Latitudes) -->
-          <g class="globe-latitudes" stroke="#ea580c" stroke-width="1" opacity="0.22" fill="none">
+          <g class="globe-latitudes" stroke="#10b981" stroke-width="1" opacity="0.22" fill="none">
             <!-- 北极圈附近微弧 -->
             <path d="M 640 216 Q 760 232 880 216"/>
             <!-- 北纬 60° 纬线弧 -->
@@ -1874,7 +1874,7 @@ details.faq-item[open] .faq-answer {
           </g>
 
           <!-- 4. 地球经线弧 (Longitudes / Meridians) -->
-          <g class="globe-meridians" stroke="#ea580c" stroke-width="1" opacity="0.22" fill="none">
+          <g class="globe-meridians" stroke="#10b981" stroke-width="1" opacity="0.22" fill="none">
             <!-- 本初中央子午线 -->
             <path d="M 760 200 L 760 740"/>
             <!-- 西经经线 1 -->
@@ -1892,7 +1892,7 @@ details.faq-item[open] .faq-answer {
           </g>
 
           <!-- ================== 跨越大洋高空航线轨道 (Space Flight Arcs) ================== -->
-          <g class="globe-flight-tracks" stroke="#ea580c" stroke-width="1.2" opacity="0.32" fill="none">
+          <g class="globe-flight-tracks" stroke="#10b981" stroke-width="1.2" opacity="0.32" fill="none">
             <!-- 航线 1: 亚太 -> 欧洲 -->
             <path d="M 540 420 Q 620 210, 710 320"/>
             <!-- 航线 2: 欧洲 -> 北美 -->
@@ -1918,39 +1918,39 @@ details.faq-item[open] .faq-answer {
           <g class="globe-nodes">
             <!-- 亚太枢纽 (Asia-Pacific) -->
             <g class="globe-node-group" transform="translate(540, 420)">
-              <circle cx="0" cy="0" r="16" stroke="#ea580c" stroke-width="1" class="pulse-ring"/>
-              <circle cx="0" cy="0" r="5" fill="#ea580c"/>
+              <circle cx="0" cy="0" r="16" stroke="#10b981" stroke-width="1" class="pulse-ring"/>
+              <circle cx="0" cy="0" r="5" fill="#10b981"/>
               <circle cx="0" cy="0" r="2" fill="#ffffff"/>
               <text x="-12" y="22" class="globe-hub-tag">亚太 · AP-HUB</text>
             </g>
 
             <!-- 欧洲枢纽 (Europe) -->
             <g class="globe-node-group" transform="translate(710, 320)">
-              <circle cx="0" cy="0" r="16" stroke="#f97316" stroke-width="1" class="pulse-ring delay-1"/>
-              <circle cx="0" cy="0" r="5" fill="#f97316"/>
+              <circle cx="0" cy="0" r="16" stroke="#14b8a6" stroke-width="1" class="pulse-ring delay-1"/>
+              <circle cx="0" cy="0" r="5" fill="#14b8a6"/>
               <circle cx="0" cy="0" r="2" fill="#ffffff"/>
               <text x="0" y="-14" text-anchor="middle" class="globe-hub-tag">欧洲 · EU-CENTRAL</text>
             </g>
 
             <!-- 北美枢纽 (North America) -->
             <g class="globe-node-group" transform="translate(980, 350)">
-              <circle cx="0" cy="0" r="16" stroke="#ea580c" stroke-width="1" class="pulse-ring delay-2"/>
-              <circle cx="0" cy="0" r="5" fill="#ea580c"/>
+              <circle cx="0" cy="0" r="16" stroke="#10b981" stroke-width="1" class="pulse-ring delay-2"/>
+              <circle cx="0" cy="0" r="5" fill="#10b981"/>
               <circle cx="0" cy="0" r="2" fill="#ffffff"/>
               <text x="14" y="20" class="globe-hub-tag">北美 · US-EAST</text>
             </g>
 
             <!-- 南美边缘节点 -->
             <g class="globe-node-group" transform="translate(1060, 580)">
-              <circle cx="0" cy="0" r="10" stroke="#f97316" stroke-width="0.8" class="pulse-ring delay-3"/>
-              <circle cx="0" cy="0" r="3.5" fill="#f97316" opacity="0.85"/>
+              <circle cx="0" cy="0" r="10" stroke="#14b8a6" stroke-width="0.8" class="pulse-ring delay-3"/>
+              <circle cx="0" cy="0" r="3.5" fill="#14b8a6" opacity="0.85"/>
               <text x="12" y="16" class="globe-hub-tag">LATAM</text>
             </g>
 
             <!-- 大洋洲边缘节点 -->
             <g class="globe-node-group" transform="translate(640, 620)">
-              <circle cx="0" cy="0" r="10" stroke="#f97316" stroke-width="0.8" class="pulse-ring delay-1"/>
-              <circle cx="0" cy="0" r="3.5" fill="#f97316" opacity="0.85"/>
+              <circle cx="0" cy="0" r="10" stroke="#14b8a6" stroke-width="0.8" class="pulse-ring delay-1"/>
+              <circle cx="0" cy="0" r="3.5" fill="#14b8a6" opacity="0.85"/>
               <text x="0" y="18" text-anchor="middle" class="globe-hub-tag">OCEANIA</text>
             </g>
           </g>
@@ -2195,28 +2195,28 @@ print(res.content)</code></pre>
             <label class="calc-label">选择目标大模型（点击卡片即时核算）</label>
             <div class="calc-models-grid">
               <label for="m_ds" class="calc-model-card lbl-ds" data-model="deepseek-v4.1-flash">
-                <span class="m-card-name">DeepSeek V3 / R1</span>
-                <span class="m-card-badge">6折特惠</span>
+                <span class="m-card-name">deepseek-v4.1-flash</span>
+                <span class="m-card-badge">95%缓存 · 3折</span>
               </label>
-              <label for="m_claude" class="calc-model-card lbl-claude" data-model="claude-opus-5-5">
-                <span class="m-card-name">Claude 3.7 / 3.5 Sonnet</span>
-                <span class="m-card-badge">4折特惠</span>
+              <label for="m_claude" class="calc-model-card lbl-claude" data-model="gpt-6.2-sol">
+                <span class="m-card-name">gpt-6.2-sol</span>
+                <span class="m-card-badge">90%缓存 · 3折</span>
               </label>
-              <label for="m_gpt" class="calc-model-card lbl-gpt" data-model="gpt-6-astra">
-                <span class="m-card-name">GPT-4o / GPT-4.5</span>
-                <span class="m-card-badge">3折特惠</span>
+              <label for="m_gpt" class="calc-model-card lbl-gpt" data-model="claude-opus-5-5">
+                <span class="m-card-name">claude-opus-5-5</span>
+                <span class="m-card-badge">90%缓存 · 4折</span>
               </label>
-              <label for="m_gemini" class="calc-model-card lbl-gemini" data-model="gpt-6.1-sol">
-                <span class="m-card-name">Gemini 1.5 Pro / Flash</span>
-                <span class="m-card-badge">3折特惠</span>
+              <label for="m_gemini" class="calc-model-card lbl-gemini" data-model="gpt-6.2-astra">
+                <span class="m-card-name">gpt-6.2-astra</span>
+                <span class="m-card-badge">90%缓存 · 3折</span>
               </label>
             </div>
             <div class="select-wrapper" style="margin-top: 10px; display: none;">
               <select class="calc-select" id="calcModelSelect">
-                <option value="deepseek-v4.1-flash" data-discount="0.6" data-label="6折特惠" data-hit="0.024" data-miss="0.60" data-out="2.40" data-orighit="0.04" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
-                <option value="claude-opus-5-5" data-discount="0.4" data-label="4折特惠" data-hit="0.08" data-miss="1.60" data-out="8.00" data-orighit="0.20" data-origmiss="4.00" data-origout="20.00">claude-opus-5-5</option>
-                <option value="gpt-6-astra" data-discount="0.3" data-label="3折特惠" data-hit="0.30" data-miss="3.00" data-out="15.00" data-orighit="1.00" data-origmiss="10.00" data-origout="50.00">gpt-6-astra</option>
-                <option value="gpt-6.1-sol" data-discount="0.3" data-label="3折特惠" data-hit="0.03" data-miss="0.60" data-out="3.00" data-orighit="0.10" data-origmiss="2.00" data-origout="10.00">gpt-6.1-sol</option>
+                <option value="deepseek-v4.1-flash" data-cache="0.95" data-discount="0.3" data-label="3折特惠" data-hit="0.012" data-miss="0.30" data-out="1.20" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
+                <option value="gpt-6.2-sol" data-cache="0.90" data-discount="0.3" data-label="3折特惠" data-hit="0.03" data-miss="0.60" data-out="2.40" data-origmiss="2.00" data-origout="8.00">gpt-6.2-sol</option>
+                <option value="claude-opus-5-5" data-cache="0.90" data-discount="0.4" data-label="4折特惠" data-hit="0.08" data-miss="1.60" data-out="6.00" data-origmiss="4.00" data-origout="15.00">claude-opus-5-5</option>
+                <option value="gpt-6.2-astra" data-cache="0.90" data-discount="0.3" data-label="3折特惠" data-hit="0.30" data-miss="3.00" data-out="9.00" data-origmiss="10.00" data-origout="30.00">gpt-6.2-astra</option>
               </select>
             </div>
           </div>
@@ -2237,53 +2237,53 @@ print(res.content)</code></pre>
             </div>
           </div>
 
-          <!-- 真实场景分布标签与比例条：输入远大于输出（输入 96% : 输出 4%），结合 90% 智能缓存 -->
+          <!-- 真实场景分布标签与比例条 -->
           <div class="calc-field">
             <div class="slider-label-row">
               <label class="calc-label">真实生产环境流量分布模型</label>
-              <span class="cache-hit-tag">✓ 智能上下文缓存命中率: 90%</span>
+              <span class="cache-hit-tag" id="cacheHitRateTag">✓ 智能上下文缓存命中率: 95%</span>
             </div>
             <div class="ratio-bar-box">
-              <div class="ratio-segment hit" style="width: 86.4%;">缓存命中输入: 86.4%</div>
-              <div class="ratio-segment miss" style="width: 9.6%;">首次未缓存: 9.6%</div>
-              <div class="ratio-segment out" style="width: 4.0%;">输出: 4%</div>
+              <div class="ratio-segment hit" id="ratioSegHit" style="width: 91.2%; white-space: nowrap; overflow: hidden;">缓存命中: 91.2%</div>
+              <div class="ratio-segment miss" id="ratioSegMiss" style="width: 4.8%; white-space: nowrap; overflow: hidden;">4.8%</div>
+              <div class="ratio-segment out" id="ratioSegOut" style="width: 4.0%; white-space: nowrap; overflow: hidden;">4%</div>
             </div>
             <div class="ratio-legend-row">
-              <span class="legend-item"><span class="legend-dot hit"></span> 命中缓存输入 (86.4%)</span>
-              <span class="legend-item"><span class="legend-dot miss"></span> 首次未缓存输入 (9.6%)</span>
+              <span class="legend-item"><span class="legend-dot hit"></span> <span id="legendHitText">命中缓存输入 (91.2%)</span></span>
+              <span class="legend-item"><span class="legend-dot miss"></span> <span id="legendMissText">首次未缓存输入 (4.8%)</span></span>
               <span class="legend-item"><span class="legend-dot out"></span> 模型生成输出 (4.0%)</span>
             </div>
           </div>
         </div>
 
         <div class="calc-results-col">
-          <!-- 1. DeepSeek 专属明细视图（默认激活） -->
+          <!-- 1. deepseek-v4.1-flash（95%缓存，3折） -->
           <div class="result-card result-detail-view" id="view_ds">
             <div class="result-card-header">
               <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag">平台专属 6折 · 叠加缓存立省 84%</span>
+              <span class="save-tag">平台专属 3折 · 叠加 95% 缓存立省 93%</span>
             </div>
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val">17.43</span>
+              <span class="price-val">7.33</span>
               <span class="price-sub">折后实付 / 1亿Tokens</span>
             </div>
             <div class="result-breakdown">
               <div class="breakdown-row highlight">
                 <span>平台专属特惠折扣：</span>
-                <span style="color: var(--brand-orange); font-weight: 700;">6折特惠 (原厂价 × 0.6)</span>
+                <span style="color: var(--brand-orange); font-weight: 700;">3折特惠 (原厂价 × 0.3)</span>
               </div>
               <div class="breakdown-row">
-                <span>缓存命中输入 (86.4% 命中):</span>
-                <span>¥2.07 (86.4M Tokens)</span>
+                <span>缓存命中输入 (91.2% 命中):</span>
+                <span>¥1.09 (91.2M Tokens)</span>
               </div>
               <div class="breakdown-row">
-                <span>首次未缓存输入 (9.6% 首次未命中):</span>
-                <span>¥5.76 (9.6M Tokens)</span>
+                <span>首次未缓存输入 (4.8% 首次未命中):</span>
+                <span>¥1.44 (4.8M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>模型输出回复 (4.0% 输出):</span>
-                <span>¥9.60 (4.0M Tokens)</span>
+                <span>¥4.80 (4.0M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>官方原厂无折扣无缓存原价：</span>
@@ -2294,89 +2294,15 @@ print(res.content)</code></pre>
             <p class="result-guarantee-note">✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账</p>
           </div>
 
-          <!-- 2. Claude 专属明细视图 -->
+          <!-- 2. gpt-6.2-sol（90%缓存，3折） -->
           <div class="result-card result-detail-view" id="view_claude">
             <div class="result-card-header">
               <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag">平台专属 4折 · 叠加缓存立省 91%</span>
+              <span class="save-tag">平台专属 3折 · 叠加 90% 缓存立省 92%</span>
             </div>
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val">44.93</span>
-              <span class="price-sub">折后实付 / 1亿Tokens</span>
-            </div>
-            <div class="result-breakdown">
-              <div class="breakdown-row highlight">
-                <span>平台专属特惠折扣：</span>
-                <span style="color: var(--brand-orange); font-weight: 700;">4折特惠 (原厂价 × 0.4)</span>
-              </div>
-              <div class="breakdown-row">
-                <span>缓存命中输入 (86.4% 命中):</span>
-                <span>¥6.91 (86.4M Tokens)</span>
-              </div>
-              <div class="breakdown-row">
-                <span>首次未缓存输入 (9.6% 首次未命中):</span>
-                <span>¥15.36 (9.6M Tokens)</span>
-              </div>
-              <div class="breakdown-row">
-                <span>模型输出回复 (4.0% 输出):</span>
-                <span>¥22.66 (4.0M Tokens)</span>
-              </div>
-              <div class="breakdown-row">
-                <span>官方原厂无折扣无缓存原价：</span>
-                <span class="strikethrough">约 ¥499.20</span>
-              </div>
-            </div>
-            <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
-            <p class="result-guarantee-note">✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账</p>
-          </div>
-
-          <!-- 3. GPT-4o 专属明细视图 -->
-          <div class="result-card result-detail-view" id="view_gpt">
-            <div class="result-card-header">
-              <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag">平台专属 3折 · 叠加缓存立省 91%</span>
-            </div>
-            <div class="result-price-row">
-              <span class="currency">¥</span>
-              <span class="price-val">92.40</span>
-              <span class="price-sub">折后实付 / 1亿Tokens</span>
-            </div>
-            <div class="result-breakdown">
-              <div class="breakdown-row highlight">
-                <span>平台专属特惠折扣：</span>
-                <span style="color: var(--brand-orange); font-weight: 700;">3折特惠 (原厂价 × 0.3)</span>
-              </div>
-              <div class="breakdown-row">
-                <span>缓存命中输入 (86.4% 命中):</span>
-                <span>¥25.92 (86.4M Tokens)</span>
-              </div>
-              <div class="breakdown-row">
-                <span>首次未缓存输入 (9.6% 首次未命中):</span>
-                <span>¥28.80 (9.6M Tokens)</span>
-              </div>
-              <div class="breakdown-row">
-                <span>模型输出回复 (4.0% 输出):</span>
-                <span>¥37.68 (4.0M Tokens)</span>
-              </div>
-              <div class="breakdown-row">
-                <span>官方原厂无折扣无缓存原价：</span>
-                <span class="strikethrough">约 ¥1,060.00</span>
-              </div>
-            </div>
-            <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
-            <p class="result-guarantee-note">✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账</p>
-          </div>
-
-          <!-- 4. Gemini 专属明细视图 -->
-          <div class="result-card result-detail-view" id="view_gemini">
-            <div class="result-card-header">
-              <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag">平台专属 3折 · 叠加缓存立省 92%</span>
-            </div>
-            <div class="result-price-row">
-              <span class="currency">¥</span>
-              <span class="price-val">17.52</span>
+              <span class="price-val">17.95</span>
               <span class="price-sub">折后实付 / 1亿Tokens</span>
             </div>
             <div class="result-breakdown">
@@ -2394,11 +2320,85 @@ print(res.content)</code></pre>
               </div>
               <div class="breakdown-row">
                 <span>模型输出回复 (4.0% 输出):</span>
-                <span>¥9.17 (4.0M Tokens)</span>
+                <span>¥9.60 (4.0M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>官方原厂无折扣无缓存原价：</span>
-                <span class="strikethrough">约 ¥212.80</span>
+                <span class="strikethrough">约 ¥224.00</span>
+              </div>
+            </div>
+            <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
+            <p class="result-guarantee-note">✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账</p>
+          </div>
+
+          <!-- 3. claude-opus-5-5（90%缓存，4折） -->
+          <div class="result-card result-detail-view" id="view_gpt">
+            <div class="result-card-header">
+              <span class="result-badge">实测预估总开销</span>
+              <span class="save-tag">平台专属 4折 · 叠加 90% 缓存立省 90%</span>
+            </div>
+            <div class="result-price-row">
+              <span class="currency">¥</span>
+              <span class="price-val">46.27</span>
+              <span class="price-sub">折后实付 / 1亿Tokens</span>
+            </div>
+            <div class="result-breakdown">
+              <div class="breakdown-row highlight">
+                <span>平台专属特惠折扣：</span>
+                <span style="color: var(--brand-orange); font-weight: 700;">4折特惠 (原厂价 × 0.4)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>缓存命中输入 (86.4% 命中):</span>
+                <span>¥6.91 (86.4M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>首次未缓存输入 (9.6% 首次未命中):</span>
+                <span>¥15.36 (9.6M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>模型输出回复 (4.0% 输出):</span>
+                <span>¥24.00 (4.0M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>官方原厂无折扣无缓存原价：</span>
+                <span class="strikethrough">约 ¥444.00</span>
+              </div>
+            </div>
+            <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
+            <p class="result-guarantee-note">✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账</p>
+          </div>
+
+          <!-- 4. gpt-6.2-astra（90%缓存，3折） -->
+          <div class="result-card result-detail-view" id="view_gemini">
+            <div class="result-card-header">
+              <span class="result-badge">实测预估总开销</span>
+              <span class="save-tag">平台专属 3折 · 叠加 90% 缓存立省 92%</span>
+            </div>
+            <div class="result-price-row">
+              <span class="currency">¥</span>
+              <span class="price-val">90.72</span>
+              <span class="price-sub">折后实付 / 1亿Tokens</span>
+            </div>
+            <div class="result-breakdown">
+              <div class="breakdown-row highlight">
+                <span>平台专属特惠折扣：</span>
+                <span style="color: var(--brand-orange); font-weight: 700;">3折特惠 (原厂价 × 0.3)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>缓存命中输入 (86.4% 命中):</span>
+                <span>¥25.92 (86.4M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>首次未缓存输入 (9.6% 首次未命中):</span>
+                <span>¥28.80 (9.6M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>模型输出回复 (4.0% 输出):</span>
+                <span>¥36.00 (4.0M Tokens)</span>
+              </div>
+              <div class="breakdown-row">
+                <span>官方原厂无折扣无缓存原价：</span>
+                <span class="strikethrough">约 ¥1,080.00</span>
               </div>
             </div>
             <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
@@ -2818,17 +2818,22 @@ print(res.content)</code></pre>
       });
     }
 
-    // 6. 真实生产级费用测算器 (输入96%, 输出4%, 90%缓存命中, 纯人民币结算, 1 亿 Token 基准)
+    // 6. 真实生产级费用测算器 (按模型配置 95% / 90% 缓存命中, 10M-500M 动态测算)
     var calcSelect = document.getElementById('calcModelSelect');
     var calcTokensSlider = document.getElementById('calcTokensSlider');
     var tokenDisplay = document.getElementById('tokenDisplay');
-    var calcResultPrice = document.getElementById('calcResultPrice');
-    var breakdownDiscount = document.getElementById('breakdownDiscount');
-    var breakdownHit = document.getElementById('breakdownHit');
-    var breakdownMiss = document.getElementById('breakdownMiss');
-    var breakdownOut = document.getElementById('breakdownOut');
-    var breakdownOriginal = document.getElementById('breakdownOriginal');
-    var saveTag = document.getElementById('saveTag');
+    var cacheHitRateTag = document.getElementById('cacheHitRateTag');
+    var ratioSegHit = document.getElementById('ratioSegHit');
+    var ratioSegMiss = document.getElementById('ratioSegMiss');
+    var legendHitText = document.getElementById('legendHitText');
+    var legendMissText = document.getElementById('legendMissText');
+
+    var MODEL_VIEW_MAP = {
+      'deepseek-v4.1-flash': 'view_ds',
+      'gpt-6.2-sol': 'view_claude',
+      'claude-opus-5-5': 'view_gpt',
+      'gpt-6.2-astra': 'view_gemini'
+    };
 
     var TOKEN_STEPS = [10, 50, 100, 300, 500];
 
@@ -2836,12 +2841,14 @@ print(res.content)</code></pre>
       if (!calcSelect || !calcTokensSlider || !calcSelect.selectedOptions[0]) return;
 
       var opt = calcSelect.selectedOptions[0];
+      var cacheRate = parseFloat(opt.getAttribute('data-cache')) || 0.90;
+      var cachePercent = Math.round(cacheRate * 100);
       var discountLabel = opt.getAttribute('data-label') || '特惠折扣';
-      var discountFactor = parseFloat(opt.getAttribute('data-discount')) || 0.6;
-      
-      var priceHitPer1M = parseFloat(opt.getAttribute('data-hit')) || 0.024;
-      var priceMissPer1M = parseFloat(opt.getAttribute('data-miss')) || 0.60;
-      var priceOutPer1M = parseFloat(opt.getAttribute('data-out')) || 2.40;
+      var discountFactor = parseFloat(opt.getAttribute('data-discount')) || 0.3;
+
+      var priceHitPer1M = parseFloat(opt.getAttribute('data-hit')) || 0.012;
+      var priceMissPer1M = parseFloat(opt.getAttribute('data-miss')) || 0.30;
+      var priceOutPer1M = parseFloat(opt.getAttribute('data-out')) || 1.20;
 
       var origMissPer1M = parseFloat(opt.getAttribute('data-origmiss')) || 1.00;
       var origOutPer1M = parseFloat(opt.getAttribute('data-origout')) || 4.00;
@@ -2852,8 +2859,11 @@ print(res.content)</code></pre>
       var totalInputMillion = totalTokensMillion * 0.96;
       var totalOutputMillion = totalTokensMillion * 0.04;
 
-      var hitInputMillion = totalInputMillion * 0.90;
-      var missInputMillion = totalInputMillion * 0.10;
+      var hitRatio = (96 * cacheRate).toFixed(1);
+      var missRatio = (96 * (1 - cacheRate)).toFixed(1);
+
+      var hitInputMillion = totalInputMillion * cacheRate;
+      var missInputMillion = totalInputMillion * (1 - cacheRate);
 
       var costHit = hitInputMillion * priceHitPer1M;
       var costMiss = missInputMillion * priceMissPer1M;
@@ -2861,28 +2871,51 @@ print(res.content)</code></pre>
       var totalActualCost = costHit + costMiss + costOut;
 
       var costOriginal = (totalInputMillion * origMissPer1M) + (totalOutputMillion * origOutPer1M);
-      var savePercent = costOriginal > 0 ? Math.round(((costOriginal - totalActualCost) / costOriginal) * 100) : 84;
+      var savePercent = costOriginal > 0 ? Math.round(((costOriginal - totalActualCost) / costOriginal) * 100) : 90;
 
       var tokenText = (totalTokensMillion * 1000000).toLocaleString() + ' Tokens (' + totalTokensMillion + 'M)';
+      var unitLabel = '折后实付 / ' + totalTokensMillion + 'M Tokens';
       if (totalTokensMillion === 100) {
         tokenText = '100,000,000 Tokens (1 亿 / 100M 基准)';
-      } else if (totalTokensMillion >= 100) {
+        unitLabel = '折后实付 / 1亿Tokens';
+      } else if (totalTokensMillion > 100) {
         tokenText = (totalTokensMillion * 1000000).toLocaleString() + ' Tokens (' + (totalTokensMillion / 100).toFixed(0) + ' 亿 / ' + totalTokensMillion + 'M)';
+        unitLabel = '折后实付 / ' + (totalTokensMillion / 100).toFixed(0) + '亿Tokens';
       }
 
       if (tokenDisplay) tokenDisplay.textContent = tokenText;
-      if (calcResultPrice) {
-        calcResultPrice.textContent = totalActualCost.toFixed(2);
-        calcResultPrice.classList.remove('anim-bump');
-        void calcResultPrice.offsetWidth;
-        calcResultPrice.classList.add('anim-bump');
+      if (cacheHitRateTag) cacheHitRateTag.textContent = '✓ 智能上下文缓存命中率: ' + cachePercent + '%';
+      if (ratioSegHit) {
+        ratioSegHit.style.width = hitRatio + '%';
+        ratioSegHit.textContent = '缓存命中: ' + hitRatio + '%';
       }
-      if (breakdownDiscount) breakdownDiscount.textContent = discountLabel + ' (原厂价 × ' + discountFactor + ')';
-      if (breakdownHit) breakdownHit.textContent = '¥' + costHit.toFixed(2) + ' (' + hitInputMillion.toFixed(1) + 'M Tokens)';
-      if (breakdownMiss) breakdownMiss.textContent = '¥' + costMiss.toFixed(2) + ' (' + missInputMillion.toFixed(1) + 'M Tokens)';
-      if (breakdownOut) breakdownOut.textContent = '¥' + costOut.toFixed(2) + ' (' + totalOutputMillion.toFixed(1) + 'M Tokens)';
-      if (breakdownOriginal) breakdownOriginal.textContent = '约 ¥' + costOriginal.toFixed(2);
-      if (saveTag) saveTag.textContent = '平台专属 ' + discountLabel + ' · 叠加缓存立省 ' + savePercent + '%';
+      if (ratioSegMiss) {
+        ratioSegMiss.style.width = missRatio + '%';
+        ratioSegMiss.textContent = missRatio + '%';
+      }
+      if (legendHitText) legendHitText.textContent = '命中缓存输入 (' + hitRatio + '%)';
+      if (legendMissText) legendMissText.textContent = '首次未缓存输入 (' + missRatio + '%)';
+
+      var activeViewId = MODEL_VIEW_MAP[opt.value] || 'view_ds';
+      var activeView = document.getElementById(activeViewId);
+      if (activeView) {
+        var priceEl = activeView.querySelector('.price-val');
+        var priceSubEl = activeView.querySelector('.price-sub');
+        var saveEl = activeView.querySelector('.save-tag');
+        var rows = activeView.querySelectorAll('.breakdown-row');
+        if (priceEl) priceEl.textContent = totalActualCost.toFixed(2);
+        if (priceSubEl) priceSubEl.textContent = unitLabel;
+        if (saveEl) saveEl.textContent = '平台专属 ' + discountLabel.replace('特惠', '') + ' · 叠加 ' + cachePercent + '% 缓存立省 ' + savePercent + '%';
+        if (rows.length >= 5) {
+          rows[0].children[1].textContent = discountLabel + ' (原厂价 × ' + discountFactor + ')';
+          rows[1].children[0].textContent = '缓存命中输入 (' + hitRatio + '% 命中):';
+          rows[1].children[1].textContent = '¥' + costHit.toFixed(2) + ' (' + hitInputMillion.toFixed(1) + 'M Tokens)';
+          rows[2].children[0].textContent = '首次未缓存输入 (' + missRatio + '% 首次未命中):';
+          rows[2].children[1].textContent = '¥' + costMiss.toFixed(2) + ' (' + missInputMillion.toFixed(1) + 'M Tokens)';
+          rows[3].children[1].textContent = '¥' + costOut.toFixed(2) + ' (' + totalOutputMillion.toFixed(1) + 'M Tokens)';
+          rows[4].children[1].textContent = '约 ¥' + costOriginal.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+      }
     }
 
     // 测算器快捷卡片联动
