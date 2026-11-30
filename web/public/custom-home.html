@@ -20,27 +20,31 @@
 html.dark,
 html[data-theme="dark"],
 .flystar-standalone-page {
-  --bg-primary: #080d14;
-  --bg-surface: #0e1623;
-  --bg-surface-elevated: #152033;
-  --bg-surface-subtle: #111a29;
+  --bg-primary: #090d14;
+  --bg-surface: #0f1623;
+  --bg-surface-elevated: #162032;
+  --bg-surface-subtle: #111827;
 
   --border-subtle: #1e293b;
-  --border-strong: #2d3d54;
-  --border-highlight: #2563eb;
+  --border-strong: #2d3b52;
+  --border-highlight: #38bdf8;
 
-  --text-main: #f1f5f9;
+  --text-main: #f8fafc;
   --text-muted: #94a3b8;
   --text-subtle: #64748b;
 
-  --brand-orange: #2563eb;
-  --brand-orange-hover: #3b82f6;
-  --brand-orange-subtle: rgba(37, 99, 235, 0.14);
+  --brand-orange: #38bdf8;
+  --brand-orange-hover: #7dd3fc;
+  --brand-orange-subtle: rgba(56, 189, 248, 0.12);
+
+  --btn-primary-bg: #f8fafc;
+  --btn-primary-hover: #e2e8f0;
+  --btn-primary-text: #090d14;
 
   --accent-green: #10b981;
   --accent-green-subtle: rgba(16, 185, 129, 0.14);
 
-  --code-bg: #0b111c;
+  --code-bg: #0b101b;
   --network-dot-color: #253349;
 }
 
@@ -52,27 +56,31 @@ html[data-theme="light"],
 html:not(.dark) .flystar-standalone-page,
 .light .flystar-standalone-page,
 .flystar-standalone-page.theme-light {
-  --bg-primary: #f8fafc;
+  --bg-primary: #f6f7f9;
   --bg-surface: #ffffff;
-  --bg-surface-elevated: #eff6ff;
-  --bg-surface-subtle: #f1f5f9;
+  --bg-surface-elevated: #f1f5f9;
+  --bg-surface-subtle: #f8fafc;
 
-  --border-subtle: #e2e8f0;
+  --border-subtle: #e4e7ec;
   --border-strong: #cbd5e1;
-  --border-highlight: #2563eb;
+  --border-highlight: #0284c7;
 
   --text-main: #0f172a;
   --text-muted: #475569;
   --text-subtle: #64748b;
 
-  --brand-orange: #2563eb;
-  --brand-orange-hover: #1d4ed8;
-  --brand-orange-subtle: rgba(37, 99, 235, 0.10);
+  --brand-orange: #0284c7;
+  --brand-orange-hover: #0369a1;
+  --brand-orange-subtle: rgba(2, 132, 199, 0.08);
+
+  --btn-primary-bg: #0f172a;
+  --btn-primary-hover: #1e293b;
+  --btn-primary-text: #ffffff;
 
   --accent-green: #059669;
   --accent-green-subtle: rgba(5, 150, 105, 0.10);
 
-  --code-bg: #0e1623;
+  --code-bg: #0b101b;
   --network-dot-color: #cbd5e1;
 }
 
@@ -384,14 +392,14 @@ html[data-theme="light"] .icon-moon {
 }
 
 .btn-primary {
-  background-color: var(--brand-orange);
-  color: #ffffff;
-  border: 1px solid #1d4ed8;
+  background-color: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  border: 1px solid var(--btn-primary-bg);
 }
 
 .btn-primary:hover {
-  background-color: var(--brand-orange-hover);
-  border-color: #2563eb;
+  background-color: var(--btn-primary-hover);
+  border-color: var(--btn-primary-hover);
 }
 
 .btn-secondary {
@@ -490,11 +498,115 @@ html[data-theme="light"] .icon-moon {
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 56px;
+  gap: 48px;
+}
+
+.hero-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
+  gap: 48px;
+  align-items: center;
+}
+
+@media (max-width: 1024px) {
+  .hero-split-grid {
+    grid-template-columns: 1fr;
+    gap: 36px;
+  }
+}
+
+.hero-terminal-panel {
+  background-color: #0b101b;
+  border: 1px solid #1e293b;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 20px 45px -15px rgba(2, 6, 23, 0.25);
+  color: #e2e8f0;
+}
+
+.hero-term-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #1e293b;
+  background-color: rgba(255, 255, 255, 0.02);
+}
+
+.hero-term-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hero-term-dots span {
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  background-color: #334155;
+}
+
+.hero-term-method {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  color: #94a3b8;
+  letter-spacing: 0.04em;
+}
+
+.hero-term-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 9999px;
+  background-color: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.hero-term-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: #10b981;
+}
+
+.hero-term-body {
+  padding: 20px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  line-height: 1.7;
+  overflow-x: auto;
+}
+
+.hero-term-k { color: #7dd3fc; }
+.hero-term-s { color: #6ee7b7; }
+.hero-term-n { color: #cbd5e1; }
+.hero-term-p { color: #64748b; }
+
+.hero-term-footer {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  border-top: 1px solid #1e293b;
+  background-color: rgba(255, 255, 255, 0.015);
+}
+
+.hero-term-foot-item {
+  padding: 11px 14px;
+  font-size: 0.74rem;
+  color: #94a3b8;
+  text-align: center;
+  border-right: 1px solid #1e293b;
+}
+
+.hero-term-foot-item:last-child {
+  border-right: none;
 }
 
 .hero-content {
-  max-width: 920px;
+  max-width: 720px;
 }
 
 .hero-brand-pill {
@@ -1831,7 +1943,7 @@ details.faq-item[open] .faq-answer {
     <!-- Hero 首屏区域 -->
     <section class="hero-section" id="hero">
       <input type="text" id="anchor-hero" class="scroll-anchor" readonly tabindex="-1" aria-hidden="true">
-      <div class="hero-bg-network" aria-hidden="true">
+      <div class="hero-bg-network" aria-hidden="true" style="opacity: 0.22;">
         <svg class="network-svg" viewBox="0 0 1440 760" fill="none" xmlns="http://www.w3.org/2000/svg">
           <defs>
             <!-- 背景点阵 -->
@@ -1958,53 +2070,82 @@ details.faq-item[open] .faq-answer {
       </div>
 
       <div class="hero-container">
-        <div class="hero-content anim-fade-up">
-          <div class="hero-text-block">
-            <div class="hero-brand-pill">
-              <span class="pill-badge">FLYSTAR飞心</span>
-              <span class="pill-text">企业级主流大模型统一分发枢纽</span>
+        <div class="hero-split-grid">
+          <div class="hero-content anim-fade-up">
+            <div class="hero-text-block">
+              <div class="hero-brand-pill">
+                <span class="pill-badge" style="background-color: var(--btn-primary-bg); color: var(--btn-primary-text);">FLYSTAR飞心</span>
+                <span class="pill-text">企业级主流大模型统一分发枢纽</span>
+              </div>
+
+              <h1 class="hero-title">
+                <span class="line-1">一个 <span class="highlight-orange">API</span> 接口，</span>
+                <span class="line-2">聚合全球主流大模型</span>
+              </h1>
+
+              <p class="hero-subtitle">
+                全面接入 DeepSeek、Claude、GPT、Gemini、Grok、字节豆包等全球前沿大模型。一个接口全聚合，原生智能缓存支持，按量透明计费。
+              </p>
+
+              <div class="feature-pills-row">
+                <div class="feature-pill anim-pop delay-1">
+                  <span class="feature-pill-dot"></span>
+                  <span class="feature-pill-label">完全兼容 OpenAI 接口规范</span>
+                </div>
+                <div class="feature-pill anim-pop delay-2">
+                  <span class="feature-pill-dot"></span>
+                  <span class="feature-pill-label">90%+ 智能缓存命中</span>
+                </div>
+                <div class="feature-pill anim-pop delay-3">
+                  <span class="feature-pill-dot"></span>
+                  <span class="feature-pill-label">按量随充随用 · 永久有效</span>
+                </div>
+              </div>
+
+              <div class="hero-actions">
+                <a href="/console" class="btn btn-primary btn-large btn-interactive" target="_top">
+                  <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+                  </svg>
+                  进入控制台 / 获取 API Key
+                </a>
+                <a href="/pricing" class="btn btn-outline btn-large btn-interactive" target="_top">
+                  <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="3" width="7" height="7"></rect>
+                    <rect x="14" y="3" width="7" height="7"></rect>
+                    <rect x="14" y="14" width="7" height="7"></rect>
+                    <rect x="3" y="14" width="7" height="7"></rect>
+                  </svg>
+                  访问模型广场与实时费率 →
+                </a>
+              </div>
             </div>
+          </div>
 
-            <h1 class="hero-title">
-              <span class="line-1">一个 <span class="highlight-orange">API</span> 接口，</span>
-              <span class="line-2">聚合全球主流大模型</span>
-            </h1>
-
-            <p class="hero-subtitle">
-              全面接入 DeepSeek、Claude、GPT、Gemini、Grok、字节豆包等全球前沿大模型。一个接口全聚合，原生智能缓存支持，按量透明计费。
-            </p>
-
-            <div class="feature-pills-row">
-              <div class="feature-pill anim-pop delay-1">
-                <span class="feature-pill-dot"></span>
-                <span class="feature-pill-label">完全兼容 OpenAI 接口规范</span>
+          <!-- 右侧工程级网关路由终端卡片 -->
+          <div class="hero-terminal-panel anim-fade-up delay-1">
+            <div class="hero-term-header">
+              <div class="hero-term-dots">
+                <span></span><span></span><span></span>
+                <span class="hero-term-method" style="margin-left: 8px; width: auto; height: auto; background: none;">POST /v1/chat/completions</span>
               </div>
-              <div class="feature-pill anim-pop delay-2">
-                <span class="feature-pill-dot"></span>
-                <span class="feature-pill-label">90% 智能缓存命中 · 成本立降 80%+</span>
-              </div>
-              <div class="feature-pill anim-pop delay-3">
-                <span class="feature-pill-dot"></span>
-                <span class="feature-pill-label">按量随充随用 · 额度永久有效</span>
+              <div class="hero-term-status">
+                <span class="hero-term-status-dot"></span>
+                <span>200 OK · 36ms</span>
               </div>
             </div>
-
-            <div class="hero-actions">
-              <a href="/console" class="btn btn-primary btn-large btn-interactive" target="_top">
-                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
-                </svg>
-                进入控制台 / 获取 API Key
-              </a>
-              <a href="/pricing" class="btn btn-outline btn-large btn-interactive" target="_top">
-                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect x="3" y="3" width="7" height="7"></rect>
-                  <rect x="14" y="3" width="7" height="7"></rect>
-                  <rect x="14" y="14" width="7" height="7"></rect>
-                  <rect x="3" y="14" width="7" height="7"></rect>
-                </svg>
-                访问模型广场与实时费率 →
-              </a>
+            <div class="hero-term-body">
+              <div><span class="hero-term-p">{</span></div>
+              <div style="padding-left: 16px;"><span class="hero-term-k">"model"</span><span class="hero-term-p">: </span><span class="hero-term-s">"deepseek-v4.1-flash"</span><span class="hero-term-p">,</span></div>
+              <div style="padding-left: 16px;"><span class="hero-term-k">"routing"</span><span class="hero-term-p">: </span><span class="hero-term-s">"auto-failover"</span><span class="hero-term-p">,</span></div>
+              <div style="padding-left: 16px;"><span class="hero-term-k">"cache_hit"</span><span class="hero-term-p">: </span><span class="hero-term-s">true</span><span class="hero-term-p">,</span></div>
+              <div style="padding-left: 16px;"><span class="hero-term-k">"usage"</span><span class="hero-term-p">: { </span><span class="hero-term-k">"prompt_tokens"</span><span class="hero-term-p">: </span><span class="hero-term-n">4096</span><span class="hero-term-p">, </span><span class="hero-term-k">"cached"</span><span class="hero-term-p">: </span><span class="hero-term-n">3890</span><span class="hero-term-p"> }</span></div>
+              <div><span class="hero-term-p">}</span></div>
+            </div>
+            <div class="hero-term-footer">
+              <div class="hero-term-foot-item">TLS 1.3 原生透传</div>
+              <div class="hero-term-foot-item">多密钥池负载均衡</div>
+              <div class="hero-term-foot-item">零日志内存销毁</div>
             </div>
           </div>
         </div>
