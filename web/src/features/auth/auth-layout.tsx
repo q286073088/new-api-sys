@@ -70,33 +70,33 @@ function AuthShowcasePanel() {
       aria-hidden='true'
       className='relative hidden flex-col justify-between overflow-hidden bg-[#080d14] text-white lg:flex lg:p-12 xl:p-16'
     >
-      {/* 背景翡翠青与深海蓝氛围光晕及网格纹理 */}
+      {/* 背景科技蓝与冰蓝氛围光晕及网格纹理 */}
       <div
         className='pointer-events-none absolute -top-28 -left-24 h-[440px] w-[440px] rounded-full opacity-35'
         style={{
           background:
-            'radial-gradient(circle, rgba(16,185,129,0.42) 0%, rgba(16,185,129,0) 70%)',
+            'radial-gradient(circle, rgba(37,99,235,0.45) 0%, rgba(37,99,235,0) 70%)',
         }}
       />
       <div
         className='pointer-events-none absolute top-1/2 -right-28 h-[400px] w-[400px] -translate-y-1/2 rounded-full opacity-25'
         style={{
           background:
-            'radial-gradient(circle, rgba(20,184,166,0.42) 0%, rgba(20,184,166,0) 70%)',
+            'radial-gradient(circle, rgba(14,165,233,0.42) 0%, rgba(14,165,233,0) 70%)',
         }}
       />
       <div
         className='pointer-events-none absolute -bottom-24 left-1/3 h-[340px] w-[340px] rounded-full opacity-20'
         style={{
           background:
-            'radial-gradient(circle, rgba(56,189,248,0.32) 0%, rgba(56,189,248,0) 70%)',
+            'radial-gradient(circle, rgba(59,130,246,0.34) 0%, rgba(59,130,246,0) 70%)',
         }}
       />
       <div className='auth-dark-grid pointer-events-none absolute inset-0' />
 
       {/* 顶部品牌标语区域 */}
       <div className='relative z-10 max-w-xl space-y-6'>
-        <div className='inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3.5 py-1.5 text-[11px] font-medium text-emerald-200'>
+        <div className='inline-flex items-center gap-2 rounded-full border border-sky-400/30 bg-sky-400/10 px-3.5 py-1.5 text-[11px] font-medium text-sky-200'>
           <span className='h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400' />
           <span>{t('100+ Leading Models Ready Now')}</span>
         </div>
@@ -105,7 +105,7 @@ function AuthShowcasePanel() {
           <span className='block text-white'>
             {t('Unified Gateway, Instant Route to')}
           </span>
-          <span className='mt-1.5 block bg-gradient-to-r from-emerald-300 via-teal-200 to-cyan-300 bg-clip-text text-transparent'>
+          <span className='mt-1.5 block bg-gradient-to-r from-sky-300 via-blue-300 to-cyan-200 bg-clip-text text-transparent'>
             {t('Global AI Infrastructure')}
           </span>
         </h2>
@@ -122,7 +122,7 @@ function AuthShowcasePanel() {
         <div className='rounded-2xl border border-white/10 bg-[#0e1623]/95 p-5 shadow-2xl shadow-black/50'>
           <div className='flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3'>
             <div className='flex items-center gap-2 font-mono text-[11px] text-zinc-400'>
-              <Cpu className='h-3.5 w-3.5 text-emerald-400' />
+              <Cpu className='h-3.5 w-3.5 text-sky-400' />
               <span className='tracking-wider uppercase'>
                 POST /v1/chat/completions
               </span>
@@ -140,19 +140,19 @@ function AuthShowcasePanel() {
 
           <div className='mt-4 space-y-1.5 font-mono text-xs leading-relaxed'>
             <div>
-              <span className='text-teal-300'>"model"</span>
+              <span className='text-sky-300'>"model"</span>
               <span className='text-zinc-500'>: </span>
               <span className='text-emerald-300'>"claude-sonnet-4-5"</span>
               <span className='text-zinc-500'>,</span>
             </div>
             <div>
-              <span className='text-teal-300'>"routing"</span>
+              <span className='text-sky-300'>"routing"</span>
               <span className='text-zinc-500'>: </span>
-              <span className='text-sky-300'>"smart-failover"</span>
+              <span className='text-cyan-300'>"smart-failover"</span>
               <span className='text-zinc-500'>,</span>
             </div>
             <div>
-              <span className='text-teal-300'>"usage"</span>
+              <span className='text-sky-300'>"usage"</span>
               <span className='text-zinc-500'>: </span>
               <span className='text-zinc-300'>
                 {'{ "total_tokens": 128, "stream": true }'}
@@ -170,7 +170,7 @@ function AuthShowcasePanel() {
                 key={item.label}
                 className='flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-zinc-300'
               >
-                <Icon className='h-3.5 w-3.5 shrink-0 text-emerald-400' />
+                <Icon className='h-3.5 w-3.5 shrink-0 text-sky-400' />
                 <span className='truncate'>{item.label}</span>
               </div>
             )
@@ -236,20 +236,20 @@ export function AuthLayout(props: AuthLayoutProps) {
       <AuthShowcasePanel />
 
       <div className='bg-background relative flex min-h-svh flex-col overflow-hidden'>
-        {/* 右侧浅色点阵与柔和翡翠青光晕背景 */}
+        {/* 右侧浅色点阵与柔和科技蓝光晕背景 */}
         <div className='auth-dot-grid pointer-events-none absolute inset-0 opacity-65' />
         <div
           className='pointer-events-none absolute -top-24 -right-24 h-80 w-80 rounded-full opacity-25 dark:opacity-15'
           style={{
             background:
-              'radial-gradient(circle, rgba(16,185,129,0.36) 0%, rgba(16,185,129,0) 70%)',
+              'radial-gradient(circle, rgba(37,99,235,0.34) 0%, rgba(37,99,235,0) 70%)',
           }}
         />
         <div
           className='pointer-events-none absolute -bottom-24 -left-24 h-72 w-72 rounded-full opacity-20 dark:opacity-10'
           style={{
             background:
-              'radial-gradient(circle, rgba(20,184,166,0.28) 0%, rgba(20,184,166,0) 70%)',
+              'radial-gradient(circle, rgba(14,165,233,0.28) 0%, rgba(14,165,233,0) 70%)',
           }}
         />
 
@@ -288,7 +288,7 @@ export function AuthLayout(props: AuthLayoutProps) {
         {/* 居中表单卡片容器 */}
         <main className='relative z-10 flex flex-1 flex-col items-center justify-center px-4 py-8 sm:px-10'>
           <div className='w-full max-w-[460px]'>
-            <div className='rounded-[26px] bg-gradient-to-b from-emerald-500/45 via-teal-500/15 to-border p-px shadow-xl shadow-emerald-950/5 dark:from-emerald-400/35 dark:via-teal-500/10 dark:to-border dark:shadow-black/30'>
+            <div className='rounded-[26px] bg-gradient-to-b from-blue-500/45 via-sky-500/15 to-border p-px shadow-xl shadow-blue-950/5 dark:from-blue-400/35 dark:via-sky-500/10 dark:to-border dark:shadow-black/30'>
               <div className='bg-card relative rounded-[25px] p-6 sm:p-9'>
                 {props.children}
               </div>
@@ -297,11 +297,11 @@ export function AuthLayout(props: AuthLayoutProps) {
             {/* 卡片底部安全说明 */}
             <div className='text-muted-foreground mt-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs'>
               <span className='inline-flex items-center gap-1.5'>
-                <Lock className='h-3.5 w-3.5' aria-hidden='true' />
+                <Lock className='h-3.5 w-3.5 text-emerald-500' aria-hidden='true' />
                 {t('End-to-end TLS encryption')}
               </span>
               <span className='inline-flex items-center gap-1.5'>
-                <ShieldCheck className='h-3.5 w-3.5' aria-hidden='true' />
+                <ShieldCheck className='h-3.5 w-3.5 text-emerald-500' aria-hidden='true' />
                 {t('Keys masked throughout')}
               </span>
             </div>

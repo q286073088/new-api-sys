@@ -27,15 +27,15 @@ html[data-theme="dark"],
 
   --border-subtle: #1e293b;
   --border-strong: #2d3d54;
-  --border-highlight: #10b981;
+  --border-highlight: #2563eb;
 
   --text-main: #f1f5f9;
   --text-muted: #94a3b8;
   --text-subtle: #64748b;
 
-  --brand-orange: #10b981;
-  --brand-orange-hover: #14b8a6;
-  --brand-orange-subtle: rgba(16, 185, 129, 0.14);
+  --brand-orange: #2563eb;
+  --brand-orange-hover: #3b82f6;
+  --brand-orange-subtle: rgba(37, 99, 235, 0.14);
 
   --accent-green: #10b981;
   --accent-green-subtle: rgba(16, 185, 129, 0.14);
@@ -52,22 +52,22 @@ html[data-theme="light"],
 html:not(.dark) .flystar-standalone-page,
 .light .flystar-standalone-page,
 .flystar-standalone-page.theme-light {
-  --bg-primary: #f8fafb;
+  --bg-primary: #f8fafc;
   --bg-surface: #ffffff;
-  --bg-surface-elevated: #eef5f2;
-  --bg-surface-subtle: #f3f7f5;
+  --bg-surface-elevated: #eff6ff;
+  --bg-surface-subtle: #f1f5f9;
 
   --border-subtle: #e2e8f0;
   --border-strong: #cbd5e1;
-  --border-highlight: #059669;
+  --border-highlight: #2563eb;
 
   --text-main: #0f172a;
   --text-muted: #475569;
   --text-subtle: #64748b;
 
-  --brand-orange: #059669;
-  --brand-orange-hover: #047857;
-  --brand-orange-subtle: rgba(5, 150, 105, 0.10);
+  --brand-orange: #2563eb;
+  --brand-orange-hover: #1d4ed8;
+  --brand-orange-subtle: rgba(37, 99, 235, 0.10);
 
   --accent-green: #059669;
   --accent-green-subtle: rgba(5, 150, 105, 0.10);
@@ -212,19 +212,19 @@ html[data-theme="light"] .brand-logo-bg {
   height: 7px;
   border-radius: 9999px;
   background-color: var(--accent-green);
-  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.6);
+  box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.6);
   animation: statusGlow 2.4s infinite cubic-bezier(0.4, 0, 0.6, 1);
 }
 
 @keyframes statusGlow {
   0% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.6);
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.6);
   }
   70% {
-    box-shadow: 0 0 0 5px rgba(16, 185, 129, 0);
+    box-shadow: 0 0 0 5px rgba(37, 99, 235, 0);
   }
   100% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0);
   }
 }
 
@@ -386,12 +386,12 @@ html[data-theme="light"] .icon-moon {
 .btn-primary {
   background-color: var(--brand-orange);
   color: #ffffff;
-  border: 1px solid #059669;
+  border: 1px solid #1d4ed8;
 }
 
 .btn-primary:hover {
   background-color: var(--brand-orange-hover);
-  border-color: #10b981;
+  border-color: #2563eb;
 }
 
 .btn-secondary {
@@ -791,7 +791,7 @@ html[data-theme="light"] .icon-moon {
   display: block !important;
 }
 
-.c-keyword { color: #14b8a6; font-weight: 600; }
+.c-keyword { color: #38bdf8; font-weight: 600; }
 .c-comment { color: #94a3b8; font-style: italic; }
 .c-string { color: #34d399; }
 .c-func { color: #38bdf8; }
@@ -870,7 +870,7 @@ html[data-theme="light"] .icon-moon {
   background-color: var(--accent-green-subtle);
   padding: 2px 8px;
   border-radius: 4px;
-  border: 1px solid rgba(16, 185, 129, 0.25);
+  border: 1px solid rgba(37, 99, 235, 0.25);
 }
 
 .calc-select {
@@ -1479,7 +1479,7 @@ details.faq-item[open] .faq-answer {
 
 /* 1. 半圆形地球与高空大圆航线动效系统 (Wireframe Globe Hemisphere & Space Flight Arcs) */
 .globe-rim-arc {
-  filter: drop-shadow(0 0 6px rgba(16, 185, 129, 0.45));
+  filter: drop-shadow(0 0 6px rgba(37, 99, 235, 0.45));
 }
 
 .globe-flight-beam {
@@ -1495,7 +1495,7 @@ details.faq-item[open] .faq-answer {
 }
 
 .globe-flight-beam.beam-2 {
-  stroke: #14b8a6;
+  stroke: #38bdf8;
   stroke-width: 2.2;
   stroke-dasharray: 20 280;
   animation: globeBeamFly 15s linear infinite;
@@ -1511,7 +1511,7 @@ details.faq-item[open] .faq-answer {
 }
 
 .globe-flight-beam.beam-4 {
-  stroke: #14b8a6;
+  stroke: #38bdf8;
   stroke-width: 1.8;
   stroke-dasharray: 16 220;
   animation: globeBeamFly 14s linear infinite;
@@ -1840,11 +1840,11 @@ details.faq-item[open] .faq-answer {
             </pattern>
             <!-- 半圆地球大气层地平线光晕 -->
             <linearGradient id="globeAtmosphere" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stop-color="#10b981" stop-opacity="0.05"/>
-              <stop offset="20%" stop-color="#10b981" stop-opacity="0.45"/>
-              <stop offset="50%" stop-color="#14b8a6" stop-opacity="0.85"/>
-              <stop offset="80%" stop-color="#10b981" stop-opacity="0.45"/>
-              <stop offset="100%" stop-color="#10b981" stop-opacity="0.05"/>
+              <stop offset="0%" stop-color="#2563eb" stop-opacity="0.05"/>
+              <stop offset="20%" stop-color="#2563eb" stop-opacity="0.45"/>
+              <stop offset="50%" stop-color="#38bdf8" stop-opacity="0.85"/>
+              <stop offset="80%" stop-color="#2563eb" stop-opacity="0.45"/>
+              <stop offset="100%" stop-color="#2563eb" stop-opacity="0.05"/>
             </linearGradient>
           </defs>
 
@@ -1854,13 +1854,13 @@ details.faq-item[open] .faq-answer {
           <!-- ================== 半圆形地球网格 (Wireframe Globe Hemisphere) ================== -->
           <!-- 1. 地球大气层外缘光晕弧 -->
           <path d="M 200 740 A 560 560 0 0 1 1320 740" stroke="url(#globeAtmosphere)" stroke-width="3" fill="none" opacity="0.65"/>
-          <path d="M 210 740 A 550 550 0 0 1 1310 740" stroke="#10b981" stroke-width="1.2" stroke-dasharray="3 5" fill="none" opacity="0.35"/>
+          <path d="M 210 740 A 550 550 0 0 1 1310 740" stroke="#2563eb" stroke-width="1.2" stroke-dasharray="3 5" fill="none" opacity="0.35"/>
 
           <!-- 2. 地平线半圆形主圆弧 (Main Globe Horizon Arc) -->
-          <path d="M 220 740 A 540 540 0 0 1 1300 740" stroke="#10b981" stroke-width="2" fill="none" opacity="0.8" class="globe-rim-arc"/>
+          <path d="M 220 740 A 540 540 0 0 1 1300 740" stroke="#2563eb" stroke-width="2" fill="none" opacity="0.8" class="globe-rim-arc"/>
 
           <!-- 3. 地球纬线弧 (Latitudes) -->
-          <g class="globe-latitudes" stroke="#10b981" stroke-width="1" opacity="0.22" fill="none">
+          <g class="globe-latitudes" stroke="#2563eb" stroke-width="1" opacity="0.22" fill="none">
             <!-- 北极圈附近微弧 -->
             <path d="M 640 216 Q 760 232 880 216"/>
             <!-- 北纬 60° 纬线弧 -->
@@ -1874,7 +1874,7 @@ details.faq-item[open] .faq-answer {
           </g>
 
           <!-- 4. 地球经线弧 (Longitudes / Meridians) -->
-          <g class="globe-meridians" stroke="#10b981" stroke-width="1" opacity="0.22" fill="none">
+          <g class="globe-meridians" stroke="#2563eb" stroke-width="1" opacity="0.22" fill="none">
             <!-- 本初中央子午线 -->
             <path d="M 760 200 L 760 740"/>
             <!-- 西经经线 1 -->
@@ -1892,7 +1892,7 @@ details.faq-item[open] .faq-answer {
           </g>
 
           <!-- ================== 跨越大洋高空航线轨道 (Space Flight Arcs) ================== -->
-          <g class="globe-flight-tracks" stroke="#10b981" stroke-width="1.2" opacity="0.32" fill="none">
+          <g class="globe-flight-tracks" stroke="#2563eb" stroke-width="1.2" opacity="0.32" fill="none">
             <!-- 航线 1: 亚太 -> 欧洲 -->
             <path d="M 540 420 Q 620 210, 710 320"/>
             <!-- 航线 2: 欧洲 -> 北美 -->
@@ -1918,39 +1918,39 @@ details.faq-item[open] .faq-answer {
           <g class="globe-nodes">
             <!-- 亚太枢纽 (Asia-Pacific) -->
             <g class="globe-node-group" transform="translate(540, 420)">
-              <circle cx="0" cy="0" r="16" stroke="#10b981" stroke-width="1" class="pulse-ring"/>
-              <circle cx="0" cy="0" r="5" fill="#10b981"/>
+              <circle cx="0" cy="0" r="16" stroke="#2563eb" stroke-width="1" class="pulse-ring"/>
+              <circle cx="0" cy="0" r="5" fill="#2563eb"/>
               <circle cx="0" cy="0" r="2" fill="#ffffff"/>
               <text x="-12" y="22" class="globe-hub-tag">亚太 · AP-HUB</text>
             </g>
 
             <!-- 欧洲枢纽 (Europe) -->
             <g class="globe-node-group" transform="translate(710, 320)">
-              <circle cx="0" cy="0" r="16" stroke="#14b8a6" stroke-width="1" class="pulse-ring delay-1"/>
-              <circle cx="0" cy="0" r="5" fill="#14b8a6"/>
+              <circle cx="0" cy="0" r="16" stroke="#38bdf8" stroke-width="1" class="pulse-ring delay-1"/>
+              <circle cx="0" cy="0" r="5" fill="#38bdf8"/>
               <circle cx="0" cy="0" r="2" fill="#ffffff"/>
               <text x="0" y="-14" text-anchor="middle" class="globe-hub-tag">欧洲 · EU-CENTRAL</text>
             </g>
 
             <!-- 北美枢纽 (North America) -->
             <g class="globe-node-group" transform="translate(980, 350)">
-              <circle cx="0" cy="0" r="16" stroke="#10b981" stroke-width="1" class="pulse-ring delay-2"/>
-              <circle cx="0" cy="0" r="5" fill="#10b981"/>
+              <circle cx="0" cy="0" r="16" stroke="#2563eb" stroke-width="1" class="pulse-ring delay-2"/>
+              <circle cx="0" cy="0" r="5" fill="#2563eb"/>
               <circle cx="0" cy="0" r="2" fill="#ffffff"/>
               <text x="14" y="20" class="globe-hub-tag">北美 · US-EAST</text>
             </g>
 
             <!-- 南美边缘节点 -->
             <g class="globe-node-group" transform="translate(1060, 580)">
-              <circle cx="0" cy="0" r="10" stroke="#14b8a6" stroke-width="0.8" class="pulse-ring delay-3"/>
-              <circle cx="0" cy="0" r="3.5" fill="#14b8a6" opacity="0.85"/>
+              <circle cx="0" cy="0" r="10" stroke="#38bdf8" stroke-width="0.8" class="pulse-ring delay-3"/>
+              <circle cx="0" cy="0" r="3.5" fill="#38bdf8" opacity="0.85"/>
               <text x="12" y="16" class="globe-hub-tag">LATAM</text>
             </g>
 
             <!-- 大洋洲边缘节点 -->
             <g class="globe-node-group" transform="translate(640, 620)">
-              <circle cx="0" cy="0" r="10" stroke="#14b8a6" stroke-width="0.8" class="pulse-ring delay-1"/>
-              <circle cx="0" cy="0" r="3.5" fill="#14b8a6" opacity="0.85"/>
+              <circle cx="0" cy="0" r="10" stroke="#38bdf8" stroke-width="0.8" class="pulse-ring delay-1"/>
+              <circle cx="0" cy="0" r="3.5" fill="#38bdf8" opacity="0.85"/>
               <text x="0" y="18" text-anchor="middle" class="globe-hub-tag">OCEANIA</text>
             </g>
           </g>
@@ -2213,7 +2213,7 @@ print(res.content)</code></pre>
             </div>
             <div class="select-wrapper" style="margin-top: 10px; display: none;">
               <select class="calc-select" id="calcModelSelect">
-                <option value="deepseek-v4.1-flash" data-cache="0.95" data-discount="0.3" data-label="3折特惠" data-hit="0.012" data-miss="0.30" data-out="1.20" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
+                <option value="deepseek-v4.1-flash" data-cache="0.95" data-discount="0.3" data-label="3折特惠" data-hit="0.03" data-miss="0.30" data-out="1.20" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
                 <option value="gpt-6.2-sol" data-cache="0.90" data-discount="0.3" data-label="3折特惠" data-hit="0.03" data-miss="0.60" data-out="2.40" data-origmiss="2.00" data-origout="8.00">gpt-6.2-sol</option>
                 <option value="claude-opus-5-5" data-cache="0.90" data-discount="0.4" data-label="4折特惠" data-hit="0.08" data-miss="1.60" data-out="6.00" data-origmiss="4.00" data-origout="15.00">claude-opus-5-5</option>
                 <option value="gpt-6.2-astra" data-cache="0.90" data-discount="0.3" data-label="3折特惠" data-hit="0.30" data-miss="3.00" data-out="9.00" data-origmiss="10.00" data-origout="30.00">gpt-6.2-astra</option>
@@ -2257,15 +2257,15 @@ print(res.content)</code></pre>
         </div>
 
         <div class="calc-results-col">
-          <!-- 1. deepseek-v4.1-flash（95%缓存，3折） -->
+          <!-- 1. deepseek-v4.1-flash（95%缓存，3折，按输入1输出4计算） -->
           <div class="result-card result-detail-view" id="view_ds">
             <div class="result-card-header">
               <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag">平台专属 3折 · 叠加 95% 缓存立省 93%</span>
+              <span class="save-tag">平台专属 3折 · 叠加 95% 缓存立省 92%</span>
             </div>
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val">7.33</span>
+              <span class="price-val">8.98</span>
               <span class="price-sub">折后实付 / 1亿Tokens</span>
             </div>
             <div class="result-breakdown">
@@ -2275,7 +2275,7 @@ print(res.content)</code></pre>
               </div>
               <div class="breakdown-row">
                 <span>缓存命中输入 (91.2% 命中):</span>
-                <span>¥1.09 (91.2M Tokens)</span>
+                <span>¥2.74 (91.2M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>首次未缓存输入 (4.8% 首次未命中):</span>
