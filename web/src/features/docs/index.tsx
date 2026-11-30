@@ -25,7 +25,7 @@ export function DocsGuide() {
 
   return (
     <iframe
-      src={`/model-api-guide.html${hash ? `#${hash}` : ''}`}
+      src={`/model-api-guide.html#${hash || 'apps'}`}
       className='h-svh w-full border-0'
       title={t('Docs')}
       sandbox='allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads'

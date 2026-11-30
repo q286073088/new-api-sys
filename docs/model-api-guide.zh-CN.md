@@ -1,10 +1,11 @@
-# 飞心 API 接入指南
+# 飞心开发者文档
 
-本指南面向应用开发者，介绍如何通过同一个平台地址和 API Key 调用文本、视觉、图片、语音、向量、重排序及异步图片、视频模型，并提供常用 AI 编程工具、桌面客户端与自动化平台的配置示例。
+飞心同时提供两类文档：
 
-**API 地址：`https://api.flystarai.com`。`<CHAT_MODEL>` 等占位符须替换为平台中的实际模型 ID，API Key 使用你在平台创建的令牌。** `gpt-image-2` 是图片调用示例，使用前也需确认当前令牌可访问该模型。
+- **AI 文档**：从创建令牌开始，按任务调用文本、视觉、图片、语音、向量、重排序和异步视频模型。
+- **AI 应用**：常用工具的配置教程，包括 AI 编程、桌面客户端、知识库、聊天机器人、翻译工具和自动化平台。
 
-模型是否开放、支持哪些参数以及使用价格，以平台当前的模型说明和账号权限为准。下文覆盖平台的接口类型，不代表每个账号或每个模型都开放全部能力。
+API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台创建的令牌。文中的 `<CHAT_MODEL>` 等占位符须替换为平台中的实际模型 ID；`gpt-image-2` 是图片调用示例，使用前确认当前令牌可访问该模型。模型是否开放、支持哪些参数以及使用价格，以平台当前的模型说明和账号权限为准。
 
 ## 1. 开始前准备
 
@@ -133,7 +134,7 @@ print()
 
 流式响应使用 SSE；原始 HTTP 客户端应逐个解析事件，不能把整个响应一次性当成 JSON。最后一个统计事件可能没有 `choices`。连接关闭也不总意味着生成完整，应检查协议的结束标记及错误事件。
 
-示例显式关闭 SDK 自动重试，便于在首次接入时看清一次请求的结果；生产重试策略见第 13 节。
+示例显式关闭 SDK 自动重试，便于在首次接入时看清一次请求的结果；生产重试策略见第 10 节。
 
 ### 3.3 Node.js SDK
 
@@ -620,25 +621,55 @@ curl --fail-with-body \
 
 查询使用有权访问原任务的账号令牌。同步图片接口会直接返回图片，不要依赖它一定提供可再次查询的任务 ID。
 
-## 10. AI 编程与终端工具
+## 10. 错误排查与重试
 
-飞心同时兼容 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 和 Gemini 原生接口。不同工具对 Base URL 的拼接方式不同，先按下表确定地址，再为每个应用填写自己的 API Key 和模型 ID。
+先读取 HTTP 状态码及返回的错误正文。OpenAI 兼容接口通常返回 `error.message`，其他原生协议的错误结构可能不同。
 
-| 应用如何拼接路径 | Base URL |
+| 现象 | 优先检查 |
 | --- | --- |
-| 自动追加 `/chat/completions`、`/responses` 或 `/models` | `https://api.flystarai.com/v1` |
-| 应用自己追加 `/v1/...` | `https://api.flystarai.com` |
-| Anthropic 协议（`ANTHROPIC_BASE_URL`、Anthropic SDK） | `https://api.flystarai.com` |
-| Gemini 原生协议 | `https://api.flystarai.com` |
-| 需要完整接口地址 | `https://api.flystarai.com/v1/chat/completions` |
+| `401` | 是否使用平台模型令牌、令牌是否完整且有效、鉴权头是否正确 |
+| `403` | 账号与令牌权限、模型限制、分组限制及 IP 白名单 |
+| `400` | 请求体、模型参数、图片文件字段、尺寸和上下文限制 |
+| `404` | API 根地址、重复 `/v1`、接口路径以及任务 ID |
+| 模型不存在或无可用渠道 | 模型 ID 拼写、所选分组、令牌限制、平台模型当前可用性 |
+| 额度不足 | 账号余额和令牌自身的剩余额度 |
+| `429` | 账号或模型速率限制、并发限制、上游限流 |
+| `5xx` 或超时 | 平台/上游状态、客户端等待时间，以及是否已产生任务 |
+| 图片响应中没有 `url` | 是否返回了 `data[].b64_json` |
+| 图片添加 `async: true` 后仍在等待 | Images API 没有统一异步开关；支持任务模式的模型应按 6.5 或 6.6 提交 |
+| 异步图片查询返回 `404` | 是否把 Responses 的 `id` 和 `metadata.task_id` 混用，或用了其他账号无权访问的任务 ID |
+| SSE 收到 HTTP 200 后失败 | 后续事件中是否出现错误，是否收到了正常结束事件 |
+| 视频提交成功但没有结果 | 是否仍在排队/生成，是否已经查询终态和结果文件 |
 
-地址末尾不要加 `/`。需要 `/v1` 的字段漏掉 `/v1` 会被重定向或返回 404；不需要 `/v1` 的协议补上 `/v1` 会拼成 `/v1/v1/...`。下文中的 `<MODEL_ID>`、`<CLAUDE_MODEL>` 等占位符必须替换为模型广场中当前账户可用的准确模型 ID，不要填写展示名称或自行缩写。
+对限流和短暂故障使用有限次数的指数退避，并在响应提供 `Retry-After` 时遵循它。文本生成、图片生成和任务提交可能已经开始执行；超时后先检查记录，已有任务 ID 时优先查询任务，不要无条件重新提交。除非平台明确提供保证，不要假定接口支持幂等提交。
 
-所有应用都使用飞心控制台创建的令牌。建议为每个应用单独创建令牌，便于限制额度、分组和随时吊销；不要把完整密钥写入代码仓库、截图、聊天记录或公开日志。
+提交排障信息时附上请求时间、模型 ID、接口路径、HTTP 状态、错误正文、平台返回的请求 ID（若有）和任务 ID。不要附上完整 API Key。
 
-### 10.1 Claude Code
+## 11. 当前接入边界
 
-Claude Code 使用 Anthropic Messages 协议。安装并确认版本：
+平台提供多种兼容协议，但不是任意厂商 SDK 全部接口的替代品。当前实现中，`/v1/files`、`/v1/images/variations`、旧版 fine-tunes 路由以及模型 token-count 专用接口未提供完整实现；不要把它们作为本文示例的前置依赖。
+
+图片编辑直接上传文件即可，不需要先调用 `/v1/files`。某个模型需要厂商专有参数或专用接口时，以平台为该模型提供的单独说明为准。
+
+---
+
+文档核对日期：2026-11-30。本文按当前 new-api 项目路由和协议实现编写，未代替实际部署环境的逐模型连通性验证。
+
+参考资料：
+
+- [OpenAI Images API 指南](https://developers.openai.com/api/docs/guides/image-generation)
+- [OpenAI GPT Image 2 模型说明](https://developers.openai.com/api/docs/models/gpt-image-2)
+- 项目路由：`router/relay-router.go`、`router/task-plugin-protocol-router.go`、`router/task-router.go`
+- 项目任务协议：`docs/plugin-api/v1.md`
+- 图片任务实现：`controller/plugin_protocol_image.go`、`controller/plugin_protocol.go`、`plugins/tasks/alibaba/plugin.js`
+
+<!-- apps -->
+
+## Claude Code
+
+> AI 编程工具 · Anthropic 官方终端 AI 编程助手，通过 Anthropic Messages 协议接入飞心。
+
+安装并确认版本：
 
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash
@@ -672,9 +703,11 @@ VS Code 的 Claude Code 扩展在登录检查时不读取 `~/.claude/settings.js
 ]
 ```
 
-### 10.2 Codex CLI 与 Codex 客户端
+## Codex CLI
 
-Codex CLI、Codex 桌面客户端和读取本机 `~/.codex` 的 IDE 插件使用同一份配置。安装 CLI：
+> AI 编程工具 · OpenAI 命令行 AI 编程助手，通过 Responses 协议接入飞心。
+
+安装 CLI：
 
 ```bash
 npm i -g @openai/codex
@@ -696,11 +729,26 @@ supports_websockets = false
 experimental_bearer_token = "sk-你的飞心密钥"
 ```
 
-`base_url` 必须保留 `/v1`：Codex 只会在后面追加 `/responses`，不会自动补 `/v1`。`wire_api` 填 `responses`；如果目标模型不支持 Responses 协议，请改用支持 Chat Completions 的客户端或模型。不要把密钥写进 `auth.json`，新版 Codex 从当前 Provider 的 `experimental_bearer_token` 读取鉴权信息。修改后完全退出并重新打开 Codex 或 IDE，在飞心控制台的使用日志中确认请求。桌面版模型选择器显示 Custom 属于自定义 Provider 的显示问题，实际模型以 `config.toml` 中的 `model` 为准。
+`base_url` 必须保留 `/v1`：Codex 只会在后面追加 `/responses`，不会自动补 `/v1`。`wire_api` 填 `responses`；如果目标模型不支持 Responses 协议，请改用支持 Chat Completions 的客户端或模型。不要把密钥写进 `auth.json`，新版 Codex 从当前 Provider 的 `experimental_bearer_token` 读取鉴权信息。修改后完全退出并重新打开终端，在飞心控制台的使用日志中确认请求。
 
-### 10.3 CC Switch
+## Codex 客户端
 
-CC Switch 可以统一管理 Claude Code、Codex、Gemini CLI、OpenCode 等工具的供应商配置。选择“添加供应商”或“创建自定义供应商”，按工具分别填写：
+> AI 编程工具 · Codex 桌面客户端与 IDE 插件，读取本机 `~/.codex` 配置。
+
+Codex 桌面客户端和 IDE 插件与 Codex CLI 共用 `~/.codex/config.toml`，按 Codex CLI 页面写入 Provider 后客户端会自动读取。桌面版首次启动需要用 OpenAI 账号完成一次登录，登录只用于解锁客户端，模型请求仍走配置中的飞心 Provider。
+
+1. 完全退出 Codex 桌面客户端或 IDE。
+2. 确认 `%USERPROFILE%\.codex\config.toml`（macOS / Linux 为 `~/.codex/config.toml`）中的 `model_provider` 指向飞心 Provider。
+3. 重新打开客户端，在模型选择器中选择配置里的模型 ID。
+4. 发送一条只读消息，在飞心控制台使用日志中确认请求。
+
+桌面版模型选择器可能显示 `Custom`，这是自定义 Provider 的显示方式，实际模型以 `config.toml` 的 `model` 为准。如果客户端仍请求官方地址，检查是否存在多份 `config.toml`（例如 WSL 与 Windows 各一份），以及 IDE 设置中是否覆盖了 Codex 的配置目录。
+
+## CC Switch
+
+> AI 编程工具 · 统一管理 Claude Code、Codex、Gemini CLI、OpenCode 等工具的供应商配置。
+
+选择“添加供应商”或“创建自定义供应商”，按工具分别填写：
 
 | 工具 | API 地址 | 协议 |
 | --- | --- | --- |
@@ -711,7 +759,9 @@ CC Switch 可以统一管理 Claude Code、Codex、Gemini CLI、OpenCode 等工�
 
 粘贴 API Key，模型 ID 从飞心模型广场复制，保存后启用该供应商。Claude Code 通常立即生效；Codex 和 Gemini CLI 需要重启对应 CLI，Codex 桌面版需要完全退出后重新打开。当前 CC Switch 版本如果没有飞心预设，按上表手动填写即可，不要沿用其他服务商的预设。
 
-### 10.4 Cline
+## Cline
+
+> AI 编程工具 · VS Code 的 AI 编程助手，通过 OpenAI Compatible 模式接入。
 
 在 VS Code 中安装 Cline 扩展后，打开设置并填写：
 
@@ -724,7 +774,9 @@ CC Switch 可以统一管理 Claude Code、Codex、Gemini CLI、OpenCode 等工�
 
 必须选择 `OpenAI Compatible`，不要选择普通的 OpenAI 固定地址。填好 Base URL 和 API Key 后，Cline 会请求 `/v1/models`；列表加载成功后可以直接选择模型，加载失败时手动填写完整模型 ID。`Base URL` 只填到 `/v1`，不要填写 `/v1/chat/completions`。首次测试先发送只读消息，例如“请只回复连接成功，不要修改文件”，再在飞心使用日志中确认请求。
 
-### 10.5 Continue
+## Continue
+
+> AI 编程工具 · 开源 IDE AI 编程助手，通过 `config.yaml` 接入。
 
 在 Continue 的 `config.yaml` 中增加模型。保留文件中原有的其他配置，只添加需要的内容：
 
@@ -749,10 +801,11 @@ models:
 ```
 
 `apiBase` 固定填到 `/v1`，密钥放在 `.env` 的 `OPENAI_API_KEY` 中，不要把明文写入 `config.yaml`。`useResponsesApi: false` 让 Continue 使用兼容性更广的 `/chat/completions`；只有确认所选模型支持 Responses 时才改为 `true`。`capabilities` 中的 `tool_use` 只在模型确实支持工具调用时添加，否则 Agent 模式可能报错。保存后重新加载 IDE，在模型列表中选择“飞心 Chat”并测试一次普通对话。
+## Aider
 
-### 10.6 Aider
+> AI 编程工具 · 终端 AI 结对编程助手，通过 OpenAI 兼容端点接入。
 
-Aider 通过 OpenAI 兼容接口连接飞心。安装后，在用户主目录的 `.env`（Windows 为 `%USERPROFILE%\.env`）中追加：
+安装后在用户主目录的 `.env`（Windows 为 `%USERPROFILE%\.env`）中追加：
 
 ```bash
 AIDER_MODEL=openai/<MODEL_ID>
@@ -768,7 +821,9 @@ aider --model openai/<OTHER_MODEL_ID>
 
 如果系统环境变量中已经存在 `OPENAI_BASE_URL`，Aider 使用的 LiteLLM 会优先读取它，导致请求发到其他地址。请删除该变量，或在同一个 `.env` 中追加 `OPENAI_BASE_URL=https://api.flystarai.com/v1`。项目目录中的 `.env` 优先级更高，使用时加入 `.gitignore`。
 
-### 10.7 VS Code REST Client
+## VS Code
+
+> AI 编程工具 · 用 REST Client 扩展在 `.http` 文件中直接调用飞心，密钥运行时输入，不写入文件。
 
 安装 REST Client 扩展（`humao.rest-client`），新建 `feixin.http`：
 
@@ -796,7 +851,9 @@ Content-Type: application/json
 
 把光标放在请求区域，点击 Send Request 或按 `Ctrl+Alt+R`（macOS 为 `Command+Option+R`），在弹窗中粘贴密钥。REST Client 会把最近请求历史保存在本机 `~/.rest-client/history.json`，其中包含实际的 Authorization 请求头；在共享电脑上测试后，执行 `Rest Client: Clear Request History` 清理历史。分享 `.http` 文件前确认没有写入明文密钥。
 
-### 10.8 TRAE
+## TRAE
+
+> AI 编程工具 · AI 编程助手，通过自定义模型接入。
 
 在 TRAE 的“设置 → 模型 → 添加模型”中选择“自定义配置”：
 
@@ -811,7 +868,9 @@ Content-Type: application/json
 
 如果打开“完整 URL”，请求地址改为 `https://api.flystarai.com/v1/chat/completions`，两种模式不要同时使用。使用 Claude 模型并选择 Anthropic Messages 格式时，完整 URL 关闭则填 `https://api.flystarai.com`，打开则填 `https://api.flystarai.com/v1/messages`。添加后在模型列表中启用，新建对话时关闭 Auto Mode 并手动选择该模型；Auto Mode 只会调用 TRAE 内置模型。
 
-### 10.9 ZCode
+## ZCode
+
+> AI 编程工具 · 智谱 ZCode 桌面编程 Agent，按协议填写 Base URL。
 
 在“设置 → 模型设置 → 添加供应商 → 创建自定义供应商”中按 API 格式分别创建供应商。ZCode 不会自动去掉或补全路径，Base URL 必须与格式匹配：
 
@@ -823,7 +882,9 @@ Content-Type: application/json
 
 不要在 Base URL 后面再写 `/chat/completions`、`/responses` 或 `/v1/messages`，否则会拼出重复路径。每个供应商分别填写 API Key，点击“添加模型”手动填写模型 ID 和上下文窗口，打开启用开关。用只读任务测试后，在飞心使用日志中核对模型和请求时间。
 
-### 10.10 WorkBuddy
+## WorkBuddy
+
+> AI 编程工具 · 腾讯 WorkBuddy 办公 Agent，通过自定义 OpenAI 兼容供应商接入。
 
 在 WorkBuddy 的“设置 → 模型 → 自定义模型 → 添加模型”中选择“自定义”供应商：
 
@@ -836,7 +897,9 @@ Content-Type: application/json
 
 WorkBuddy 的自定义模型只支持 OpenAI 兼容协议，接口地址必须带 `/v1`，不要填写 `/v1/messages`。高级配置中勾选“工具调用”；“图片输入”和“思考模式”只在模型支持时勾选；“仅思考模式”和“自定义协议”不要勾选。点击“测试连接”通过后保存，在对话模型选择器中选中该模型并发送测试消息。
 
-### 10.11 DeepSeek Harness
+## DeepSeek Harness
+
+> AI 编程工具 · DeepSeek Harness Web UI，通过自定义 Responses 协议接入。
 
 在 DeepSeek Harness Web UI 中点击“设置 → 模型 → 添加模型提供商”，切换到“自定义模型 API”：
 
@@ -851,11 +914,45 @@ WorkBuddy 的自定义模型只支持 OpenAI 兼容协议，接口地址必须�
 
 Provider ID 必须以小写字母开头，保存后不要随意修改。API 地址填写到 `/v1`，不要追加 `/responses`。在“模型目录”中添加至少一个模型；需要图片输入时，在模型选项中同时勾选“文本”和“图片”，保存后新建会话再测试。选择工作区后先发送只读任务，确认模型能够回复并能在飞心使用日志中看到请求。
 
-## 11. 桌面客户端与聊天界面
+## Factory Droid CLI
 
-这类客户端通常提供图形化的服务商配置。先确认它填写的是 API 根地址、带 `/v1` 的 Base URL，还是完整接口 URL，再按界面实际拼接方式填写。
+> AI 编程工具 · Factory AI 的命令行软件工程代理，通过自定义模型（BYOK）接入。
 
-### 11.1 Cherry Studio
+安装 Droid CLI。Windows 在 PowerShell 中执行：
+
+```bash
+irm https://app.factory.ai/cli/windows | iex
+```
+
+macOS / Linux 执行：
+
+```bash
+curl -fsSL https://app.factory.ai/cli | sh
+```
+
+Droid 通过 `~/.factory/settings.json`（Windows 为 `%USERPROFILE%\.factory\settings.json`）中的 `customModels` 接入第三方模型。文件已存在时只合并 `customModels` 数组，保留其他设置：
+
+```json
+{
+  "customModels": [
+    {
+      "model": "<MODEL_ID>",
+      "displayName": "飞心模型",
+      "baseUrl": "https://api.flystarai.com/v1",
+      "apiKey": "sk-你的飞心密钥",
+      "provider": "openai",
+      "maxOutputTokens": 32000
+    }
+  ]
+}
+```
+
+`provider` 为 `openai` 时 `baseUrl` 必须带 `/v1`；使用 Claude 模型时可改为 `provider: anthropic`，此时 `baseUrl` 填 `https://api.flystarai.com`，不带 `/v1`。`maxOutputTokens` 按模型实际输出上限填写。旧版 `~/.factory/config.json` 只在启动时复制到 `settings.json`，之后修改不再生效，请以 `settings.json` 为准。
+
+保存后重新启动 `droid`，输入 `/model`，在 Custom models 分组中选择刚添加的模型；不切换时 Droid 会使用 Factory 官方模型，请求不经过飞心。Droid CLI 需要登录 Factory 官方账号（免费）后才能使用。
+## Cherry Studio
+
+> 桌面客户端 · 支持多模型对话的桌面 AI 客户端。
 
 在“设置 → 模型服务”中启用内置的 `New API` 服务商，或添加 OpenAI 兼容服务商：
 
@@ -867,7 +964,9 @@ Provider ID 必须以小写字母开头，保存后不要随意修改。API 地�
 
 Cherry Studio 的 New API 服务商会按协议自动补 `/v1` 或 `/v1beta`，因此 API 地址填根地址即可；如果使用普通 OpenAI 兼容服务商，则按界面要求填写 `https://api.flystarai.com/v1`。不要以 `#` 结尾，也不要粘贴 `/chat/completions`。添加后在模型列表点击“同步模型”，逐个添加需要的模型，返回聊天页面选择该模型。使用图片生成模型时，按模型实际协议选择正确的服务商和模型类型；只支持 Gemini 原生调用的图片模型不能通过 OpenAI 生图接口调用。
 
-### 11.2 Chatbox
+## Chatbox
+
+> 桌面客户端 · 跨平台 AI 客户端。
 
 在“设置 → 模型提供方 → 添加自定义提供商”中填写：
 
@@ -881,9 +980,9 @@ Cherry Studio 的 New API 服务商会按协议自动补 `/v1` 或 `/v1beta`，�
 
 `API 主机` 和 `API 路径` 是两个独立字段。主机填到 `/v1`，路径留空，Chatbox 会使用默认的 `/chat/completions`；不要把完整地址同时写入两个字段。点击“检查”并选择刚添加的模型，显示连接成功后回到对话页面测试。视觉、推理、工具使用等能力开关只在模型确实支持时勾选。
 
-### 11.3 NextChat
+## NextChat
 
-NextChat 会在接口地址后自动拼接 `v1/chat/completions`，因此接口地址填写根地址：
+> 桌面客户端 · 轻量跨平台聊天客户端，应用会自动拼接 `v1/chat/completions`。
 
 | NextChat 配置项 | 填写内容 |
 | --- | --- |
@@ -905,7 +1004,9 @@ DEFAULT_MODEL=<MODEL_ID>
 
 公开部署时必须设置 `CODE`，否则任何拿到网址的人都能消耗账户余额。接口地址多写 `/v1` 会拼成 `/v1/v1/chat/completions`，出现该路径时删掉接口地址末尾的 `/v1`。
 
-### 11.4 LobeHub
+## LobeHub
+
+> 桌面客户端 · AI Agent 与模型工作台，使用内置 New API 服务商连接飞心。
 
 LobeHub 的新版本内置 `New API` 服务商，飞心兼容该接口：
 
@@ -919,7 +1020,25 @@ LobeHub 的新版本内置 `New API` 服务商，飞心兼容该接口：
 
 API 地址不要带 `/v1`，LobeHub 会按模型类型自动补充路径。填写后点击“获取模型列表”，再在“连通性检查”中选择一个飞心模型测试；默认的 `gpt-4o-mini` 可能不在账户模型列表中，直接检查会失败。普通聊天保持 Responses 规范关闭，只有模型明确支持 Responses 时再开启。模型需要识图时，在模型设置中勾选“支持视觉识别”后才能上传图片。
 
-### 11.5 Open WebUI
+## DeepChat
+
+> 桌面客户端 · 全功能 AI Agent 客户端，内置 New API 服务商。
+
+打开 DeepChat“设置 → 服务商设置”，在列表中找到内置的 `New API`（不要使用“添加自定义服务商”），点击“编辑连接”：
+
+| DeepChat 配置项 | 填写内容 |
+| --- | --- |
+| API URL | `https://api.flystarai.com` |
+| API Key | 飞心 API Key |
+| 模型 | 保存后点击“刷新模型”，按需启用 |
+
+New API 服务商会自动补 `/v1`，API URL 填 `https://api.flystarai.com` 即可，填 `https://api.flystarai.com/v1` 也可以。保存后点击“测试连接”，选择一个模型点击“开始测试”，提示“模型测试成功”即配置正确。再打开 New API 右侧的“启用”开关，点击“刷新模型”→“全部启用”，即可在对话中选择使用。
+
+如果一定要用“添加自定义服务商”，API 类型选 `OpenAI Completions`，API 地址必须填 `https://api.flystarai.com/v1`，不带 `/v1` 会请求失败。识图时，DeepChat 只把模型列表中名称旁带眼睛图标的模型当作看图模型；没有图标时点击该模型右侧齿轮打开“视觉能力”再保存。只为确实支持图片输入的模型打开“视觉能力”。
+
+## Open WebUI
+
+> 桌面客户端 · 开源自托管 AI 对话平台。
 
 管理员进入“管理员面板 → 设置 → 外部连接”，在“管理 OpenAI 接口连接”右侧点击 `+`：
 
@@ -942,41 +1061,28 @@ OPENAI_API_KEY=<飞心 API Key>
 
 这些变量是持久化配置，只在首次启动时写入数据库；已经运行的实例请直接在管理面板中修改。只有确认模型支持 Responses API 时才把接口类型切换为 Responses，URL 仍填写 `/v1`。
 
-## 12. 自动化与应用平台
+## AionUi
 
-工作流和自托管平台通常允许配置 OpenAI 兼容供应商。先验证普通 Chat Completions，再按模型能力开启 Responses、工具调用、视觉或知识库能力。
+> 桌面客户端 · 免费开源的桌面办公 Agent，支持多种 AI 代理。
 
-### 12.1 Dify
+打开 AionUi 设置页面，进入“模型”页，点击右上角“添加模型”：
 
-在“集成 → 模型供应商”中安装 `OpenAI-API-compatible` 插件，点击“添加模型”：
-
-| Dify 配置项 | 填写内容 |
+| AionUi 配置项 | 填写内容 |
 | --- | --- |
-| 模型名称 | 模型广场中的准确模型 ID |
-| 模型类型 | `LLM` |
+| 模型平台 | `自定义` |
+| API 请求地址 | `https://api.flystarai.com/v1`（必须带 `/v1`） |
+| 完整 URL | 关闭 |
 | API Key | 飞心 API Key |
-| API Base URL | `https://api.flystarai.com/v1` |
-| 对话类型 | 对话 |
-| API 类型 | `Chat Completions API (/chat/completions)` |
-| 上下文长度 | 按模型实际能力填写 |
-| 最大 token 上限 | 按模型实际输出上限填写 |
+| 模型名称 | 下拉选择，可一次选多个 |
+| 视觉输入、OpenAI 请求接口 | 保持“自动识别” |
 
-API Base URL 填到 `/v1`，不要追加 `/chat/completions`。能力开关按实际情况配置：函数调用、流式函数调用、视觉支持等只在模型支持时开启，纯文本模型不要勾选视觉。填写后点击“添加”，Dify 会在线验证凭据。先在聊天应用中用纯文本测试，再在飞心使用日志中核对请求。知识库的“高质量”索引需要单独的 Embedding 模型，聊天模型不能代替向量模型；如果当前令牌没有可用的向量模型，请选择“经济”索引或为知识库单独配置 Embedding 供应商。
+点击“确定”后，“自定义”平台下会列出刚添加的模型，开关为打开状态即可使用。回到聊天页面选择 Aion CLI 助手，再在右上角选择飞心模型开始对话；AionUi 目前只有 Aion CLI 使用这里添加的模型，Claude Code、Codex 等代理使用各自的内置配置。
 
-### 12.2 n8n
+选中 `claude-*` 模型时 AionUi 会自动切换为 Anthropic 协议，请手动改回 OpenAI，否则请求会变成 `https://api.flystarai.com/v1/v1/messages` 并返回 404。识图时选择支持图片输入的模型，把图片拖入或粘贴到输入框后提问。
 
-在 n8n 中新建 Workflow，连接 `Chat Trigger → AI Agent`，在 AI Agent 的 Chat Model 端口添加 `OpenAI Chat Model` 子节点。创建 OpenAI 凭据：
+## OpenClaw
 
-| n8n 凭据字段 | 填写内容 |
-| --- | --- |
-| API Key | 飞心 API Key |
-| Organization ID | 留空 |
-| Base URL | `https://api.flystarai.com/v1` |
-| Add Custom Header | 关闭 |
-
-n8n 的凭据测试会请求 `GET https://api.flystarai.com/v1/models`，测试失败时先检查 Base URL、API Key 和 `/v1/models` 是否可访问。回到 OpenAI Chat Model 节点，在 Model 中选择返回的模型，或切换到 ID 模式手动填写准确模型 ID。`Use Responses API` 默认开启，只有目标模型明确支持 `/v1/responses` 时才保留开启；否则关闭，让请求走 `/v1/chat/completions`。不要把 Base URL 写成完整聊天接口地址。保存 Workflow 后发送测试消息，并检查执行日志和飞心使用日志。n8n 的 OpenAI 应用节点包含图片、视频、文件等多种操作，凭据测试通过不代表这些操作都兼容，需按实际接口单独验证。
-
-### 12.3 OpenClaw
+> 桌面客户端 · 自托管 AI 助手平台，支持多渠道 AI 代理管理。
 
 OpenClaw 通过 `models.providers` 接入自定义模型网关。安装并启动 Gateway 后，把密钥写入 `~/.openclaw/.env`，不要只依赖终端中的 `export`，否则后台服务读不到变量：
 
@@ -1014,45 +1120,308 @@ FEIXIN_API_KEY=sk-你的飞心密钥
 ```
 
 `baseUrl` 必须带 `/v1`，`api` 使用 `openai-completions`，模型 ID 必须与飞心实际提供的名称一致。`agents.defaults.model.primary` 的格式必须是 `供应商/模型ID`。保存后执行 `openclaw gateway restart`，再用 `openclaw models list` 检查 `feixin/` 前缀的模型，或在 Control UI 中发起一次对话。若配置未生效，先确认密钥写入的是 Gateway 能读取的 `.env`，再检查 `models.providers` 与模型引用是否对应。
+## Dify
 
-## 13. 错误排查与重试
+> 自动化平台 · 可视化 AI 应用开发平台。
 
-先读取 HTTP 状态码及返回的错误正文。OpenAI 兼容接口通常返回 `error.message`，其他原生协议的错误结构可能不同。
+在“集成 → 模型供应商”中安装 `OpenAI-API-compatible` 插件，点击“添加模型”：
 
-| 现象 | 优先检查 |
+| Dify 配置项 | 填写内容 |
 | --- | --- |
-| `401` | 是否使用平台模型令牌、令牌是否完整且有效、鉴权头是否正确 |
-| `403` | 账号与令牌权限、模型限制、分组限制及 IP 白名单 |
-| `400` | 请求体、模型参数、图片文件字段、尺寸和上下文限制 |
-| `404` | API 根地址、重复 `/v1`、接口路径以及任务 ID |
-| 模型不存在或无可用渠道 | 模型 ID 拼写、所选分组、令牌限制、平台模型当前可用性 |
-| 额度不足 | 账号余额和令牌自身的剩余额度 |
-| `429` | 账号或模型速率限制、并发限制、上游限流 |
-| `5xx` 或超时 | 平台/上游状态、客户端等待时间，以及是否已产生任务 |
-| 图片响应中没有 `url` | 是否返回了 `data[].b64_json` |
-| 图片添加 `async: true` 后仍在等待 | Images API 没有统一异步开关；支持任务模式的模型应按 6.5 或 6.6 提交 |
-| 异步图片查询返回 `404` | 是否把 Responses 的 `id` 和 `metadata.task_id` 混用，或用了其他账号无权访问的任务 ID |
-| SSE 收到 HTTP 200 后失败 | 后续事件中是否出现错误，是否收到了正常结束事件 |
-| 视频提交成功但没有结果 | 是否仍在排队/生成，是否已经查询终态和结果文件 |
+| 模型名称 | 模型广场中的准确模型 ID |
+| 模型类型 | `LLM` |
+| API Key | 飞心 API Key |
+| API Base URL | `https://api.flystarai.com/v1` |
+| 对话类型 | 对话 |
+| API 类型 | `Chat Completions API (/chat/completions)` |
+| 上下文长度 | 按模型实际能力填写 |
+| 最大 token 上限 | 按模型实际输出上限填写 |
 
-对限流和短暂故障使用有限次数的指数退避，并在响应提供 `Retry-After` 时遵循它。文本生成、图片生成和任务提交可能已经开始执行；超时后先检查记录，已有任务 ID 时优先查询任务，不要无条件重新提交。除非平台明确提供保证，不要假定接口支持幂等提交。
+API Base URL 填到 `/v1`，不要追加 `/chat/completions`。能力开关按实际情况配置：函数调用、流式函数调用、视觉支持等只在模型支持时开启，纯文本模型不要勾选视觉。填写后点击“添加”，Dify 会在线验证凭据。先在聊天应用中用纯文本测试，再在飞心使用日志中核对请求。知识库的“高质量”索引需要单独的 Embedding 模型，聊天模型不能代替向量模型；如果当前令牌没有可用的向量模型，请选择“经济”索引或为知识库单独配置 Embedding 供应商。
 
-提交排障信息时附上请求时间、模型 ID、接口路径、HTTP 状态、错误正文、平台返回的请求 ID（若有）和任务 ID。不要附上完整 API Key。
+## n8n
 
-## 14. 当前接入边界
+> 自动化平台 · AI 自动化工作流平台。
 
-平台提供多种兼容协议，但不是任意厂商 SDK 全部接口的替代品。当前实现中，`/v1/files`、`/v1/images/variations`、旧版 fine-tunes 路由以及模型 token-count 专用接口未提供完整实现；不要把它们作为本文示例的前置依赖。
+在 n8n 中新建 Workflow，连接 `Chat Trigger → AI Agent`，在 AI Agent 的 Chat Model 端口添加 `OpenAI Chat Model` 子节点。创建 OpenAI 凭据：
 
-图片编辑直接上传文件即可，不需要先调用 `/v1/files`。某个模型需要厂商专有参数或专用接口时，以平台为该模型提供的单独说明为准。
+| n8n 凭据字段 | 填写内容 |
+| --- | --- |
+| API Key | 飞心 API Key |
+| Organization ID | 留空 |
+| Base URL | `https://api.flystarai.com/v1` |
+| Add Custom Header | 关闭 |
 
----
+n8n 的凭据测试会请求 `GET https://api.flystarai.com/v1/models`，测试失败时先检查 Base URL、API Key 和 `/v1/models` 是否可访问。回到 OpenAI Chat Model 节点，在 Model 中选择返回的模型，或切换到 ID 模式手动填写准确模型 ID。`Use Responses API` 默认开启，只有目标模型明确支持 `/v1/responses` 时才保留开启；否则关闭，让请求走 `/v1/chat/completions`。不要把 Base URL 写成完整聊天接口地址。保存 Workflow 后发送测试消息，并检查执行日志和飞心使用日志。n8n 的 OpenAI 应用节点包含图片、视频、文件等多种操作，凭据测试通过不代表这些操作都兼容，需按实际接口单独验证。
 
-文档核对日期：2026-11-30。本文按当前 new-api 项目路由和协议实现编写，未代替实际部署环境的逐模型连通性验证。
+## RAGFlow
 
-参考资料：
+> 知识库与检索 · 开源 RAG 与 Agent 平台，通过 OpenAI-API-Compatible 供应商接入聊天模型。
 
-- [OpenAI Images API 指南](https://developers.openai.com/api/docs/guides/image-generation)
-- [OpenAI GPT Image 2 模型说明](https://developers.openai.com/api/docs/models/gpt-image-2)
-- 项目路由：`router/relay-router.go`、`router/task-plugin-protocol-router.go`、`router/task-router.go`
-- 项目任务协议：`docs/plugin-api/v1.md`
-- 图片任务实现：`controller/plugin_protocol_image.go`、`controller/plugin_protocol.go`、`plugins/tasks/alibaba/plugin.js`
+RAGFlow v0.27.x 稳定版和 v1.0 都提供 `OpenAI-API-Compatible` 供应商；v0.26–v0.27.x 也可以选择 `New API`，字段填写方式相同。RAGFlow 把聊天、Embedding、Rerank、视觉和语音模型分开管理。
+
+1. 点击右上角头像进入用户设置，打开左侧“模型提供商”。
+2. 在“可选模型”中搜索并选择 `OpenAI-API-Compatible`。
+3. 在所选供应商下点击“添加实例”，填写：
+
+| RAGFlow 字段 | 填写内容 |
+| --- | --- |
+| 实例名称 | `飞心` 或便于识别的名称 |
+| API Key | 飞心 API Key |
+| 基础 URL | `https://api.flystarai.com/v1` |
+
+基础 URL 填到 `/v1`，不要追加 `/models`、`/chat/completions` 或 `/embeddings`，RAGFlow 会按模型类型自行调用对应路径。点击“模型列表”从 `/v1/models` 获取模型，在列表中找到目标模型点击右侧加号添加；添加后模型右侧出现对勾即表示验证通过。列表中没有目标模型时，点击“模型列表”右侧的 `+` 手动添加，模型名称必须填写飞心返回的精确模型 ID，模型类型按真实用途选择。
+
+进入“设置默认模型”：LLM 选择已添加的飞心聊天模型；Embedding 选择 RAGFlow 内置 TEI 提供的向量模型（如 `BAAI/bge-small-en-v1.5`）或其他服务商的向量模型。飞心当前没有 Embedding 模型，知识库必须另行配置 Embedding，聊天模型不能代替向量模型。启用内置 TEI 可在 RAGFlow 的 `docker/.env` 中取消注释 `COMPOSE_PROFILES=${COMPOSE_PROFILES},tei-cpu`（有 GPU 用 `tei-gpu`），默认模型需要约 25GB 内存，可设置 `TEI_MODEL=BAAI/bge-small-en-v1.5` 使用约 1.2GB 的小模型。更换 Embedding 模型后，已有知识库通常需要重新解析或重建索引，避免向量维度不一致。
+
+新建一个简单 Chat 或 Agent，选择飞心 LLM 发送纯文本测试，再在飞心使用日志中核对调用记录。验证识图时，在聊天设置中把模型切换为支持图片输入的模型，上传图片并提问即可。
+
+## AnythingLLM
+
+> 知识库与检索 · 本地知识库与 AI Agent。
+
+在 AnythingLLM 中应选择 `Generic OpenAI`，不要选择只允许连接 OpenAI 官方地址的普通 OpenAI 选项。点击左下角扳手图标进入设置，打开 AI 提供商中的 LLM 设置：
+
+| AnythingLLM 字段 | 填写内容 |
+| --- | --- |
+| LLM 提供商 | `Generic OpenAI` |
+| Base URL | `https://api.flystarai.com/v1` |
+| API Key | 飞心 API Key |
+| Selected Model | 飞心返回的准确模型 ID |
+| Model context window | 按当前模型实际上下文设置，必填 |
+| Max Tokens | 按当前模型允许的输出上限设置 |
+
+`Model context window` 必须填写，留空时无法保存。`Max Tokens` 默认值通常为 1024，会限制单次回答长度，应按模型支持范围调整但不要超过最大输出。点击右上角保存，返回工作区选择该模型并发送测试消息，再在飞心使用日志中核对。
+
+如果 Base URL 能正常返回模型列表，`Selected Model` 显示下拉列表；获取失败时会提供自由输入框，此时必须复制完整模型 ID，大小写和符号保持一致。知识库功能请在 `Settings → AI Providers → Embedder` 中保持默认的 AnythingLLM Embedder，不要把 Embedder 也改为 Generic OpenAI 指向飞心。
+
+## Flowise
+
+> 知识库与检索 · 可视化 LLM 工作流平台。
+
+Flowise 的预设列表不一定包含飞心的模型，应使用 `OpenAI Custom Model`（Flowise 3.0.x 及更早版本名为 `ChatOpenAI Custom`）。新建 Chatflow，点击画布左上角的 `+` 打开节点列表（LangChain → Chat Models），找到 `OpenAI Custom Model` 拖到画布：
+
+| Flowise 字段 | 填写内容 |
+| --- | --- |
+| Model Name | 飞心返回的精确模型 ID |
+| Connect Credential → OpenAI Api Key | 飞心 API Key |
+| Additional Parameters → Base Path | `https://api.flystarai.com/v1` |
+| Base Options | 保持为空 |
+
+`Base Path` 只填到 `/v1`，不要填写 `https://api.flystarai.com/v1/chat/completions`，Flowise 会根据节点操作自行拼接请求路径。`Base Options` 会作为 JSON 默认请求头传给 OpenAI SDK，正常使用 Bearer API Key 时保持为空即可。
+
+添加 `Conversation Chain` 节点和一个 `Memory` 节点（如 Buffer Memory），把 `OpenAI Custom Model` 的输出连接到 Conversation Chain 的 Chat Model 输入，把 Memory 连接到 Memory 输入，保存 Chatflow。点击右上角聊天按钮发送纯文本消息，确认返回正常并在飞心使用日志中找到对应调用。建议先用最小流程验证普通对话，再加入 Retriever、Tools 或 Agent 节点，便于区分是模型接入问题还是工作流编排问题。
+
+## LibreChat
+
+> 知识库与检索 · 可自托管的多模型对话平台，通过 `librechat.yaml` 配置。
+
+LibreChat 的自定义服务商通过项目根目录的 `.env` 和 `librechat.yaml` 配置，Docker 部署还必须把 YAML 挂载到 API 容器。
+
+在 `.env` 中保存密钥，变量名不能以数字开头：
+
+```bash
+FEIXIN_API_KEY=<你的飞心 API Key>
+```
+
+在 `librechat.yaml` 中定义 endpoint：
+
+```yaml
+version: 1.3.17
+cache: true
+endpoints:
+  custom:
+    - name: "飞心"
+      apiKey: "${FEIXIN_API_KEY}"
+      baseURL: "https://api.flystarai.com/v1"
+      models:
+        default:
+          - "<MODEL_ID>"
+        fetch: true
+      titleConvo: true
+      titleModel: "current_model"
+      modelDisplayLabel: "飞心"
+```
+
+`baseURL` 填到 `/v1`，LibreChat 会自动追加 `/chat/completions`。`models.default` 至少填写一个准确模型 ID；`models.fetch` 控制是否从服务端获取模型列表，列表加载慢或失败时改为 `false`。不要把真实密钥直接写入 `librechat.yaml`，也不要把 `.env` 提交到公开仓库。
+
+不要在这个 endpoint 上添加 `provider: anthropic`：即使通过飞心使用 Claude 模型，这里仍是 OpenAI 兼容接口，添加后会改变请求协议。如需原生 Messages 协议，请另建一个 endpoint，设置 `provider: anthropic`，`baseURL` 填 `https://api.flystarai.com`（不带 `/v1`），并将 `models.fetch` 设为 `false`、手动列出 Claude 模型。
+
+Docker 用户确认 `docker-compose.override.yml` 的 `api` 服务包含 YAML 挂载：
+
+```yaml
+services:
+  api:
+    volumes:
+      - type: bind
+        source: ./librechat.yaml
+        target: /app/librechat.yaml
+```
+
+已有其他挂载项时合并这段配置，不要覆盖原内容。修改后执行 `docker compose down && docker compose up -d`；非 Docker 部署重启后端进程。打开 LibreChat，点击左上角模型选择器，在“飞心”下选择模型并发送测试消息。多用户部署不希望管理员统一保存密钥时，把 `apiKey` 改为 `user_provided`，用户可在模型选择器的齿轮图标中填写自己的飞心 API Key。
+
+## Memoh
+
+> 知识库与检索 · 容器化 AI 智能体平台，支持长期记忆与多渠道接入。
+
+Memoh 支持接入任何 OpenAI 兼容的模型提供商。登录 Memoh 后，打开“设置 → 服务商”，添加服务商时在模板中选择 `New API`（客户端类型为 OpenAI Completions）：
+
+| Memoh 字段 | 填写内容 |
+| --- | --- |
+| 名称 | `飞心` |
+| 接口地址 | `https://api.flystarai.com/v1`（必须带 `/v1`） |
+| API 密钥 | 飞心 API Key |
+
+点击“保存修改”，可点“测试连接”测试连通性，并确认顶部的启用开关已打开。点击 `Import Models` 勾选需要的模型；批量导入的模型默认是禁用状态，请在模型列表中打开对应模型的启用开关，否则机器人设置里会显示 `No models available`。
+
+在“交互方式”设置中，将“默认对话模型”选择为刚启用的飞心模型。下拉列表中没有模型时，说明导入的模型尚未启用，请先在服务商的模型列表中打开开关。Memoh 当前版本不会把聊天中上传的图片交给模型，模型只能看到附件的文件路径，需要识图时请改用其他客户端。
+## Jupyter
+
+> 数据分析 · 在 JupyterLab 或 Jupyter Notebook 中通过 Python SDK 调用飞心。
+
+需要 Python 3.10 或更高版本。安装 JupyterLab 和最新版 OpenAI Python SDK：
+
+```bash
+python -m pip install --upgrade jupyterlab openai
+jupyter lab
+```
+
+经典 Notebook 使用 `python -m pip install --upgrade notebook openai` 后运行 `jupyter notebook`。打开 Notebook 后运行 `import sys; print(sys.executable)` 可确认当前内核使用的 Python 路径。
+
+在系统终端（Windows 为 PowerShell）或 JupyterLab 的 Terminal 中设置环境变量，不要在 Notebook 单元格里执行启动脚本。Windows PowerShell：
+
+```powershell
+$env:OPENAI_BASE_URL = 'https://api.flystarai.com/v1'
+$env:OPENAI_API_KEY = 'sk-你的飞心密钥'
+```
+
+macOS / Linux：
+
+```bash
+export OPENAI_BASE_URL='https://api.flystarai.com/v1'
+export OPENAI_API_KEY='sk-你的飞心密钥'
+```
+
+`OPENAI_BASE_URL` 必须带 `/v1`，SDK 会在后面追加 `/responses` 或 `/chat/completions`。要长期生效可写入 IPython 启动文件 `~/.ipython/profile_default/startup/`（Windows 为 `%USERPROFILE%\.ipython\profile_default\startup\`），但不要把含密钥的文件上传到 Git、网盘或发送给他人，也不要在 Notebook 输出中打印完整密钥。
+
+设置后重启 Jupyter 内核（Kernel → Restart Kernel），新建一个 Python 单元格验证：
+
+```python
+import os
+print("API 地址:", os.getenv("OPENAI_BASE_URL"))
+print("API Key:", "已配置" if os.getenv("OPENAI_API_KEY") else "未配置")
+```
+
+第一次调用，使用 Responses API：
+
+```python
+from openai import OpenAI
+
+client = OpenAI()
+response = client.responses.create(
+    model="<MODEL_ID>",
+    input="用三点说明为什么 Jupyter 适合数据分析。",
+)
+print(response.output_text)
+```
+
+需要兼容传统消息格式时改用 Chat Completions：
+
+```python
+from openai import OpenAI
+
+client = OpenAI()
+response = client.chat.completions.create(
+    model="<MODEL_ID>",
+    messages=[
+        {"role": "system", "content": "你是一名数据分析助手。"},
+        {"role": "user", "content": "给出一份 CSV 数据清洗检查清单。"},
+    ],
+)
+print(response.choices[0].message.content)
+```
+
+流式输出适合较长回答：
+
+```python
+from openai import OpenAI
+
+client = OpenAI()
+stream = client.responses.create(
+    model="<MODEL_ID>",
+    input="解释一下什么是向量检索。",
+    stream=True,
+)
+for event in stream:
+    if event.type == "response.output_text.delta":
+        print(event.delta, end="", flush=True)
+print()
+```
+
+模型是否支持 Responses 取决于具体模型；不支持时改用 Chat Completions。Notebook 中重复运行同一个计费单元格会创建新的请求，调试时注意减少无效调用。
+
+## AstrBot
+
+> 聊天机器人 · 开源一站式 Agent 聊天机器人平台，可接入 QQ、飞书、钉钉、企业微信等。
+
+打开 AstrBot 管理面板，进入“模型提供商”页面，保持在“对话”分类下，点击“提供商源”旁的“新增”按钮，在“新建模型提供商”列表中选择 `OpenAI Compatible`：
+
+| AstrBot 字段 | 填写内容 |
+| --- | --- |
+| ID | `feixin`（可自定义） |
+| API Key | 飞心 API Key |
+| API Base URL | `https://api.flystarai.com/v1`（必须以 `/v1` 结尾） |
+
+AstrBot 同时兼容 OpenAI Chat Completions 和 Responses 接口。推荐选择 `OpenAI Compatible`（Chat Completions），可使用飞心上全部对话模型；`OpenAI Responses` 仅适用于支持 Responses 的模型，Gemini 系列模型不支持 Responses，请勿在该类型下使用。
+
+填写完成后点击右上角“保存配置”，再在下方“模型”区域点击“获取模型列表”，在“可用模型”列表中找到要使用的模型点击右侧 `+` 添加；列表未加载时可点击“自定义模型”手动输入模型 ID。添加后的模型会出现在“已配置的模型”中，可点击模型右侧的测试图标确认可用。
+
+进入“配置文件”页面，选择正在使用的配置文件，在“AI → AstrBot 内置 AI → 模型”中，将“对话模型”选择为刚添加的飞心模型（显示为 `feixin/<MODEL_ID>` 这类“提供商源 ID/模型 ID”形式），然后保存。对话模型使用支持图片输入的模型时，可以直接在对话中发送图片让模型识别。
+
+## LangBot
+
+> 聊天机器人 · 开源即时通信机器人开发平台，支持飞书、钉钉、QQ、企业微信、Telegram 等。
+
+在 LangBot 左下角点击“模型配置”，点击“添加供应商”：
+
+| LangBot 字段 | 填写内容 |
+| --- | --- |
+| 供应商名称 | `飞心` |
+| 供应商类型 | “中转平台”分组中的 `New API`（也可选择 `OpenAI`） |
+| 请求 URL | `https://api.flystarai.com/v1`（末尾必须带 `/v1`） |
+| API Key | 飞心 API Key |
+
+选择 `New API` 后请求 URL 会自动填入 `http://localhost:3000/v1`，必须替换为上面的地址。点击“保存”后，在飞心供应商卡片上点击“添加模型”，在“对话”页填写模型名称；需要识图时必须为视觉模型勾选“视觉能力”，需要工具调用时勾选“函数调用”。也可以点击卡片上的扫描图标，选择“扫描模型”，勾选需要的模型后点击“添加所选模型”。
+
+在左侧“处理器”中打开要使用的处理器，切换到“AI 能力”页，将“运行器”设为“本地 Agent”，在“本地 Agent → 模型”中选择刚添加的飞心模型，然后保存。可在处理器页面的“对话调试”中测试，或与绑定到该处理器的机器人对话。
+
+飞心目前未提供 Embedding 模型，知识库的向量化需要使用其他嵌入模型，对话部分仍可使用飞心模型。
+
+## LunaTranslator
+
+> 翻译工具 · 开源 GalGame 翻译器，通过 OpenAI 兼容接口接入。
+
+飞心的 API 接口地址填写 `https://api.flystarai.com`（不带 `/v1`），LunaTranslator 会自动补全 `/v1` 和具体请求路径。
+
+1. 在飞心控制台“令牌”页面创建或选择一个密钥，复制 API Key。
+2. 在 LunaTranslator 中打开“设置 → 翻译设置 → 大模型”，点击 `+` 添加接口。
+3. 选择复制“大模型通用接口”模板，将新接口命名为“飞心”，点击确定。
+4. 点击新增接口右侧的齿轮打开设置：API 接口地址填 `https://api.flystarai.com`；粘贴 API Key；点击 `model` 下拉框旁的刷新按钮获取飞心模型列表，选择或输入模型名称；点击确定保存。
+5. 打开该接口旁边的开关启用接口。
+
+翻译窗口会显示飞心返回的译文，文字颜色与接口旁的色块一致。
+
+## FluentRead
+
+> 翻译工具 · 开源的浏览器翻译插件。
+
+点击浏览器工具栏中的 FluentRead 图标，在弹窗中点击“设置”打开完整设置页，进入左侧的“翻译服务”。点击服务列表上方的 `+ 自定义服务`，在“添加 OpenAI 兼容服务”窗口中填写：
+
+| FluentRead 字段 | 填写内容 |
+| --- | --- |
+| 服务名称 | `飞心`（任意便于识别的名称） |
+| 接口地址 | `https://api.flystarai.com`（填 `https://api.flystarai.com/v1` 也可以） |
+| API Key | 飞心 API Key（`sk-` 开头） |
+| 首个模型 | 飞心模型 ID，如 `<MODEL_ID>` |
+
+点击“保存服务”。在服务详情页确认模型、接口地址和 API Key，API Key 下方显示“检查通过”即表示连接正常。回到“通用设置”，在“默认网页翻译服务”中选择刚添加的服务即可开始使用。
