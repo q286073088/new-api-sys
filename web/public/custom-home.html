@@ -2354,7 +2354,7 @@ print(res.content)</code></pre>
             </div>
             <div class="select-wrapper" style="margin-top: 10px; display: none;">
               <select class="calc-select" id="calcModelSelect">
-                <option value="deepseek-v4.1-flash" data-cache="0.99" data-discount="0.3" data-label="3折特惠" data-hit="0.03" data-miss="0.30" data-out="1.20" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
+                <option value="deepseek-v4.1-flash" data-cache="0.99" data-discount="0.3" data-label="3折特惠" data-hit="0.006" data-miss="0.30" data-out="1.20" data-origmiss="1.00" data-origout="4.00" selected>deepseek-v4.1-flash</option>
                 <option value="gpt-6.2-sol" data-cache="0.90" data-discount="0.3" data-label="3折特惠" data-hit="0.03" data-miss="0.60" data-out="2.40" data-origmiss="2.00" data-origout="8.00">gpt-6.2-sol</option>
                 <option value="claude-opus-5-5" data-cache="0.90" data-discount="0.4" data-label="4折特惠" data-hit="0.08" data-miss="1.60" data-out="6.00" data-origmiss="4.00" data-origout="15.00">claude-opus-5-5</option>
                 <option value="gpt-6.2-astra" data-cache="0.90" data-discount="0.3" data-label="3折特惠" data-hit="0.30" data-miss="3.00" data-out="9.00" data-origmiss="10.00" data-origout="30.00">gpt-6.2-astra</option>
@@ -2398,15 +2398,15 @@ print(res.content)</code></pre>
         </div>
 
         <div class="calc-results-col">
-          <!-- 1. deepseek-v4.1-flash（99%缓存，3折，按输入1输出4计算） -->
+          <!-- 1. deepseek-v4.1-flash（99%缓存，3折，按输入1/输出4/缓存0.02计算） -->
           <div class="result-card result-detail-view" id="view_ds">
             <div class="result-card-header">
               <span class="result-badge">实测预估总开销</span>
-              <span class="save-tag">平台专属 3折 · 叠加 99% 缓存立省 93%</span>
+              <span class="save-tag">平台专属 3折 · 叠加 99% 缓存立省 95%</span>
             </div>
             <div class="result-price-row">
               <span class="currency">¥</span>
-              <span class="price-val">7.94</span>
+              <span class="price-val">5.66</span>
               <span class="price-sub">折后实付 / 1亿Tokens</span>
             </div>
             <div class="result-breakdown">
@@ -2416,7 +2416,7 @@ print(res.content)</code></pre>
               </div>
               <div class="breakdown-row">
                 <span>缓存命中输入 (95.04% 命中):</span>
-                <span>¥2.85 (95.04M Tokens)</span>
+                <span>¥0.57 (95.04M Tokens)</span>
               </div>
               <div class="breakdown-row">
                 <span>首次未缓存输入 (0.96% 首次未命中):</span>
