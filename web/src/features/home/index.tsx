@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { CustomerServiceDialog } from '@/components/customer-service-dialog'
 import { RichContent } from '@/components/rich-content'
 import { useTheme } from '@/context/theme-provider'
 import { useSystemConfig } from '@/hooks/use-system-config'
@@ -24,6 +25,7 @@ import './flystar-home.css'
 export function Home() {
   const { i18n, t } = useTranslation()
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const [supportDialogOpen, setSupportDialogOpen] = useState(false)
   const { resolvedTheme } = useTheme()
   const { systemName } = useSystemConfig()
   const { content, isLoaded, isUrl } = useHomePageContent()
@@ -79,6 +81,23 @@ export function Home() {
     }
   }, [isUrl, syncIframePreferences])
 
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (
+        event.source === iframeRef.current?.contentWindow &&
+        event.data &&
+        typeof event.data === 'object' &&
+        (event.data as { type?: string }).type === 'open-customer-service'
+      ) {
+        setSupportDialogOpen(true)
+      }
+    }
+    window.addEventListener('message', handleMessage)
+    return () => {
+      window.removeEventListener('message', handleMessage)
+    }
+  }, [])
+
   if (!isLoaded) {
     return (
       <div className='flystar-home-root flex min-h-screen items-center justify-center bg-[var(--fs-bg)] text-sm text-[var(--fs-text-muted)]'>
@@ -99,6 +118,11 @@ export function Home() {
             title={t('Custom Home Page')}
             sandbox='allow-forms allow-popups allow-popups-to-escape-sandbox allow-scripts allow-top-navigation-by-user-activation'
             onLoad={syncIframePreferences}
+          />
+          <CustomerServiceDialog
+            open={supportDialogOpen}
+            onOpenChange={setSupportDialogOpen}
+            hideTrigger
           />
         </div>
       )

@@ -3515,6 +3515,12 @@ details.faq-item[open] .faq-answer {
     }
 
     function openSupportModal() {
+      if (window.self !== window.top && window.parent) {
+        try {
+          window.parent.postMessage({ type: 'open-customer-service' }, '*');
+          return;
+        } catch (e) {}
+      }
       renderSupportContent();
       if (supportModal) supportModal.classList.add('is-open');
     }
@@ -3560,20 +3566,22 @@ details.faq-item[open] .faq-answer {
     }
 
     try {
-      fetch('/api/status')
-        .then(function(r) { return r.json(); })
-        .then(function(res) {
-          var data = res && res.data;
-          if (!data) return;
-          if (typeof data.customer_service_qq === 'string') {
-            supportAccountText = data.customer_service_qq.trim();
-          }
-          if (typeof data.customer_service_qr_code === 'string') {
-            supportQrUrl = data.customer_service_qr_code.trim();
-          }
-          renderSupportContent();
-        })
-        .catch(function() {});
+      if (window.location.origin && window.location.origin !== 'null') {
+        fetch('/api/status')
+          .then(function(r) { return r.json(); })
+          .then(function(res) {
+            var data = res && res.data;
+            if (!data) return;
+            if (typeof data.customer_service_qq === 'string') {
+              supportAccountText = data.customer_service_qq.trim();
+            }
+            if (typeof data.customer_service_qr_code === 'string') {
+              supportQrUrl = data.customer_service_qr_code.trim();
+            }
+            renderSupportContent();
+          })
+          .catch(function() {});
+      }
     } catch (e) {}
 
     // 9. 站内链接穿透 iframe 跳到顶层窗口

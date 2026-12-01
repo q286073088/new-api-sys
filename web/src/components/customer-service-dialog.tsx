@@ -2,9 +2,9 @@
 Copyright (C) 2023-2026 QuantumNous
 
 This program is free software: you can redistribute it and/or modify
-it under the terms of the GNU Affero General Public License as published by
-the Free Software Foundation, either version 3 of the License, or
-(at your option) any later version.
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
 */
 import { MessageCircle, QrCode } from 'lucide-react'
 import { useState } from 'react'
@@ -16,13 +16,22 @@ import { Button } from '@/components/ui/button'
 import { useStatus } from '@/hooks/use-status'
 import { hasChosenInterfaceLanguage } from '@/i18n/languages'
 
-export function CustomerServiceDialog() {
+type CustomerServiceDialogProps = {
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  hideTrigger?: boolean
+}
+
+export function CustomerServiceDialog(props: CustomerServiceDialogProps = {}) {
   const { t, i18n } = useTranslation()
   const { status } = useStatus()
   // Simplified Chinese is only the default for the support flow; a language the
   // user picked (switcher or account setting) takes precedence.
   const translate = hasChosenInterfaceLanguage() ? t : i18n.getFixedT('zhCN')
-  const [open, setOpen] = useState(false)
+  const [internalOpen, setInternalOpen] = useState(false)
+  const isControlled = props.open !== undefined
+  const open = isControlled ? Boolean(props.open) : internalOpen
+  const setOpen = props.onOpenChange ?? setInternalOpen
   const account = String(status?.customer_service_qq ?? '').trim()
   const qrCode = String(status?.customer_service_qr_code ?? '').trim()
 
@@ -30,17 +39,19 @@ export function CustomerServiceDialog() {
 
   return (
     <>
-      <Button
-        type='button'
-        variant='ghost'
-        size='sm'
-        className='gap-1.5'
-        onClick={() => setOpen(true)}
-        aria-label={translate('Contact support')}
-      >
-        <MessageCircle className='size-4' />
-        <span className='hidden sm:inline'>{translate('Contact support')}</span>
-      </Button>
+      {!props.hideTrigger && (
+        <Button
+          type='button'
+          variant='ghost'
+          size='sm'
+          className='gap-1.5'
+          onClick={() => setOpen(true)}
+          aria-label={translate('Contact support')}
+        >
+          <MessageCircle className='size-4' />
+          <span className='hidden sm:inline'>{translate('Contact support')}</span>
+        </Button>
+      )}
       <Dialog
         open={open}
         onOpenChange={setOpen}
