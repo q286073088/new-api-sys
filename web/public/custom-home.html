@@ -1801,8 +1801,211 @@ details.faq-item[open] .faq-answer {
   border-color: var(--border-strong);
 }
 
+/* ================== 企业合作与推广返佣 ================== */
+.biz-process-grid {
+  margin-top: 24px;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 12px;
+}
+
+.biz-step-box {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.2s ease;
+}
+
+.biz-step-box:hover {
+  border-color: var(--border-highlight);
+}
+
+.biz-step-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--brand-orange);
+}
+
+.biz-step-title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.biz-step-desc {
+  font-size: 0.76rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.biz-actions-bar {
+  margin-top: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 22px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+}
+
+.biz-actions-note {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.biz-actions-note strong {
+  color: var(--text-main);
+}
+
+.biz-actions-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.referral-split-card {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.referral-dark-panel {
+  background-color: #141413;
+  color: #f5f3ee;
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.referral-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  border: 1px solid rgba(217, 119, 87, 0.35);
+  background-color: rgba(217, 119, 87, 0.12);
+  color: #f2c4b3;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.referral-rates-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+}
+
+.referral-rate-box {
+  background-color: #1c1b19;
+  border: 1px solid #2e2c28;
+  border-radius: 10px;
+  padding: 18px;
+}
+
+.referral-rate-val {
+  font-size: 2rem;
+  font-weight: 800;
+  color: #d97757;
+  line-height: 1.1;
+}
+
+.referral-rate-label {
+  margin-top: 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #faf9f5;
+}
+
+.referral-rate-sub {
+  margin-top: 4px;
+  font-size: 0.75rem;
+  color: #a8a59e;
+  line-height: 1.45;
+}
+
+.referral-dark-foot {
+  font-size: 0.78rem;
+  color: #a8a59e;
+  border-top: 1px solid #2e2c28;
+  padding-top: 14px;
+}
+
+.referral-light-panel {
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.referral-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.referral-step-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.referral-step-idx {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background-color: var(--brand-orange-subtle);
+  color: var(--brand-orange);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.referral-step-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.referral-step-desc {
+  margin-top: 3px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
 /* ================== 响应式适配媒体查询 ================== */
 @media (max-width: 1080px) {
+  .biz-process-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .referral-split-card {
+    grid-template-columns: 1fr;
+  }
+  .referral-dark-panel {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+  }
   .stats-box-grid {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -1889,6 +2092,7 @@ details.faq-item[open] .faq-answer {
         <label for="anchor-quickstart" class="nav-link">快速接入</label>
         <label for="anchor-pricing-calculator" class="nav-link">费用测算</label>
         <label for="anchor-features" class="nav-link">平台优势</label>
+        <label for="anchor-business" class="nav-link">商业合作</label>
         <label for="anchor-faq" class="nav-link">常见问题</label>
       </nav>
 
@@ -1931,6 +2135,7 @@ details.faq-item[open] .faq-answer {
       <label for="anchor-quickstart" class="mobile-nav-link">快速接入</label>
       <label for="anchor-pricing-calculator" class="mobile-nav-link">费用测算</label>
       <label for="anchor-features" class="mobile-nav-link">平台优势</label>
+      <label for="anchor-business" class="mobile-nav-link">商业合作</label>
       <label for="anchor-faq" class="mobile-nav-link">常见问题</label>
       <div class="mobile-auth-actions">
         <a href="/console" class="btn btn-primary btn-block" target="_top">进入系统控制台</a>
@@ -2634,6 +2839,203 @@ print(res.content)</code></pre>
       </div>
     </section>
 
+    <!-- 企业合作方案 -->
+    <section class="section-container" id="enterprise">
+      <input type="text" id="anchor-business" class="scroll-anchor" readonly tabindex="-1" aria-hidden="true">
+      <div class="section-header anim-fade-up">
+        <div class="section-title-wrap">
+          <span class="section-tag">企业合作 · ENTERPRISE</span>
+          <h2 class="section-title">可签合同 · 对公结算 · 多 Key 成本管控</h2>
+        </div>
+        <p class="section-desc">
+          面向企业研发团队与规模化生产业务，提供专属并发配额、对公打款、自助开票与《企业服务协议》签约支持。
+        </p>
+      </div>
+
+      <div class="features-box-grid">
+        <div class="feature-card anim-fade-up delay-1">
+          <div class="card-icon-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
+            </svg>
+          </div>
+          <h3 class="card-title">专属分组与速率扩容</h3>
+          <p class="card-desc">
+            支持按业务需求申请提高 RPM / TPM 速率上限，开通企业专属隔离通道与定制化 SLA 服务保障。
+          </p>
+          <div class="card-footer-metric">
+            <span class="metric-val">高并发</span>
+            <span class="metric-label">独立资源池</span>
+          </div>
+        </div>
+
+        <div class="feature-card anim-fade-up delay-2">
+          <div class="card-icon-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
+            </svg>
+          </div>
+          <h3 class="card-title">多 Key 部门级成本治理</h3>
+          <p class="card-desc">
+            按部门、项目或成员创建独立 API Key，精细配置额度上限、模型白名单、IP 限制与到期时间。
+          </p>
+          <div class="card-footer-metric">
+            <span class="metric-val">可控</span>
+            <span class="metric-label">按 Key 审计对账</span>
+          </div>
+        </div>
+
+        <div class="feature-card anim-fade-up delay-3">
+          <div class="card-icon-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="5" width="20" height="14" rx="2"/>
+              <line x1="2" y1="10" x2="22" y2="10"/>
+            </svg>
+          </div>
+          <h3 class="card-title">对公结算与自助开票</h3>
+          <p class="card-desc">
+            除在线实时充值外，支持企业对公转账核销入账；控制台内直接提交开票申请，财务合规无忧。
+          </p>
+          <div class="card-footer-metric">
+            <span class="metric-val">合规</span>
+            <span class="metric-label">支持电子/专票</span>
+          </div>
+        </div>
+
+        <div class="feature-card anim-fade-up delay-4">
+          <div class="card-icon-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <polyline points="14 2 14 8 20 8"/>
+              <path d="M9 15l2 2 4-4"/>
+            </svg>
+          </div>
+          <h3 class="card-title">签约保障与私有化对接</h3>
+          <p class="card-desc">
+            支持签署《企业服务协议》锁定双方权责与服务标准，并支持按项目评估私有化部署或自有模型接入。
+          </p>
+          <div class="card-footer-metric">
+            <span class="metric-val">可签约</span>
+            <span class="metric-label">1v1 技术对接</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="biz-process-grid anim-fade-up">
+        <div class="biz-step-box">
+          <span class="biz-step-num">01</span>
+          <span class="biz-step-title">注册试用</span>
+          <span class="biz-step-desc">开通账号实测模型延迟与兼容性</span>
+        </div>
+        <div class="biz-step-box">
+          <span class="biz-step-num">02</span>
+          <span class="biz-step-title">需求沟通</span>
+          <span class="biz-step-desc">明确模型清单、并发规模与开票需求</span>
+        </div>
+        <div class="biz-step-box">
+          <span class="biz-step-num">03</span>
+          <span class="biz-step-title">方案评估</span>
+          <span class="biz-step-desc">核定专属分组配额与阶梯商务政策</span>
+        </div>
+        <div class="biz-step-box">
+          <span class="biz-step-num">04</span>
+          <span class="biz-step-title">签署协议</span>
+          <span class="biz-step-desc">签署《企业服务协议》与对公结算</span>
+        </div>
+        <div class="biz-step-box">
+          <span class="biz-step-num">05</span>
+          <span class="biz-step-title">专属接入</span>
+          <span class="biz-step-desc">配置企业分组权限与多 Key 管控</span>
+        </div>
+        <div class="biz-step-box">
+          <span class="biz-step-num">06</span>
+          <span class="biz-step-title">持续护航</span>
+          <span class="biz-step-desc">用量复盘、新模型同步与技术支持</span>
+        </div>
+      </div>
+
+      <div class="biz-actions-bar anim-fade-up">
+        <div class="biz-actions-note">
+          <strong>先试用，再签约：</strong>支持免费注册测试接口，企业对公结算与自助开票均可直接在控制台办理。
+        </div>
+        <div class="biz-actions-btns">
+          <a href="/invoices" class="btn btn-outline" target="_top">发票与结算中心</a>
+          <a href="/console" class="btn btn-primary" target="_top">进入控制台对接商务</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 推广返佣计划 -->
+    <section class="section-container" id="referral">
+      <input type="text" id="anchor-referral" class="scroll-anchor" readonly tabindex="-1" aria-hidden="true">
+      <div class="section-header anim-fade-up">
+        <div class="section-title-wrap">
+          <span class="section-tag">推广返佣 · REFERRAL</span>
+          <h2 class="section-title">邀请好友调用，享永久消费分成</h2>
+        </div>
+        <p class="section-desc">
+          注册后推广关系永久绑定。好友通过您的专属链接加入 FLYSTAR 飞心并产生消费，系统自动实时返佣。
+        </p>
+      </div>
+
+      <div class="referral-split-card anim-fade-up">
+        <div class="referral-dark-panel">
+          <div class="referral-pill">
+            <span class="status-dot"></span>
+            <span>永久绑定 · 自动实时结算</span>
+          </div>
+
+          <div class="referral-rates-grid">
+            <div class="referral-rate-box">
+              <div class="referral-rate-val">3%</div>
+              <div class="referral-rate-label">直推好友分成</div>
+              <div class="referral-rate-sub">邀请好友注册并消费，持续享受其消费金额 3% 的返佣收益</div>
+            </div>
+            <div class="referral-rate-box">
+              <div class="referral-rate-val">2%</div>
+              <div class="referral-rate-label">二级间推分成</div>
+              <div class="referral-rate-sub">您推荐的好友再邀请他人消费，您仍可额外获得 2% 的收益</div>
+            </div>
+          </div>
+
+          <div class="referral-dark-foot">
+            ✓ 返佣余额实时到账，可直接用于 API 模型调用，或在控制台按规则申请提现。
+          </div>
+        </div>
+
+        <div class="referral-light-panel">
+          <div class="referral-steps-list">
+            <div class="referral-step-item">
+              <div class="referral-step-idx">01</div>
+              <div>
+                <div class="referral-step-title">复制专属推广链接</div>
+                <div class="referral-step-desc">登录控制台进入「推广返佣」页面，即可生成并复制您的个人专属邀请链接。</div>
+              </div>
+            </div>
+            <div class="referral-step-item">
+              <div class="referral-step-idx">02</div>
+              <div>
+                <div class="referral-step-title">好友注册即刻永久绑定</div>
+                <div class="referral-step-desc">好友通过邀请链接完成注册后，上下级推广关系立即生效且永久绑定。</div>
+              </div>
+            </div>
+            <div class="referral-step-item">
+              <div class="referral-step-idx">03</div>
+              <div>
+                <div class="referral-step-title">消费自动返佣、明细可查</div>
+                <div class="referral-step-desc">每次 API 调用结算后自动计算分成，控制台实时展示直推/间推流水与累计收益。</div>
+              </div>
+            </div>
+          </div>
+
+          <div style="display: flex; flex-wrap: wrap; gap: 12px;">
+            <a href="/referrals" class="btn btn-primary" target="_top">前往推广中心获取链接</a>
+            <a href="/wallet" class="btn btn-outline" target="_top">查看钱包与返佣明细</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- 常见问题 FAQ 展开与收起 -->
     <section class="section-container" id="faq">
       <input type="text" id="anchor-faq" class="scroll-anchor" readonly tabindex="-1" aria-hidden="true">
@@ -2744,19 +3146,20 @@ print(res.content)</code></pre>
         <div class="footer-links-col">
           <h4 class="col-title">热门模型</h4>
           <ul class="col-list">
-            <li><a href="/pricing" target="_top">DeepSeek-V4.1-Flash (6折)</a></li>
+            <li><a href="/pricing" target="_top">DeepSeek-V4.1-Flash (3折)</a></li>
+            <li><a href="/pricing" target="_top">GPT-6.2-Sol (3折)</a></li>
             <li><a href="/pricing" target="_top">Claude-Opus-5-5 (4折)</a></li>
-            <li><a href="/pricing" target="_top">GPT-6-Astra (3折)</a></li>
-            <li><a href="/pricing" target="_top">GPT-6.1-Sol (3折)</a></li>
+            <li><a href="/pricing" target="_top">GPT-6.2-Astra (3折)</a></li>
           </ul>
         </div>
 
         <div class="footer-links-col">
-          <h4 class="col-title">开发支持</h4>
+          <h4 class="col-title">支持与合作</h4>
           <ul class="col-list">
             <li><label for="anchor-quickstart" style="cursor: pointer;">快速接入指南</label></li>
-            <li><label for="anchor-quickstart" style="cursor: pointer;">Python / Node.js 接入</label></li>
             <li><label for="anchor-pricing-calculator" style="cursor: pointer;">真实成本测算器</label></li>
+            <li><label for="anchor-business" style="cursor: pointer;">企业合作方案</label></li>
+            <li><label for="anchor-referral" style="cursor: pointer;">推广返佣计划</label></li>
             <li><label for="anchor-faq" style="cursor: pointer;">常见问题与排障</label></li>
           </ul>
         </div>
