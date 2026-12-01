@@ -1517,13 +1517,17 @@ details.faq-item[open] .faq-answer {
   gap: 10px;
 }
 
-.col-list a {
+.col-list a,
+.col-list label {
   font-size: 0.82rem;
+  line-height: 1.5;
   color: var(--text-subtle);
+  cursor: pointer;
   transition: color 0.15s ease;
 }
 
-.col-list a:hover {
+.col-list a:hover,
+.col-list label:hover {
   color: var(--brand-orange);
 }
 
@@ -2213,7 +2217,7 @@ details.faq-item[open] .faq-answer {
         <label for="anchor-pricing-calculator" class="nav-link">费用测算</label>
         <label for="anchor-business" class="nav-link">商业合作</label>
         <label for="anchor-faq" class="nav-link">常见问题</label>
-        <a href="https://docs.newapi.pro" class="nav-link" id="navDocsLink" target="_blank" rel="noopener noreferrer">接入文档</a>
+        <a href="/docs" class="nav-link" id="navDocsLink" target="_top">接入文档</a>
       </nav>
 
       <!-- 右侧操作区：主题切换、控制台、模型广场（已去除登录按钮，未登录自动跳转） -->
@@ -2255,7 +2259,7 @@ details.faq-item[open] .faq-answer {
       <label for="anchor-pricing-calculator" class="mobile-nav-link">费用测算</label>
       <label for="anchor-business" class="mobile-nav-link">商业合作</label>
       <label for="anchor-faq" class="mobile-nav-link">常见问题</label>
-      <a href="https://docs.newapi.pro" class="mobile-nav-link" id="mobileDocsLink" target="_blank" rel="noopener noreferrer">接入文档</a>
+      <a href="/docs" class="mobile-nav-link" id="mobileDocsLink" target="_top">接入文档</a>
       <div class="mobile-auth-actions">
         <a href="/console" class="btn btn-primary btn-block" target="_top">进入系统控制台</a>
         <a href="/pricing" class="btn btn-outline btn-block" target="_top">访问模型广场</a>
@@ -3090,11 +3094,11 @@ details.faq-item[open] .faq-answer {
         <div class="footer-links-col">
           <h4 class="col-title">支持与合作</h4>
           <ul class="col-list">
-            <li><a href="https://docs.newapi.pro" id="footerDocsLink" target="_blank" rel="noopener noreferrer">接入文档</a></li>
-            <li><label for="anchor-pricing-calculator" style="cursor: pointer;">真实成本测算器</label></li>
-            <li><label for="anchor-business" style="cursor: pointer;">企业合作方案</label></li>
-            <li><label for="anchor-referral" style="cursor: pointer;">推广返佣计划</label></li>
-            <li><label for="anchor-faq" style="cursor: pointer;">常见问题与排障</label></li>
+            <li><a href="/docs" id="footerDocsLink" target="_top">接入文档</a></li>
+            <li><label for="anchor-pricing-calculator">真实成本测算器</label></li>
+            <li><label for="anchor-business">企业合作方案</label></li>
+            <li><label for="anchor-referral">推广返佣计划</label></li>
+            <li><label for="anchor-faq">常见问题与排障</label></li>
           </ul>
         </div>
       </div>
@@ -3562,13 +3566,6 @@ details.faq-item[open] .faq-answer {
         .then(function(res) {
           var data = res && res.data;
           if (!data) return;
-          var docsUrl = data.docs_link;
-          if (docsUrl && typeof docsUrl === 'string' && docsUrl.trim()) {
-            ['navDocsLink', 'mobileDocsLink', 'footerDocsLink'].forEach(function(id) {
-              var el = document.getElementById(id);
-              if (el) el.setAttribute('href', docsUrl.trim());
-            });
-          }
           if (typeof data.customer_service_qq === 'string') {
             supportAccountText = data.customer_service_qq.trim();
           }
