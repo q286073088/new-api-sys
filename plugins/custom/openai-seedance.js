@@ -10,6 +10,7 @@ const VIDEO_MODELS = {
   "doubao-seedance-2-0-fast": { resolutions: ["480p", "720p"], videoInput: true },
   "doubao-seedance-2-0-mini": { resolutions: ["480p", "720p"], videoInput: true },
   "doubao-seedance-2-5": { resolutions: ["480p", "720p", "1080p"], videoInput: true },
+  "doubao-seedance-2-5-flash-261115": { resolutions: ["480p", "720p"], videoInput: true },
 };
 
 const SEEDANCE_RESOLUTIONS = ["480p", "720p", "1080p", "4k"];
@@ -183,7 +184,7 @@ export const meta = {
     en: "Relay Seedance video tasks via standard /v1/videos protocol with official resolution pricing",
     zh: "通过标准 /v1/videos 协议转发 Seedance 视频生成任务，支持官方分辨率阶梯定价",
   },
-  version: "1.0.1",
+  version: "1.0.2",
   author: { name: "QuantumNous" },
   models: Object.keys(VIDEO_MODELS),
   fetchMode: "per_task",
