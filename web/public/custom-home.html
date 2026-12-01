@@ -2090,7 +2090,6 @@ details.faq-item[open] .faq-answer {
       <nav class="nav-links">
         <label for="anchor-hero" class="nav-link active">首页</label>
         <label for="anchor-pricing-calculator" class="nav-link">费用测算</label>
-        <label for="anchor-features" class="nav-link">平台优势</label>
         <label for="anchor-business" class="nav-link">商业合作</label>
         <label for="anchor-faq" class="nav-link">常见问题</label>
         <a href="https://docs.newapi.pro" class="nav-link" id="navDocsLink" target="_blank" rel="noopener noreferrer">文档</a>
@@ -2133,7 +2132,6 @@ details.faq-item[open] .faq-answer {
     <div class="mobile-menu" id="mobileMenu">
       <label for="anchor-hero" class="mobile-nav-link active">首页</label>
       <label for="anchor-pricing-calculator" class="mobile-nav-link">费用测算</label>
-      <label for="anchor-features" class="mobile-nav-link">平台优势</label>
       <label for="anchor-business" class="mobile-nav-link">商业合作</label>
       <label for="anchor-faq" class="mobile-nav-link">常见问题</label>
       <a href="https://docs.newapi.pro" class="mobile-nav-link" id="mobileDocsLink" target="_blank" rel="noopener noreferrer">接口文档</a>
@@ -2640,91 +2638,6 @@ details.faq-item[open] .faq-answer {
             </div>
             <a href="/console" class="btn btn-primary btn-block btn-interactive" target="_top">进入控制台充值并即刻调用</a>
             <p class="result-guarantee-note">✓ 余额永久有效，无最低起充门槛，控制台毫秒级明细看板实时对账</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 平台四大架构与安全保障 -->
-    <section class="section-container" id="features">
-      <input type="text" id="anchor-features" class="scroll-anchor" readonly tabindex="-1" aria-hidden="true">
-      <div class="section-header anim-fade-up">
-        <div class="section-title-wrap">
-          <span class="section-tag">企业级基础设施保障</span>
-          <h2 class="section-title">专为企业与高并发生产设计</h2>
-        </div>
-        <p class="section-desc">
-          告别自建网关的繁琐维护。FLYSTAR 飞心内置多级熔断、智能负载均衡与实时防御保障。
-        </p>
-      </div>
-
-      <div class="features-box-grid">
-        <div class="feature-card anim-fade-up delay-1">
-          <div class="card-icon-box">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>
-            </svg>
-          </div>
-          <h3 class="card-title">多级热备与毫秒级故障转移</h3>
-          <p class="card-desc">
-            为每个模型配置多条独立上游通道。当某节点出现限流或超时，毫秒级无感热切备选通道，保障业务零中断。
-          </p>
-          <div class="card-footer-metric">
-            <span class="metric-val">100%</span>
-            <span class="metric-label">自动重试机制</span>
-          </div>
-        </div>
-
-        <div class="feature-card anim-fade-up delay-2">
-          <div class="card-icon-box">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-            </svg>
-          </div>
-          <h3 class="card-title">全球专线加速与首字优化</h3>
-          <p class="card-desc">
-            优化流式 Stream 传输链路，专线直达官方算力集群。极大缩短 TTFT（Time to First Token），交互更丝滑。
-          </p>
-          <div class="card-footer-metric">
-            <span class="metric-val">&lt; 50ms</span>
-            <span class="metric-label">平均连接时延</span>
-          </div>
-        </div>
-
-        <div class="feature-card anim-fade-up delay-3">
-          <div class="card-icon-box">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-            </svg>
-          </div>
-          <h3 class="card-title">细粒度安全凭证与额度管控</h3>
-          <p class="card-desc">
-            支持针对不同业务线分发独立 API 密钥，精准限定可用模型白名单、每分钟频次（RPM/TPM）及单日消耗上限。
-          </p>
-          <div class="card-footer-metric">
-            <span class="metric-val">无限分发</span>
-            <span class="metric-label">隔离审计追踪</span>
-          </div>
-        </div>
-
-        <div class="feature-card anim-fade-up delay-4">
-          <div class="card-icon-box">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-              <polyline points="14 2 14 8 20 8"></polyline>
-              <line x1="16" y1="13" x2="8" y2="13"></line>
-              <line x1="16" y1="17" x2="8" y2="17"></line>
-              <polyline points="10 9 9 9 8 9"></polyline>
-            </svg>
-          </div>
-          <h3 class="card-title">实时计费明细与可视化看板</h3>
-          <p class="card-desc">
-            提供毫秒级请求日志看板，完整记录 Prompt Tokens、Completion Tokens、模型耗时与消费明细，账目清晰准确。
-          </p>
-          <div class="card-footer-metric">
-            <span class="metric-val">实时</span>
-            <span class="metric-label">账单秒级清算</span>
           </div>
         </div>
       </div>
