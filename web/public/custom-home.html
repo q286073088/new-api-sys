@@ -141,12 +141,12 @@ body,
   pointer-events: none;
   z-index: 1;
   opacity: 0;
-  transition: opacity 0.4s ease;
+  transition: opacity 0.3s ease;
   background: radial-gradient(
-    420px circle at var(--mx, 50%) var(--my, 50%),
-    rgba(217, 119, 87, 0.13),
-    rgba(217, 119, 87, 0.04) 45%,
-    transparent 75%
+    560px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(217, 119, 87, 0.24),
+    rgba(217, 119, 87, 0.09) 42%,
+    transparent 74%
   );
 }
 
@@ -3694,20 +3694,27 @@ details.faq-item[open] .faq-answer {
       }
 
       function createParticles() {
-        var count = width >= 1280 ? 85 : 50;
+        var count = width >= 1280 ? 96 : 58;
         particles = [];
         for (var i = 0; i < count; i++) {
-          var depth = 0.35 + Math.random() * 0.85;
+          var isForeground = i % 5 === 0;
+          var depth = isForeground ? (1.1 + Math.random() * 0.5) : (0.4 + Math.random() * 0.75);
+          var radius = isForeground
+            ? (4.8 + Math.random() * 4.6)
+            : (1.8 + Math.random() * 2.8) * depth;
           particles.push({
             x: Math.random() * width,
             y: Math.random() * height,
-            vx: (Math.random() - 0.5) * 0.28 * depth,
-            vy: (Math.random() - 0.5) * 0.24 * depth,
-            r: (1.2 + Math.random() * 2.1) * depth,
+            vx: (Math.random() - 0.5) * 0.55 * depth,
+            vy: (Math.random() - 0.5) * 0.46 * depth,
+            ox: 0,
+            oy: 0,
+            r: radius,
             depth: depth,
+            isForeground: isForeground,
             phase: Math.random() * Math.PI * 2,
             colorIdx: i % 4,
-            alpha: 0.25 + Math.random() * 0.45
+            alpha: isForeground ? (0.28 + Math.random() * 0.24) : (0.35 + Math.random() * 0.48)
           });
         }
       }
@@ -3735,50 +3742,71 @@ details.faq-item[open] .faq-answer {
 
       var tick = 0;
       function renderParticles() {
-        tick += 0.016;
+        tick += 0.018;
         ctx.clearRect(0, 0, width, height);
 
-        var targetPx = pointer.active ? -pointer.nx * 28 : 0;
-        var targetPy = pointer.active ? -pointer.ny * 22 : 0;
-        parallax.x += (targetPx - parallax.x) * 0.055;
-        parallax.y += (targetPy - parallax.y) * 0.055;
+        var targetPx = pointer.active ? -pointer.nx * 68 : 0;
+        var targetPy = pointer.active ? -pointer.ny * 52 : 0;
+        parallax.x += (targetPx - parallax.x) * 0.085;
+        parallax.y += (targetPy - parallax.y) * 0.085;
 
         var isDark = document.documentElement.getAttribute('data-theme') !== 'light';
         var palette = isDark ? paletteDark : paletteLight;
-        var alphaScale = isDark ? 0.65 : 0.55;
+        var alphaScale = isDark ? 0.85 : 0.78;
 
         var screenCoords = [];
         for (var i = 0; i < particles.length; i++) {
           var p = particles[i];
           p.x += p.vx;
           p.y += p.vy;
-          if (p.x < -20) p.x = width + 20;
-          if (p.x > width + 20) p.x = -20;
-          if (p.y < -20) p.y = height + 20;
-          if (p.y > height + 20) p.y = -20;
+          if (p.x < -30) p.x = width + 30;
+          if (p.x > width + 30) p.x = -30;
+          if (p.y < -30) p.y = height + 30;
+          if (p.y > height + 30) p.y = -30;
 
-          var sx = p.x + parallax.x * p.depth;
-          var sy = p.y + parallax.y * p.depth;
-          screenCoords.push({ sx: sx, sy: sy, p: p });
+          var baseSx = p.x + parallax.x * p.depth;
+          var baseSy = p.y + parallax.y * p.depth;
 
-          var shimmer = 0.85 + 0.15 * Math.sin(tick * 2.2 + p.phase);
-          var c = palette[p.colorIdx];
-          var a = p.alpha * alphaScale * shimmer;
-
+          var targetOx = 0;
+          var targetOy = 0;
+          var boost = 0;
           if (pointer.active) {
-            var dx = sx - pointer.cx;
-            var dy = sy - pointer.cy;
+            var dx = baseSx - pointer.cx;
+            var dy = baseSy - pointer.cy;
             var dist = Math.sqrt(dx * dx + dy * dy);
-            if (dist < 160) {
-              var boost = 1 - dist / 160;
-              a = Math.min(0.9, a + boost * 0.35);
+            if (dist < 190 && dist > 0.5) {
+              boost = 1 - dist / 190;
+              var push = boost * 24 * p.depth;
+              targetOx = (dx / dist) * push;
+              targetOy = (dy / dist) * push;
             }
           }
+          p.ox += (targetOx - p.ox) * 0.14;
+          p.oy += (targetOy - p.oy) * 0.14;
 
-          ctx.beginPath();
-          ctx.arc(sx, sy, p.r, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a.toFixed(3) + ')';
-          ctx.fill();
+          var sx = baseSx + p.ox;
+          var sy = baseSy + p.oy;
+          screenCoords.push({ sx: sx, sy: sy, p: p });
+
+          var shimmer = 0.84 + 0.16 * Math.sin(tick * 2.4 + p.phase);
+          var c = palette[p.colorIdx];
+          var a = Math.min(0.95, p.alpha * alphaScale * shimmer + boost * 0.35);
+
+          if (p.isForeground) {
+            var grad = ctx.createRadialGradient(sx, sy, 0, sx, sy, p.r * 1.45);
+            grad.addColorStop(0, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a.toFixed(3) + ')');
+            grad.addColorStop(0.55, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + (a * 0.55).toFixed(3) + ')');
+            grad.addColorStop(1, 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',0)');
+            ctx.beginPath();
+            ctx.arc(sx, sy, p.r * 1.45, 0, Math.PI * 2);
+            ctx.fillStyle = grad;
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            ctx.arc(sx, sy, p.r * (1 + boost * 0.35), 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a.toFixed(3) + ')';
+            ctx.fill();
+          }
         }
 
         if (pointer.active) {
@@ -3787,13 +3815,13 @@ details.faq-item[open] .faq-answer {
             var mdx = node.sx - pointer.cx;
             var mdy = node.sy - pointer.cy;
             var mdist = Math.sqrt(mdx * mdx + mdy * mdy);
-            if (mdist < 145) {
-              var lineAlpha = (1 - mdist / 145) * (isDark ? 0.22 : 0.18);
+            if (mdist < 210) {
+              var lineAlpha = (1 - mdist / 210) * (isDark ? 0.38 : 0.32);
               ctx.beginPath();
               ctx.moveTo(pointer.cx, pointer.cy);
               ctx.lineTo(node.sx, node.sy);
               ctx.strokeStyle = 'rgba(217,119,87,' + lineAlpha.toFixed(3) + ')';
-              ctx.lineWidth = 1;
+              ctx.lineWidth = 1.25;
               ctx.stroke();
             }
           }
