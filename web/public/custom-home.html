@@ -1994,6 +1994,127 @@ details.faq-item[open] .faq-answer {
   line-height: 1.5;
 }
 
+/* 联系客服弹窗 */
+.support-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background-color: rgba(0, 0, 0, 0.55);
+}
+
+.support-modal-backdrop.is-open {
+  display: flex;
+}
+
+.support-modal-card {
+  width: 100%;
+  max-width: 420px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 24px;
+  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.35);
+  color: var(--text-main);
+}
+
+.support-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.support-modal-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.support-modal-desc {
+  margin-top: 4px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.support-modal-close {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+}
+
+.support-modal-close:hover {
+  background-color: var(--bg-surface-elevated);
+  color: var(--text-main);
+}
+
+.support-modal-body {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.support-qr-box {
+  width: 200px;
+  height: 200px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  color: var(--text-subtle);
+}
+
+.support-qr-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.support-account-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface-subtle);
+}
+
+.support-account-label {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.support-account-val {
+  margin-top: 2px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-main);
+  word-break: break-all;
+}
+
+.support-modal-footer {
+  margin-top: 18px;
+  display: flex;
+  justify-content: flex-end;
+}
+
 /* ================== 响应式适配媒体查询 ================== */
 @media (max-width: 1080px) {
   .biz-process-grid {
@@ -2092,7 +2213,7 @@ details.faq-item[open] .faq-answer {
         <label for="anchor-pricing-calculator" class="nav-link">费用测算</label>
         <label for="anchor-business" class="nav-link">商业合作</label>
         <label for="anchor-faq" class="nav-link">常见问题</label>
-        <a href="https://docs.newapi.pro" class="nav-link" id="navDocsLink" target="_blank" rel="noopener noreferrer">文档</a>
+        <a href="https://docs.newapi.pro" class="nav-link" id="navDocsLink" target="_blank" rel="noopener noreferrer">接入文档</a>
       </nav>
 
       <!-- 右侧操作区：主题切换、控制台、模型广场（已去除登录按钮，未登录自动跳转） -->
@@ -2134,7 +2255,7 @@ details.faq-item[open] .faq-answer {
       <label for="anchor-pricing-calculator" class="mobile-nav-link">费用测算</label>
       <label for="anchor-business" class="mobile-nav-link">商业合作</label>
       <label for="anchor-faq" class="mobile-nav-link">常见问题</label>
-      <a href="https://docs.newapi.pro" class="mobile-nav-link" id="mobileDocsLink" target="_blank" rel="noopener noreferrer">接口文档</a>
+      <a href="https://docs.newapi.pro" class="mobile-nav-link" id="mobileDocsLink" target="_blank" rel="noopener noreferrer">接入文档</a>
       <div class="mobile-auth-actions">
         <a href="/console" class="btn btn-primary btn-block" target="_top">进入系统控制台</a>
         <a href="/pricing" class="btn btn-outline btn-block" target="_top">访问模型广场</a>
@@ -2803,7 +2924,7 @@ details.faq-item[open] .faq-answer {
           </div>
 
           <div class="referral-dark-foot">
-            ✓ 返佣余额实时到账，仅限平台内 API 模型调用消费使用（普通直推与间推返佣不支持提现）。
+            ✓ 返佣余额实时到账，仅限平台内 API 模型调用消费使用。
           </div>
         </div>
 
@@ -2843,7 +2964,7 @@ details.faq-item[open] .faq-answer {
 
           <div style="display: flex; flex-wrap: wrap; gap: 12px;">
             <a href="/referrals" class="btn btn-primary" target="_top">前往推广中心获取链接</a>
-            <a href="/console" class="btn btn-outline" target="_top">联系客服申请代理商</a>
+            <button type="button" id="btnOpenSupportModal" class="btn btn-outline">联系客服申请代理商</button>
           </div>
         </div>
       </div>
@@ -2969,7 +3090,7 @@ details.faq-item[open] .faq-answer {
         <div class="footer-links-col">
           <h4 class="col-title">支持与合作</h4>
           <ul class="col-list">
-            <li><a href="https://docs.newapi.pro" id="footerDocsLink" target="_blank" rel="noopener noreferrer">接口文档</a></li>
+            <li><a href="https://docs.newapi.pro" id="footerDocsLink" target="_blank" rel="noopener noreferrer">接入文档</a></li>
             <li><label for="anchor-pricing-calculator" style="cursor: pointer;">真实成本测算器</label></li>
             <li><label for="anchor-business" style="cursor: pointer;">企业合作方案</label></li>
             <li><label for="anchor-referral" style="cursor: pointer;">推广返佣计划</label></li>
@@ -2990,6 +3111,36 @@ details.faq-item[open] .faq-answer {
       </div>
     </div>
   </footer>
+
+  <!-- 联系客服弹窗（同步右上角联系客服数据） -->
+  <div class="support-modal-backdrop" id="supportModal" role="dialog" aria-modal="true" aria-labelledby="supportModalTitle">
+    <div class="support-modal-card">
+      <div class="support-modal-header">
+        <div>
+          <div class="support-modal-title" id="supportModalTitle">联系客服</div>
+          <div class="support-modal-desc">扫描二维码或复制客服账号联系客服</div>
+        </div>
+        <button type="button" class="support-modal-close" id="btnCloseSupportX" aria-label="关闭">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="support-modal-body">
+        <div class="support-qr-box" id="supportQrBox">
+          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><path d="M14 14h3v3h-3zM17 17h4v4h-4zM14 20h3"></path></svg>
+        </div>
+        <div class="support-account-row" id="supportAccountRow" style="display: none;">
+          <div style="min-width: 0;">
+            <div class="support-account-label">客服账号</div>
+            <div class="support-account-val" id="supportAccountVal"></div>
+          </div>
+          <button type="button" class="btn btn-outline" id="btnCopySupportAccount" style="padding: 6px 12px; font-size: 0.78rem;">复制</button>
+        </div>
+      </div>
+      <div class="support-modal-footer">
+        <button type="button" class="btn btn-outline" id="btnCloseSupportFooter">关闭</button>
+      </div>
+    </div>
+  </div>
 
   <!-- 浮动复制提示 Toast -->
   <div class="toast-box" id="toastBox">
@@ -3328,18 +3479,103 @@ details.faq-item[open] .faq-answer {
       animElements.forEach(function(el) { el.classList.add('is-visible'); });
     }
 
-    // 10. 同步系统配置的文档链接（若有自定义 docs_link）
+    // 10. 同步系统配置的文档链接与联系客服信息
+    var supportAccountText = '';
+    var supportQrUrl = '';
+    var supportModal = document.getElementById('supportModal');
+    var supportQrBox = document.getElementById('supportQrBox');
+    var supportAccountRow = document.getElementById('supportAccountRow');
+    var supportAccountVal = document.getElementById('supportAccountVal');
+    var btnOpenSupportModal = document.getElementById('btnOpenSupportModal');
+    var btnCloseSupportX = document.getElementById('btnCloseSupportX');
+    var btnCloseSupportFooter = document.getElementById('btnCloseSupportFooter');
+    var btnCopySupportAccount = document.getElementById('btnCopySupportAccount');
+
+    function renderSupportContent() {
+      if (supportQrBox) {
+        if (supportQrUrl) {
+          supportQrBox.innerHTML = '';
+          var img = document.createElement('img');
+          img.src = supportQrUrl;
+          img.alt = '客服二维码';
+          supportQrBox.appendChild(img);
+        }
+      }
+      if (supportAccountRow && supportAccountVal) {
+        if (supportAccountText) {
+          supportAccountVal.textContent = supportAccountText;
+          supportAccountRow.style.display = 'flex';
+        } else {
+          supportAccountRow.style.display = 'none';
+        }
+      }
+    }
+
+    function openSupportModal() {
+      renderSupportContent();
+      if (supportModal) supportModal.classList.add('is-open');
+    }
+
+    function closeSupportModal() {
+      if (supportModal) supportModal.classList.remove('is-open');
+    }
+
+    if (btnOpenSupportModal) {
+      btnOpenSupportModal.addEventListener('click', openSupportModal);
+    }
+    if (btnCloseSupportX) {
+      btnCloseSupportX.addEventListener('click', closeSupportModal);
+    }
+    if (btnCloseSupportFooter) {
+      btnCloseSupportFooter.addEventListener('click', closeSupportModal);
+    }
+    if (supportModal) {
+      supportModal.addEventListener('click', function(e) {
+        if (e.target === supportModal) closeSupportModal();
+      });
+    }
+    document.addEventListener('keydown', function(e) {
+      if (e.key === 'Escape') closeSupportModal();
+    });
+    if (btnCopySupportAccount) {
+      btnCopySupportAccount.addEventListener('click', function() {
+        if (!supportAccountText) return;
+        try {
+          if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(supportAccountText).then(function() {
+              showToast('已复制客服账号：' + supportAccountText);
+            }).catch(function() {
+              showToast('请手动复制：' + supportAccountText);
+            });
+          } else {
+            showToast('请手动复制：' + supportAccountText);
+          }
+        } catch (err) {
+          showToast('请手动复制：' + supportAccountText);
+        }
+      });
+    }
+
     try {
       fetch('/api/status')
         .then(function(r) { return r.json(); })
         .then(function(res) {
-          var docsUrl = res && res.data && res.data.docs_link;
+          var data = res && res.data;
+          if (!data) return;
+          var docsUrl = data.docs_link;
           if (docsUrl && typeof docsUrl === 'string' && docsUrl.trim()) {
             ['navDocsLink', 'mobileDocsLink', 'footerDocsLink'].forEach(function(id) {
               var el = document.getElementById(id);
               if (el) el.setAttribute('href', docsUrl.trim());
             });
           }
+          if (typeof data.customer_service_qq === 'string') {
+            supportAccountText = data.customer_service_qq.trim();
+          }
+          if (typeof data.customer_service_qr_code === 'string') {
+            supportQrUrl = data.customer_service_qr_code.trim();
+          }
+          renderSupportContent();
         })
         .catch(function() {});
     } catch (e) {}
