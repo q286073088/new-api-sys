@@ -2089,11 +2089,11 @@ details.faq-item[open] .faq-answer {
       <!-- 主导航链接（采用 label+原生表单控件驱动，彻底突破 Shadow DOM 隔离限制，无脚本环境下 100% 触发视口原生平滑滚动） -->
       <nav class="nav-links">
         <label for="anchor-hero" class="nav-link active">首页</label>
-        <label for="anchor-quickstart" class="nav-link">快速接入</label>
         <label for="anchor-pricing-calculator" class="nav-link">费用测算</label>
         <label for="anchor-features" class="nav-link">平台优势</label>
         <label for="anchor-business" class="nav-link">商业合作</label>
         <label for="anchor-faq" class="nav-link">常见问题</label>
+        <a href="https://docs.newapi.pro" class="nav-link" id="navDocsLink" target="_blank" rel="noopener noreferrer">文档</a>
       </nav>
 
       <!-- 右侧操作区：主题切换、控制台、模型广场（已去除登录按钮，未登录自动跳转） -->
@@ -2132,11 +2132,11 @@ details.faq-item[open] .faq-answer {
     <!-- 移动端导航菜单 -->
     <div class="mobile-menu" id="mobileMenu">
       <label for="anchor-hero" class="mobile-nav-link active">首页</label>
-      <label for="anchor-quickstart" class="mobile-nav-link">快速接入</label>
       <label for="anchor-pricing-calculator" class="mobile-nav-link">费用测算</label>
       <label for="anchor-features" class="mobile-nav-link">平台优势</label>
       <label for="anchor-business" class="mobile-nav-link">商业合作</label>
       <label for="anchor-faq" class="mobile-nav-link">常见问题</label>
+      <a href="https://docs.newapi.pro" class="mobile-nav-link" id="mobileDocsLink" target="_blank" rel="noopener noreferrer">接口文档</a>
       <div class="mobile-auth-actions">
         <a href="/console" class="btn btn-primary btn-block" target="_top">进入系统控制台</a>
         <a href="/pricing" class="btn btn-outline btn-block" target="_top">访问模型广场</a>
@@ -2403,115 +2403,6 @@ details.faq-item[open] .faq-answer {
             <div class="stat-value">100%</div>
             <div class="stat-desc">标准 OpenAI SDK 无缝适配，仅需修改一行 baseURL</div>
           </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 开发者 30 秒极速接入演示区 -->
-    <section class="section-container code-showcase-section" id="quickstart">
-      <input type="text" id="anchor-quickstart" class="scroll-anchor" readonly tabindex="-1" aria-hidden="true">
-      <div class="section-header anim-fade-up">
-        <div class="section-title-wrap">
-          <span class="section-tag">极速接入指南</span>
-          <h2 class="section-title">仅需 30 秒，即刻完成调用</h2>
-        </div>
-        <p class="section-desc">
-          无需更换任何依赖库。无论是 OpenAI 官方 Python / Node.js SDK，还是 LangChain、cURL，只需替换 <code class="inline-code">base_url</code> 与 API Key 即可全速调用。
-        </p>
-      </div>
-
-      <div class="code-workspace-box">
-        <!-- 纯 CSS 原生 Tab 状态机：保证无 JS / DOMPurify 环境下 100% 正常响应点击 -->
-        <input type="radio" name="code_tab" id="tab_py" class="code-tab-radio" checked>
-        <input type="radio" name="code_tab" id="tab_node" class="code-tab-radio">
-        <input type="radio" name="code_tab" id="tab_curl" class="code-tab-radio">
-        <input type="radio" name="code_tab" id="tab_langchain" class="code-tab-radio">
-
-        <div class="code-header">
-          <div class="code-lang-tabs" id="codeLangTabs">
-            <label for="tab_py" class="code-tab tab-lbl-py" data-lang="python">Python</label>
-            <label for="tab_node" class="code-tab tab-lbl-node" data-lang="nodejs">Node.js</label>
-            <label for="tab_curl" class="code-tab tab-lbl-curl" data-lang="curl">cURL</label>
-            <label for="tab_langchain" class="code-tab tab-lbl-langchain" data-lang="langchain">LangChain</label>
-          </div>
-          <button class="btn-copy-snippet" id="btnCopyCode" title="一键复制代码">
-            <svg class="copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-            <span class="copy-text">复制代码</span>
-          </button>
-        </div>
-
-        <div class="code-body">
-          <pre class="code-pre" id="code-python"><code><span class="c-keyword">from</span> openai <span class="c-keyword">import</span> OpenAI
-
-<span class="c-comment"># 1. 配置 FLYSTAR 飞心 端点与个人 API Key</span>
-client = OpenAI(
-    api_key=<span class="c-string">"sk-flystar-xxxxxxxxxxxxxxxx"</span>,
-    base_url=<span class="c-string">"https://api.flystarglobal.com/v1"</span>  <span class="c-comment"># 飞心统一网关</span>
-)
-
-<span class="c-comment"># 2. 调用最新模型（例如 deepseek-v4-flash 或 claude-sonnet-5）</span>
-response = client.chat.completions.create(
-    model=<span class="c-string">"deepseek-v4-flash"</span>,
-    messages=[
-        {<span class="c-string">"role"</span>: <span class="c-string">"user"</span>, <span class="c-string">"content"</span>: <span class="c-string">"请用 3 个关键点阐述大模型聚合网关对开发者的核心价值。"</span>}
-    ],
-    stream=<span class="c-boolean">True</span>
-)
-
-<span class="c-keyword">for</span> chunk <span class="c-keyword">in</span> response:
-    content = chunk.choices[<span class="c-number">0</span>].delta.content
-    <span class="c-keyword">if</span> content:
-        print(content, end=<span class="c-string">""</span>, flush=<span class="c-boolean">True</span>)</code></pre>
-
-          <pre class="code-pre" id="code-nodejs"><code><span class="c-keyword">import</span> OpenAI <span class="c-keyword">from</span> <span class="c-string">'openai'</span>;
-
-<span class="c-keyword">const</span> openai = <span class="c-keyword">new</span> OpenAI({
-  apiKey: <span class="c-string">'sk-flystar-xxxxxxxxxxxxxxxx'</span>,
-  baseURL: <span class="c-string">'https://api.flystarglobal.com/v1'</span>,
-});
-
-<span class="c-keyword">async</span> <span class="c-keyword">function</span> <span class="c-func">main</span>() {
-  <span class="c-keyword">const</span> stream = <span class="c-keyword">await</span> openai.chat.completions.create({
-    model: <span class="c-string">'deepseek-v4-flash'</span>,
-    messages: [{ role: <span class="c-string">'user'</span>, content: <span class="c-string">'你好，FLYSTAR 飞心！'</span> }],
-    stream: <span class="c-boolean">true</span>,
-  });
-
-  <span class="c-keyword">for</span> <span class="c-keyword">await</span> (<span class="c-keyword">const</span> chunk <span class="c-keyword">of</span> stream) {
-    process.stdout.write(chunk.choices[<span class="c-number">0</span>]?.delta?.content || <span class="c-string">''</span>);
-  }
-}
-
-main();</code></pre>
-
-          <pre class="code-pre" id="code-curl"><code>curl https://api.flystarglobal.com/v1/chat/completions \
-  -H <span class="c-string">"Content-Type: application/json"</span> \
-  -H <span class="c-string">"Authorization: Bearer sk-flystar-xxxxxxxxxxxxxxxx"</span> \
-  -d <span class="c-string">'{
-    "model": "deepseek-v4-flash",
-    "messages": [
-      {"role": "user", "content": "请介绍飞心平台的主要优势。"}
-    ]
-  }'</span></code></pre>
-
-          <pre class="code-pre" id="code-langchain"><code><span class="c-keyword">from</span> langchain_openai <span class="c-keyword">import</span> ChatOpenAI
-
-llm = ChatOpenAI(
-    model=<span class="c-string">"claude-haiku-4-5"</span>,
-    openai_api_key=<span class="c-string">"sk-flystar-xxxxxxxxxxxxxxxx"</span>,
-    openai_api_base=<span class="c-string">"https://api.flystarglobal.com/v1"</span>,
-    temperature=<span class="c-number">0.7</span>
-)
-
-res = llm.invoke(<span class="c-string">"为我的应用提供架构优化建议。"</span>)
-print(res.content)</code></pre>
-        </div>
-
-        <div class="code-footer-tip">
-          <span class="tip-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
-          </span>
-          <span class="tip-text">兼容各类第三方客户端：NextChat、ChatBox、Cherry Studio、LobeChat、Cursor 均可直接填入该接口端点。</span>
         </div>
       </div>
     </section>
@@ -2999,7 +2890,7 @@ print(res.content)</code></pre>
           </div>
 
           <div class="referral-dark-foot">
-            ✓ 返佣余额实时到账，可直接用于 API 模型调用，或在控制台按规则申请提现。
+            ✓ 返佣余额实时到账，仅限平台内 API 模型调用消费使用（普通直推与间推返佣不支持提现）。
           </div>
         </div>
 
@@ -3028,9 +2919,18 @@ print(res.content)</code></pre>
             </div>
           </div>
 
+          <div style="border: 1px solid var(--border-highlight); background-color: var(--brand-orange-subtle); border-radius: 10px; padding: 14px 16px;">
+            <div style="font-size: 0.88rem; font-weight: 700; color: var(--text-main);">
+              申请成为代理商 · 享受更高可提现佣金
+            </div>
+            <div style="margin-top: 4px; font-size: 0.78rem; color: var(--text-muted); line-height: 1.5;">
+              升级成为 FLYSTAR 飞心合作代理商，享更高阶梯分成比例并支持佣金提现，详情请联系在线客服办理。
+            </div>
+          </div>
+
           <div style="display: flex; flex-wrap: wrap; gap: 12px;">
             <a href="/referrals" class="btn btn-primary" target="_top">前往推广中心获取链接</a>
-            <a href="/wallet" class="btn btn-outline" target="_top">查看钱包与返佣明细</a>
+            <a href="/console" class="btn btn-outline" target="_top">联系客服申请代理商</a>
           </div>
         </div>
       </div>
@@ -3156,7 +3056,7 @@ print(res.content)</code></pre>
         <div class="footer-links-col">
           <h4 class="col-title">支持与合作</h4>
           <ul class="col-list">
-            <li><label for="anchor-quickstart" style="cursor: pointer;">快速接入指南</label></li>
+            <li><a href="https://docs.newapi.pro" id="footerDocsLink" target="_blank" rel="noopener noreferrer">接口文档</a></li>
             <li><label for="anchor-pricing-calculator" style="cursor: pointer;">真实成本测算器</label></li>
             <li><label for="anchor-business" style="cursor: pointer;">企业合作方案</label></li>
             <li><label for="anchor-referral" style="cursor: pointer;">推广返佣计划</label></li>
@@ -3514,6 +3414,22 @@ print(res.content)</code></pre>
     } catch (e) {
       animElements.forEach(function(el) { el.classList.add('is-visible'); });
     }
+
+    // 10. 同步系统配置的文档链接（若有自定义 docs_link）
+    try {
+      fetch('/api/status')
+        .then(function(r) { return r.json(); })
+        .then(function(res) {
+          var docsUrl = res && res.data && res.data.docs_link;
+          if (docsUrl && typeof docsUrl === 'string' && docsUrl.trim()) {
+            ['navDocsLink', 'mobileDocsLink', 'footerDocsLink'].forEach(function(id) {
+              var el = document.getElementById(id);
+              if (el) el.setAttribute('href', docsUrl.trim());
+            });
+          }
+        })
+        .catch(function() {});
+    } catch (e) {}
 
     // 9. 站内链接穿透 iframe 跳到顶层窗口
     document.addEventListener('click', function(e) {
