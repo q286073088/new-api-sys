@@ -416,12 +416,77 @@ func StreamResponseError(info *relaycommon.RelayInfo) *types.NewAPIError {
 	)
 }
 
+// IsInterruptedTextBillingModel identifies the upstream model families for
+// which delivered partial text output is billable after a stream interruption.
+// Proxy-style names are matched by their final path segment, not by channel or
+// provider-reported response model.
+func IsInterruptedTextBillingModel(modelName string) bool {
+	modelName = strings.TrimSpace(modelName)
+	if separator := strings.LastIndexByte(modelName, '/'); separator >= 0 {
+		modelName = modelName[separator+1:]
+	}
+	modelName = strings.ToLower(modelName)
+	for _, prefix := range []string{"gpt-", "claude-", "gemini-", "grok-"} {
+		if strings.HasPrefix(modelName, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// EstimateMissingTextCompletionUsage fills a missing completion count only for
+// the supported model families and only when parsed generated output exists.
+// Existing input, cache, and provider billing details remain authoritative.
+func EstimateMissingTextCompletionUsage(ctx *gin.Context, info *relaycommon.RelayInfo, mappedModelName string, usage *dto.Usage, outputText string) bool {
+	if usage == nil || outputText == "" || !IsInterruptedTextBillingModel(mappedModelName) {
+		return false
+	}
+
+	billingUsage := effectiveBillingUsage(usage)
+	if billingUsage != nil && billingUsage.CompletionTokens > 0 {
+		return false
+	}
+	if usage.PromptTokens == 0 {
+		if billingUsage != nil && billingUsage.PromptTokens > 0 {
+			usage.PromptTokens = billingUsage.PromptTokens
+		} else if info != nil {
+			usage.PromptTokens = info.GetEstimatePromptTokens()
+		}
+	}
+
+	estimated := ResponseText2Usage(ctx, outputText, mappedModelName, usage.PromptTokens)
+	if estimated.CompletionTokens <= 0 {
+		return false
+	}
+	usage.CompletionTokens = estimated.CompletionTokens
+	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	if usage.BillingUsage != nil {
+		usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(usage.BillingUsage, usage.CompletionTokens)
+	}
+	return true
+}
+
 // ValidateTextOutput rejects input-only text generations before any settlement.
 // Embeddings, moderation, image/audio endpoints and standalone search are not
 // text generations. Completed image tools remain valid non-text output.
 func ValidateTextOutput(ctx *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage) *types.NewAPIError {
-	if err := StreamResponseError(info); err != nil {
-		return err
+	return validateTextOutput(ctx, info, usage, false)
+}
+
+func validateTextOutput(ctx *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage, allowInterrupted bool) *types.NewAPIError {
+	if !allowInterrupted {
+		if err := StreamResponseError(info); err != nil {
+			return err
+		}
+	} else {
+		if StreamResponseError(info) == nil {
+			return types.NewOpenAIError(fmt.Errorf("partial text settlement requires an interrupted stream"), ErrorCodeStreamIncomplete, http.StatusBadGateway)
+		}
+		billable := effectiveBillingUsage(usage)
+		if billable == nil || billable.CompletionTokens <= 0 {
+			info.MissingBillableUsage = true
+			return types.NewOpenAIError(fmt.Errorf("上游未返回可结算的部分输出，本次未扣费"), ErrorCodeEmptyResponse, http.StatusBadGateway)
+		}
 	}
 	generation := false
 	switch info.RelayMode {
@@ -490,7 +555,21 @@ func missingUsageError(ctx *gin.Context) *types.NewAPIError {
 }
 
 func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string) *types.NewAPIError {
-	if err := ValidateTextOutput(ctx, relayInfo, usage); err != nil {
+	return postTextConsumeQuota(ctx, relayInfo, usage, extraContent, false)
+}
+
+// PostInterruptedTextConsumeQuota settles billable output that was already
+// delivered for one of the supported upstream model families, while leaving
+// stream completion failed so the caller can still send an SSE error event.
+func PostInterruptedTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mappedModelName string, usage *dto.Usage, extraContent []string) *types.NewAPIError {
+	if !IsInterruptedTextBillingModel(mappedModelName) {
+		return types.NewOpenAIError(fmt.Errorf("partial text settlement is not enabled for this model"), ErrorCodeStreamIncomplete, http.StatusBadGateway)
+	}
+	return postTextConsumeQuota(ctx, relayInfo, usage, extraContent, true)
+}
+
+func postTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string, allowInterrupted bool) *types.NewAPIError {
+	if err := validateTextOutput(ctx, relayInfo, usage, allowInterrupted); err != nil {
 		return err
 	}
 	originUsage := usage

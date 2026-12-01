@@ -39,6 +39,30 @@ import (
 	"net/http/httptest"
 )
 
+func TestInterruptedTextBillingModelFamily(t *testing.T) {
+	for _, tc := range []struct {
+		model string
+		want  bool
+	}{
+		{model: "gpt-6.2-sol", want: true},
+		{model: "proxy/gpt-6.2-sol", want: true},
+		{model: "CLAUDE-opus-5-5", want: true},
+		{model: "proxy/claude-opus-5-5", want: true},
+		{model: "gemini-2.5-flash", want: true},
+		{model: "models/gemini-2.5-flash", want: true},
+		{model: "GROK-4.1-fast", want: true},
+		{model: "proxy/vendor/GROK-4.1-fast", want: true},
+		{model: "deepseek-chat"},
+		{model: "vendor/deepseek/deepseek-v3"},
+		{model: "gptfoo"},
+		{model: "proxy/gemini"},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			assert.Equal(t, tc.want, service.IsInterruptedTextBillingModel(tc.model))
+		})
+	}
+}
+
 func TestTextResponseRejectsPromptOnlyUsage(t *testing.T) {
 	for _, mode := range []int{relayconstant.RelayModeChatCompletions, relayconstant.RelayModeCompletions, relayconstant.RelayModeResponses, relayconstant.RelayModeGemini} {
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -73,11 +97,11 @@ func TestTextResponseStreamOutcome(t *testing.T) {
 		handler    func(*gin.Context, *relaycommon.RelayInfo, *http.Response) (*dto.Usage, *types.NewAPIError)
 		output     bool
 		// truncated marks bodies that deliver output and then stop without the
-		// protocol terminal event, which must fail the request and refund it.
+		// protocol terminal event, which must fail the request.
 		truncated bool
 	}{
 		{name: "openai role and prompt usage", mode: relayconstant.RelayModeChatCompletions, format: types.RelayFormatOpenAI, handler: openai.OaiStreamHandler, body: "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":0,\"total_tokens\":100}}\n\ndata: [DONE]\n\n"},
-		{name: "openai partial output then disconnect", mode: relayconstant.RelayModeChatCompletions, format: types.RelayFormatOpenAI, handler: openai.OaiStreamHandler, body: "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\n", output: true, truncated: true},
+		{name: "openai partial output then disconnect", mode: relayconstant.RelayModeChatCompletions, format: types.RelayFormatOpenAI, handler: openai.OaiStreamHandler, body: "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\" world\"}}]}\n\n", output: true, truncated: true},
 		{name: "responses created then disconnect", mode: relayconstant.RelayModeResponses, format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, body: "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\n"},
 		{name: "responses completed without output", mode: relayconstant.RelayModeResponses, format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, body: "data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\n"},
 		{name: "responses partial reasoning", mode: relayconstant.RelayModeResponses, format: types.RelayFormatOpenAIResponses, handler: openai.OaiResponsesStreamHandler, body: "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"thinking\"}\n\n", output: true, truncated: true},
@@ -93,6 +117,7 @@ func TestTextResponseStreamOutcome(t *testing.T) {
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 			info := &relaycommon.RelayInfo{RelayMode: tc.mode, RelayFormat: tc.format, IsStream: true, DisablePing: true, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"}, ClaudeConvertInfo: &relaycommon.ClaudeConvertInfo{}}
+			info.UpstreamModelName = "gpt-4o"
 			info.SetEstimatePromptTokens(100)
 			finish := guardTextResponse(c)
 			helper.SetEventStreamHeaders(c)
@@ -103,10 +128,13 @@ func TestTextResponseStreamOutcome(t *testing.T) {
 			usage, apiErr := tc.handler(c, info, resp)
 			apiErr = finish(apiErr)
 			if tc.truncated {
-				// A truncated response must fail even if some output was received.
+				// A truncated response must fail even if some output was received,
+				// while returning the partial usage for the caller to settle.
 				require.NotNil(t, apiErr)
 				assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
 				assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
+				require.NotNil(t, usage)
+				assert.Positive(t, usage.CompletionTokens)
 				assert.Equal(t, recorder.Body.String() != ": PING\n\n", types.IsSkipRetryError(apiErr), "retry depends on whether output reached the downstream")
 				assert.True(t, info.StreamStatus.ProtocolIncomplete())
 				assert.False(t, info.StreamStatus.IsNormalEnd())
@@ -337,9 +365,8 @@ func TestTextResponseRetryDiscardsPrelude(t *testing.T) {
 	assert.Contains(t, recorder.Body.String(), "answer")
 }
 
-// A truncated stream must be refunded: the failure happens before settlement, so
-// the common failure policy returns the reservation instead of charging for a
-// partial answer.
+// Text streams from supported model families settle delivered partial output;
+// other models and keepalive-only responses still refund the reservation.
 
 func textResponseAccountingDB(t *testing.T, dialect common.DatabaseType) *gorm.DB {
 	t.Helper()
@@ -383,9 +410,8 @@ func textResponseAccountingDB(t *testing.T, dialect common.DatabaseType) *gorm.D
 	return db
 }
 
-// Exercise the real reservation lifecycle for both funding sources. A downstream
-// cancellation retains billing for drained usage; upstream truncation refunds.
-func TestTextResponseTruncatedStreamRefunds(t *testing.T) {
+// Exercise real reservation and settlement for wallet and subscription funding.
+func TestTextResponseTruncatedStreamSettlement(t *testing.T) {
 	oldRedis, oldBatch := common.RedisEnabled, common.BatchUpdateEnabled
 	common.RedisEnabled, common.BatchUpdateEnabled = false, false
 	t.Cleanup(func() { common.RedisEnabled, common.BatchUpdateEnabled = oldRedis, oldBatch })
@@ -396,9 +422,13 @@ func TestTextResponseTruncatedStreamRefunds(t *testing.T) {
 		t.Run(string(dialect), func(t *testing.T) {
 			db := textResponseAccountingDB(t, dialect)
 			for _, preference := range []string{"wallet_only", "subscription_only"} {
-				for _, ending := range []string{"eof", "read_error", "downstream_cancel"} {
+				for _, ending := range []string{"eof", "read_error", "downstream_cancel", "target_partial", "keepalive_only"} {
 					t.Run(preference+"/"+ending, func(t *testing.T) {
 						key := preference + "_" + ending
+						mappedModelName := "deepseek-v3"
+						if ending == "target_partial" || ending == "keepalive_only" {
+							mappedModelName = "gpt-4o"
+						}
 						user := model.User{Username: key, Quota: 2000000, Status: common.UserStatusEnabled}
 						require.NoError(t, db.Create(&user).Error)
 						token := model.Token{UserId: user.Id, Key: key, Name: key, RemainQuota: 2000000, Status: common.TokenStatusEnabled}
@@ -424,17 +454,19 @@ func TestTextResponseTruncatedStreamRefunds(t *testing.T) {
 							require.NoError(t, db.Unscoped().Delete(&user).Error)
 							require.NoError(t, db.Unscoped().Delete(&channel).Error)
 						})
-						c, _ := gin.CreateTestContext(httptest.NewRecorder())
+						recorder := httptest.NewRecorder()
+						c, _ := gin.CreateTestContext(recorder)
 						c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 						info := &relaycommon.RelayInfo{
 							UserId: user.Id, TokenId: token.Id, TokenKey: token.Key, ForcePreConsume: true, RequestId: key,
-							UserSetting: dto.UserSetting{BillingPreference: preference}, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: channel.Id, UpstreamModelName: "gpt-4o"},
+							UserSetting: dto.UserSetting{BillingPreference: preference}, ChannelMeta: &relaycommon.ChannelMeta{ChannelId: channel.Id, UpstreamModelName: mappedModelName},
 							RelayMode: relayconstant.RelayModeChatCompletions, RelayFormat: types.RelayFormatOpenAI,
 							OriginModelName: "truncated-refund-test", UsingGroup: "default", UserGroup: "default",
 							StartTime: time.Now(), IsStream: true, DisablePing: true,
 							PriceData:             hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
 							TieredBillingSnapshot: &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: "p * 2 + c * 4", ExprHash: billingexpr.ExprHashString("p * 2 + c * 4"), QuotaPerUnit: common.QuotaPerUnit, GroupRatio: 1},
 						}
+						info.UpstreamModelName = mappedModelName
 						info.SetEstimatePromptTokens(100)
 						require.Nil(t, service.PreConsumeBilling(c, 5000, info))
 						require.True(t, info.Billing.NeedsRefund())
@@ -442,8 +474,17 @@ func TestTextResponseTruncatedStreamRefunds(t *testing.T) {
 							require.NoError(t, db.First(&sub, sub.Id).Error)
 							require.EqualValues(t, 5123, sub.AmountUsed)
 						}
-						body := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n" +
-							"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":10,\"total_tokens\":110}}\n\n"
+						var body string
+						switch ending {
+						case "keepalive_only":
+							body = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
+						case "target_partial":
+							body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n" +
+								"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":0,\"total_tokens\":100}}\n\n"
+						default:
+							body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n" +
+								"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":10,\"total_tokens\":110}}\n\n"
+						}
 						var reader io.Reader = strings.NewReader(body)
 						if ending == "read_error" {
 							reader = io.MultiReader(reader, failedStreamReader{})
@@ -454,8 +495,15 @@ func TestTextResponseTruncatedStreamRefunds(t *testing.T) {
 							cancel()
 						}
 						finish := guardTextResponse(c)
+						if ending == "keepalive_only" {
+							helper.SetEventStreamHeaders(c)
+							require.NoError(t, helper.PingData(c))
+						}
 						resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(reader)}
 						usage, apiErr := openai.OaiStreamHandler(c, info, resp)
+						if ending == "target_partial" || ending == "keepalive_only" {
+							settleInterruptedTextResponse(c, info, mappedModelName, usage, apiErr)
+						}
 						apiErr = finish(apiErr)
 						wantCharge := 0
 						if ending == "downstream_cancel" {
@@ -464,9 +512,27 @@ func TestTextResponseTruncatedStreamRefunds(t *testing.T) {
 							require.Nil(t, service.PostTextConsumeQuota(c, info, usage, nil))
 							wantCharge = 120
 							assert.False(t, info.Billing.NeedsRefund())
+						} else if ending == "target_partial" {
+							require.NotNil(t, apiErr)
+							require.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
+							assert.Equal(t, http.StatusOK, recorder.Code, "the already committed stream status must remain 200")
+							assert.True(t, types.IsSkipRetryError(apiErr), "delivered output must prevent retry")
+							assert.False(t, info.Billing.NeedsRefund(), "the delivered partial output must settle the reservation")
+							require.NoError(t, db.First(&token, token.Id).Error)
+							wantCharge = 2000000 - token.RemainQuota
+							assert.Positive(t, wantCharge)
+							assert.Less(t, wantCharge, 5000, "settle only the estimated usage, not the full reservation")
+							// Settlement is terminal: the common failure path can run more than once
+							// without refunding an already charged partial response.
+							assert.Same(t, apiErr, RefundFailedRequestBilling(c, info, apiErr))
+							RefundFailedRequestBilling(c, info, apiErr)
 						} else {
 							require.NotNil(t, apiErr)
 							require.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
+							if ending == "keepalive_only" {
+								assert.Equal(t, http.StatusOK, recorder.Code)
+								assert.False(t, types.IsSkipRetryError(apiErr), "keepalive alone must not be charged or suppress retry")
+							}
 							refunded := make(chan struct{}, 1)
 							require.NoError(t, db.Callback().Update().After("gorm:commit_or_rollback_transaction").Register("stream_refund", func(tx *gorm.DB) {
 								if tx.Statement.Table == "tokens" && tx.Error == nil {
@@ -520,6 +586,7 @@ func TestTextResponseTruncatedStreamRefunds(t *testing.T) {
 // [DONE] followed by an error makes clients close the response as successful.
 func TestTextResponseTruncatedStreamFailsBeforeTerminalFrame(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	service.InitTokenEncoders()
 	oldTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 5
 	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
@@ -527,12 +594,14 @@ func TestTextResponseTruncatedStreamFailsBeforeTerminalFrame(t *testing.T) {
 	cases := []struct {
 		name    string
 		body    string
+		model   string
 		mode    int
 		format  types.RelayFormat
 		handler func(*gin.Context, *relaycommon.RelayInfo, *http.Response) (*dto.Usage, *types.NewAPIError)
 	}{
 		{
 			name:    "openai chat",
+			model:   "gpt-6.2-sol",
 			mode:    relayconstant.RelayModeChatCompletions,
 			format:  types.RelayFormatOpenAI,
 			handler: openai.OaiStreamHandler,
@@ -542,6 +611,7 @@ func TestTextResponseTruncatedStreamFailsBeforeTerminalFrame(t *testing.T) {
 		},
 		{
 			name:    "openai responses",
+			model:   "proxy/gpt-6.2-sol",
 			mode:    relayconstant.RelayModeResponses,
 			format:  types.RelayFormatOpenAIResponses,
 			handler: openai.OaiResponsesStreamHandler,
@@ -549,6 +619,7 @@ func TestTextResponseTruncatedStreamFailsBeforeTerminalFrame(t *testing.T) {
 		},
 		{
 			name:   "claude",
+			model:  "claude-opus-5-5",
 			format: types.RelayFormatClaude,
 			handler: func(c *gin.Context, i *relaycommon.RelayInfo, r *http.Response) (*dto.Usage, *types.NewAPIError) {
 				return claude.ClaudeStreamHandler(c, r, i)
@@ -557,12 +628,21 @@ func TestTextResponseTruncatedStreamFailsBeforeTerminalFrame(t *testing.T) {
 		},
 		{
 			name:   "gemini",
+			model:  "gemini-2.5-flash",
 			mode:   relayconstant.RelayModeGemini,
 			format: types.RelayFormatGemini,
 			handler: func(c *gin.Context, i *relaycommon.RelayInfo, r *http.Response) (*dto.Usage, *types.NewAPIError) {
 				return gemini.GeminiChatStreamHandler(c, i, r)
 			},
-			body: "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hello\"}]}}],\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":10,\"totalTokenCount\":110}}\n\n",
+			body: "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hello\"}]}}],\"usageMetadata\":{\"promptTokenCount\":100,\"candidatesTokenCount\":0,\"totalTokenCount\":100}}\n\n",
+		},
+		{
+			name:    "grok chat",
+			model:   "proxy/grok-4.1-fast",
+			mode:    relayconstant.RelayModeChatCompletions,
+			format:  types.RelayFormatOpenAI,
+			handler: openai.OaiStreamHandler,
+			body:    "data: {\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\" world\"}}]}\n\n",
 		},
 	}
 	for _, tc := range cases {
@@ -572,9 +652,10 @@ func TestTextResponseTruncatedStreamFailsBeforeTerminalFrame(t *testing.T) {
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 			info := &relaycommon.RelayInfo{
 				RelayMode: tc.mode, RelayFormat: tc.format, IsStream: true, DisablePing: true,
-				ChannelMeta:       &relaycommon.ChannelMeta{UpstreamModelName: "gpt-4o"},
+				ChannelMeta:       &relaycommon.ChannelMeta{UpstreamModelName: tc.model},
 				ClaudeConvertInfo: &relaycommon.ClaudeConvertInfo{},
 			}
+			info.UpstreamModelName = tc.model
 			info.SetEstimatePromptTokens(100)
 			finish := guardTextResponse(c)
 			require.NoError(t, helper.PingData(c))
@@ -586,7 +667,8 @@ func TestTextResponseTruncatedStreamFailsBeforeTerminalFrame(t *testing.T) {
 			require.NotNil(t, apiErr)
 			assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
 			assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
-			assert.Nil(t, usage)
+			require.NotNil(t, usage)
+			assert.Positive(t, usage.CompletionTokens)
 
 			// The output the client already received is preserved, but no terminal
 			// frame was appended, so clients cannot treat the reply as complete.
@@ -775,7 +857,11 @@ func TestTextResponseTerminalBeforeTransportFailure(t *testing.T) {
 			assert.Equal(t, tc.wantFailure, failure)
 			if tc.wantFailure != relaycommon.StreamEndReasonNone {
 				require.NotNil(t, apiErr)
-				assert.Nil(t, usage, "a transport failure must not enter normal settlement")
+				require.NotNil(t, usage, "partial usage is returned only for the interrupted-settlement path")
+				assert.GreaterOrEqual(t, usage.CompletionTokens, 0)
+				validationErr := service.ValidateTextOutput(c, info, usage)
+				require.NotNil(t, validationErr, "normal settlement must still reject an interrupted stream")
+				assert.Equal(t, service.ErrorCodeStreamIncomplete, validationErr.GetErrorCode())
 				assert.Equal(t, http.StatusBadGateway, apiErr.StatusCode)
 				assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
 				assert.False(t, info.StreamStatus.IsNormalEnd())
@@ -832,7 +918,11 @@ func TestTextResponseStreamTransportFailures(t *testing.T) {
 			usage, apiErr := openai.OaiStreamHandler(c, info, resp)
 			apiErr = finish(apiErr)
 			require.NotNil(t, apiErr)
-			assert.Nil(t, usage)
+			require.NotNil(t, usage)
+			assert.Positive(t, usage.CompletionTokens)
+			validationErr := service.ValidateTextOutput(c, info, usage)
+			require.NotNil(t, validationErr, "normal settlement must still reject a transport failure")
+			assert.Equal(t, service.ErrorCodeStreamIncomplete, validationErr.GetErrorCode())
 			assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
 			assert.Equal(t, reason, info.StreamStatus.EndReason)
 			assert.Contains(t, recorder.Body.String(), "hello")

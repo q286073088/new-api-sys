@@ -162,9 +162,11 @@ func convertResponsesResponseForClient(c *gin.Context, info *relaycommon.RelayIn
 	}
 
 	usage := relayconvert.UsageFromResponsesUsage(response.Usage)
+	text := service.ExtractOutputTextFromResponses(response)
 	if usage == nil || usage.TotalTokens == 0 {
-		text := service.ExtractOutputTextFromResponses(response)
 		usage = service.ResponseText2Usage(c, text, info.UpstreamModelName, info.GetEstimatePromptTokens())
+		response.Usage = relayconvert.UsageFromChatUsage(usage)
+	} else if service.EstimateMissingTextCompletionUsage(c, info, info.GetUpstreamModelName(), usage, text) {
 		response.Usage = relayconvert.UsageFromChatUsage(usage)
 	}
 
@@ -309,19 +311,23 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	if streamErr != nil {
 		return nil, streamErr
 	}
-	// 断流检查必须早于终止事件，客户端不能先收到正常结束再收到错误。
-	if truncated := service.StreamResponseError(info); truncated != nil {
-		return nil, truncated
-	}
-
+	truncated := service.StreamResponseError(info)
 	usage := state.Usage()
-	if usage == nil || usage.TotalTokens == 0 {
+	if usage == nil && truncated != nil {
+		usage = &dto.Usage{}
+	}
+	if truncated != nil {
+		service.EstimateMissingTextCompletionUsage(c, info, info.GetUpstreamModelName(), usage, state.UsageText())
+	} else if usage == nil || usage.TotalTokens == 0 {
 		usage = service.ResponseText2Usage(c, state.UsageText(), info.UpstreamModelName, info.GetEstimatePromptTokens())
 		state.SetUsage(usage)
 	}
 
 	if info.RelayFormat == types.RelayFormatClaude && info.ClaudeConvertInfo != nil {
 		info.ClaudeConvertInfo.Usage = usage
+	}
+	if truncated != nil {
+		return usage, truncated
 	}
 	if err := service.ValidateTextOutput(c, info, usage); err != nil {
 		return nil, err

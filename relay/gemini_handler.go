@@ -42,6 +42,7 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 	if err := helper.ApplyReasoningModelSuffix(c, info, request); err != nil {
 		return newConvertRequestFailedError(c, info, err)
 	}
+	mappedModelName := info.GetUpstreamModelName()
 
 	adaptor := GetAdaptor(info.ApiType)
 	if adaptor == nil {
@@ -150,6 +151,9 @@ func GeminiHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 
 	usage, openaiErr := adaptor.DoResponse(c, resp.(*http.Response), info)
 	if openaiErr != nil {
+		if partialUsage, ok := usage.(*dto.Usage); ok {
+			settleInterruptedTextResponse(c, info, mappedModelName, partialUsage, openaiErr)
+		}
 		service.ResetStatusCode(openaiErr, statusCodeMappingStr)
 		return openaiErr
 	}

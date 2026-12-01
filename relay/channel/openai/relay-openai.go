@@ -145,6 +145,10 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	var containStreamUsage bool
 	var responseTextBuilder strings.Builder
 	var toolCount int
+	var deliveredResponseText strings.Builder
+	var deliveredToolCount int
+	var deliveredToolCalls = make(map[string]struct{})
+	var deliveredFunctionCallNames []string
 	var usage = &dto.Usage{}
 	var lastStreamData string
 	var secondLastStreamData string // 保留倒数第二个stream data；部分兼容网关把完整usage放在倒数第二个事件
@@ -158,6 +162,12 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			if err := HandleStreamFormat(c, info, lastStreamData, info.ChannelSetting.ForceFormat, info.ChannelSetting.ThinkingToContent); err != nil {
 				common.SysLog("error handling stream format: " + err.Error())
 				sr.Error(err)
+			} else {
+				if err := processTokenData(info, lastStreamData, &deliveredResponseText, &deliveredToolCount); err != nil {
+					sr.Error(err)
+				} else {
+					observeStreamChoices(nil, lastStreamData, deliveredToolCalls, &deliveredFunctionCallNames)
+				}
 			}
 		}
 		if len(data) > 0 {
@@ -174,10 +184,8 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		}
 	})
 
-	// 断流检查必须早于任何结束帧：客户端不能先收到 [DONE] 再收到错误。
-	if truncated := service.StreamResponseError(info); truncated != nil {
-		return nil, truncated
-	}
+	// 断流时先完成部分用量归集，随后仍在任何成功结束帧前返回错误。
+	truncated := service.StreamResponseError(info)
 
 	// 处理最后的响应
 	shouldSendLastResp := true
@@ -209,6 +217,7 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 		}
 	}
 
+	hasUpstreamCompletion := containStreamUsage && usage.CompletionTokens > 0
 	if !containStreamUsage {
 		usage = service.ResponseText2Usage(c, responseTextBuilder.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
 		usage.CompletionTokens += toolCount * 7
@@ -222,8 +231,29 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 			usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(usage.BillingUsage, usage.CompletionTokens)
 		}
 	}
-	applyUsagePostProcessing(info, usage, common.StringToByteSlice(usageFrame))
+	if truncated != nil {
+		if !hasUpstreamCompletion {
+			usage.CompletionTokens = 0
+			if deliveredResponseText.Len() > 0 || deliveredToolCount > 0 {
+				estimated := service.ResponseText2Usage(c, deliveredResponseText.String(), info.UpstreamModelName, usage.PromptTokens)
+				if usage.PromptTokens == 0 {
+					usage.PromptTokens = estimated.PromptTokens
+				}
+				usage.CompletionTokens = estimated.CompletionTokens + deliveredToolCount*7
+				if usage.BillingUsage != nil {
+					usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(usage.BillingUsage, usage.CompletionTokens)
+				}
+			}
+		}
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+		applyUsagePostProcessing(info, usage, common.StringToByteSlice(usageFrame))
+		for _, name := range deliveredFunctionCallNames {
+			info.CountBillableToolCall(dto.BuildInCallFunctionCall, name)
+		}
+		return usage, truncated
+	}
 
+	applyUsagePostProcessing(info, usage, common.StringToByteSlice(usageFrame))
 	for _, name := range streamFunctionCallNames {
 		info.CountBillableToolCall(dto.BuildInCallFunctionCall, name)
 	}
@@ -246,7 +276,9 @@ func observeStreamChoices(info *relaycommon.RelayInfo, data string, seen map[str
 	if err := common.UnmarshalJsonStr(data, &streamResponse); err != nil {
 		return
 	}
-	service.ObserveChatStreamOutcome(info, &streamResponse)
+	if info != nil {
+		service.ObserveChatStreamOutcome(info, &streamResponse)
+	}
 	for _, choice := range streamResponse.Choices {
 		for i, tc := range choice.Delta.ToolCalls {
 			name := strings.TrimSpace(tc.Function.Name)
@@ -358,6 +390,8 @@ func OpenaiHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Respo
 		simpleResponse.Usage.TotalTokens = simpleResponse.Usage.PromptTokens + simpleResponse.Usage.CompletionTokens
 		if simpleResponse.Usage.BillingUsage != nil {
 			simpleResponse.Usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(simpleResponse.Usage.BillingUsage, simpleResponse.Usage.CompletionTokens)
+		} else {
+			common.SetContextKey(c, constant.ContextKeyLocalCountTokens, true)
 		}
 	}
 

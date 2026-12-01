@@ -17,6 +17,7 @@ import (
 )
 
 func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (*dto.Usage, *types.NewAPIError) {
+	mappedModelName := info.GetUpstreamModelName()
 	responseID := helper.GetResponseID(c)
 	created := common.GetTimestamp()
 	state, err := relayconvert.NewResponseStreamState(types.RelayFormatClaude, types.RelayFormatOpenAIResponses, relayconvert.ResponseStreamOptions{
@@ -122,6 +123,7 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 			info.UpstreamModelName = claudeResponse.Message.Model
 		}
 		FormatClaudeResponseInfo(&claudeResponse, nil, claudeInfo)
+		appendClaudeStructuredOutput(claudeInfo, &claudeResponse)
 		countClaudeStreamBillableTools(c, info, &claudeResponse)
 		hostedEvents, consumed, err := hostedBridge.Convert(&claudeResponse, state)
 		if err != nil {
@@ -168,7 +170,8 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 	}
 	// 断流检查必须早于终止事件，客户端不能先收到正常结束再收到错误。
 	if truncated := service.StreamResponseError(info); truncated != nil {
-		return nil, truncated
+		estimateClaudeMissingOutputUsage(c, info, mappedModelName, claudeInfo.Usage, claudeInfo.ResponseText.String())
+		return claudeInfo.Usage, truncated
 	}
 
 	if err := HandleStreamFinalResponse(c, info, claudeInfo); err != nil {

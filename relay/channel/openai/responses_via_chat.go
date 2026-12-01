@@ -48,9 +48,11 @@ func OaiChatToResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		return nil, types.NewOpenAIError(fmt.Errorf("expected OpenAI responses response, got %T", convertResult.Value), types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 	usage := convertResult.Usage
+	text := service.ExtractOutputTextFromResponses(responsesResp)
 	if usage == nil || usage.TotalTokens == 0 {
-		text := service.ExtractOutputTextFromResponses(responsesResp)
 		usage = service.ResponseText2Usage(c, text, info.UpstreamModelName, info.GetEstimatePromptTokens())
+		responsesResp.Usage = relayconvert.UsageFromChatUsage(usage)
+	} else if service.EstimateMissingTextCompletionUsage(c, info, info.GetUpstreamModelName(), usage, text) {
 		responsesResp.Usage = relayconvert.UsageFromChatUsage(usage)
 	}
 
@@ -176,12 +178,15 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		return nil, streamErr
 	}
 
-	// 断流检查必须早于终止事件，客户端不能先收到正常结束再收到错误。
-	if truncated := service.StreamResponseError(info); truncated != nil {
-		return nil, truncated
-	}
-
+	truncated := service.StreamResponseError(info)
 	usage := state.Usage()
+	if usage == nil && truncated != nil {
+		usage = &dto.Usage{}
+	}
+	if truncated != nil {
+		service.EstimateMissingTextCompletionUsage(c, info, info.GetUpstreamModelName(), usage, state.UsageText())
+		return usage, truncated
+	}
 	if usage == nil || usage.TotalTokens == 0 {
 		usage = service.ResponseText2Usage(c, state.UsageText(), info.UpstreamModelName, info.GetEstimatePromptTokens())
 		state.SetUsage(usage)

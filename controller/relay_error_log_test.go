@@ -210,6 +210,40 @@ func TestRespondRelayErrorBillingUnavailable(t *testing.T) {
 	}
 }
 
+func TestRespondRelayErrorAfterPartialStreamKeepsHTTPStatusAndEndsWithError(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		format  types.RelayFormat
+		partial string
+	}{
+		{name: "openai", format: types.RelayFormatOpenAI, partial: `data: {"choices":[{"delta":{"content":"partial"}}]}` + "\n\n"},
+		{name: "claude", format: types.RelayFormatClaude, partial: "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"partial\"}}\n\n"},
+		{name: "responses", format: types.RelayFormatOpenAIResponses, partial: "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+			ctx.Header("Content-Type", "text/event-stream; charset=utf-8")
+			ctx.Status(http.StatusOK)
+			_, err := ctx.Writer.WriteString(test.partial)
+			require.NoError(t, err)
+			ctx.Writer.Flush()
+
+			apiErr := types.NewOpenAIError(errors.New("upstream stream interrupted"), service.ErrorCodeStreamIncomplete, http.StatusBadGateway)
+			respondRelayError(ctx, test.format, nil, apiErr)
+
+			body := recorder.Body.String()
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Contains(t, body, "partial")
+			assert.Contains(t, body, "event: error\n")
+			assert.NotContains(t, body, "[DONE]")
+			assert.NotContains(t, body, "message_stop")
+			assert.NotContains(t, body, "response.completed")
+		})
+	}
+}
+
 func TestRespondRelayErrorAddsRequestIDToProtocolMessage(t *testing.T) {
 	for _, test := range []struct {
 		name   string

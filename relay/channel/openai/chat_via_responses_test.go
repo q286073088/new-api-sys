@@ -10,8 +10,10 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -266,6 +268,83 @@ func TestOaiChatToResponsesStreamHandlerConvertsSSEOrderAndUsage(t *testing.T) {
 		`event: response.function_call_arguments.done`,
 		`event: response.completed`,
 	)
+}
+
+func TestOpenaiHandlerMarksEstimatedZeroOutputUsageAsLocal(t *testing.T) {
+	service.InitTokenEncoders()
+	oldMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	t.Cleanup(func() { gin.SetMode(oldMode) })
+
+	body := `{"id":"chatcmpl_1","model":"gpt-test","choices":[{"message":{"role":"assistant","content":"generated text"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":0,"total_tokens":2}}`
+	c, recorder, resp, info := newResponsesChatTestContext(t, body, false)
+	info.RelayMode = relayconstant.RelayModeChatCompletions
+	info.RelayFormat = types.RelayFormatOpenAI
+
+	usage, apiErr := OpenaiHandler(c, info, resp)
+	require.Nil(t, apiErr)
+	require.NotNil(t, usage)
+	assert.Positive(t, usage.CompletionTokens)
+	assert.True(t, common.GetContextKeyBool(c, constant.ContextKeyLocalCountTokens))
+	assert.Contains(t, recorder.Body.String(), "generated text")
+}
+
+func TestOaiResponsesToChatHandlerEstimatesPromptOnlyUsageFromContent(t *testing.T) {
+	c, recorder, resp, info := newResponsesChatTestContext(t, `{"id":"resp_1","model":"gpt-test","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"generated text"}]}],"usage":{"input_tokens":2,"output_tokens":0,"total_tokens":2}}`, false)
+	info.RelayMode = relayconstant.RelayModeChatCompletions
+	info.RelayFormat = types.RelayFormatOpenAI
+
+	usage, apiErr := OaiResponsesToChatHandler(c, info, resp)
+	require.Nil(t, apiErr)
+	require.NotNil(t, usage)
+	assert.Equal(t, 2, usage.PromptTokens)
+	assert.Positive(t, usage.CompletionTokens)
+	assert.True(t, common.GetContextKeyBool(c, constant.ContextKeyLocalCountTokens))
+	assert.Contains(t, recorder.Body.String(), "generated text")
+}
+
+func TestOaiChatToResponsesHandlerEstimatesPromptOnlyUsageFromContent(t *testing.T) {
+	c, recorder, resp, info := newResponsesChatTestContext(t, `{"id":"chatcmpl_1","model":"gpt-test","choices":[{"message":{"role":"assistant","content":"generated text"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":0,"total_tokens":2}}`, false)
+	info.RelayMode = relayconstant.RelayModeChatCompletions
+	info.RelayFormat = types.RelayFormatOpenAIResponses
+
+	usage, apiErr := OaiChatToResponsesHandler(c, info, resp)
+	require.Nil(t, apiErr)
+	require.NotNil(t, usage)
+	assert.Equal(t, 2, usage.PromptTokens)
+	assert.Positive(t, usage.CompletionTokens)
+	assert.True(t, common.GetContextKeyBool(c, constant.ContextKeyLocalCountTokens))
+	assert.Contains(t, recorder.Body.String(), "generated text")
+}
+
+func TestOaiChatToResponsesStreamHandlerEstimatesDeliveredInterruptedOutput(t *testing.T) {
+	oldMode := gin.Mode()
+	gin.SetMode(gin.TestMode)
+	t.Cleanup(func() { gin.SetMode(oldMode) })
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 5
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	body := strings.Join([]string{
+		`data: {"id":"chatcmpl_1","model":"gpt-test","choices":[{"index":0,"delta":{"role":"assistant"}}]}`,
+		`data: {"id":"chatcmpl_1","model":"gpt-test","choices":[{"index":0,"delta":{"content":"partial output"}}]}`,
+		`data: {"id":"chatcmpl_1","model":"gpt-test","choices":[],"usage":{"prompt_tokens":2,"completion_tokens":0,"total_tokens":2}}`,
+		``,
+	}, "\n")
+	c, recorder, resp, info := newResponsesChatTestContext(t, body, true)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+	info.RelayMode = relayconstant.RelayModeResponses
+	info.RelayFormat = types.RelayFormatOpenAIResponses
+
+	usage, apiErr := OaiChatToResponsesStreamHandler(c, info, resp)
+	require.NotNil(t, apiErr)
+	assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
+	require.NotNil(t, usage)
+	assert.Equal(t, 2, usage.PromptTokens)
+	assert.Positive(t, usage.CompletionTokens)
+	assert.Contains(t, recorder.Body.String(), "partial output")
+	assert.NotContains(t, recorder.Body.String(), "event: response.completed")
+	assert.NotContains(t, recorder.Body.String(), "[DONE]")
 }
 
 func requireOrderedSubstrings(t *testing.T, s string, parts ...string) {

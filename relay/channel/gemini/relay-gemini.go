@@ -44,7 +44,7 @@ func attachEstimatedGeminiBillingUsage(usage *dto.Usage) *dto.Usage {
 // final chunk that carries candidatesTokenCount, leaving prompt-only metadata; without
 // this patch the output side would settle at zero quota.
 func patchGeminiZeroCompletionUsage(c *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage, responseText string, imageCount int) {
-	if usage == nil || usage.CompletionTokens > 0 {
+	if usage == nil || info == nil || !service.IsInterruptedTextBillingModel(info.GetUpstreamModelName()) || usage.CompletionTokens > 0 {
 		return
 	}
 	if responseText == "" && imageCount == 0 {
@@ -71,13 +71,31 @@ func geminiResponseUsageText(response *dto.GeminiChatResponse) string {
 	}
 	var text strings.Builder
 	for _, candidate := range response.Candidates {
-		for _, part := range candidate.Content.Parts {
-			if part.Text != "" {
-				text.WriteString(part.Text)
-			}
+		for i := range candidate.Content.Parts {
+			appendGeminiGeneratedPartText(&text, &candidate.Content.Parts[i])
 		}
 	}
 	return text.String()
+}
+
+func appendGeminiGeneratedPartText(text *strings.Builder, part *dto.GeminiPart) {
+	if text == nil || part == nil {
+		return
+	}
+	text.WriteString(part.Text)
+	if part.FunctionCall == nil {
+		return
+	}
+	text.WriteString(part.FunctionCall.FunctionName)
+	arguments := part.FunctionCall.Arguments
+	if arguments == nil && len(part.FunctionCall.PartialArgs) > 0 {
+		arguments = part.FunctionCall.PartialArgs
+	}
+	if arguments != nil {
+		if encoded, err := common.Marshal(arguments); err == nil {
+			text.Write(encoded)
+		}
+	}
 }
 
 func markGeminiGoogleSearchCall(c *gin.Context, response *dto.GeminiChatResponse) {
@@ -204,18 +222,15 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			}
 		}
 
-		markGeminiGoogleSearchCall(c, &geminiResponse)
-		countGeminiBillableFunctionCalls(info, &geminiResponse)
-
-		// 统计图片数量
+		var frameText strings.Builder
+		var frameImageCount int
 		for _, candidate := range geminiResponse.Candidates {
-			for _, part := range candidate.Content.Parts {
+			for i := range candidate.Content.Parts {
+				part := &candidate.Content.Parts[i]
 				if part.InlineData != nil && part.InlineData.MimeType != "" {
-					imageCount++
+					frameImageCount++
 				}
-				if part.Text != "" {
-					responseText.WriteString(part.Text)
-				}
+				appendGeminiGeneratedPartText(&frameText, part)
 			}
 		}
 
@@ -234,13 +249,15 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			}
 			streamErr = errors.New("Gemini stream callback stopped")
 			sr.Stop(streamErr)
+			return
 		}
+		responseText.WriteString(frameText.String())
+		imageCount += frameImageCount
+		markGeminiGoogleSearchCall(c, &geminiResponse)
+		countGeminiBillableFunctionCalls(info, &geminiResponse)
 	})
 
-	// 断流检查必须早于 final chunk，客户端不能先收到正常结束再收到错误。
-	if truncated := service.StreamResponseError(info); truncated != nil {
-		return nil, truncated
-	}
+	truncated := service.StreamResponseError(info)
 
 	if !hasBillableUsageMetadata {
 		if info.ReceivedResponseCount > 0 {
@@ -260,6 +277,9 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 
 	if streamErr != nil {
 		return usage, types.NewOpenAIError(streamErr, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+	}
+	if truncated != nil {
+		return usage, truncated
 	}
 	if info.StreamStatus != nil && !info.StreamStatus.IsNormalEnd() {
 		logger.LogWarn(c, fmt.Sprintf("Gemini stream ended unexpectedly: %s", info.StreamStatus.Summary()))
@@ -344,6 +364,7 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 				err := handleStream(c, info, emptyResponse)
 				if err != nil {
 					logger.LogError(c, err.Error())
+					return false
 				}
 
 				response.ClearToolCalls()
@@ -354,6 +375,7 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 				err := handleStream(c, info, emptyResponse)
 				if err != nil {
 					logger.LogError(c, err.Error())
+					return false
 				}
 			}
 		}
@@ -361,10 +383,12 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 		err := handleStream(c, info, response)
 		if err != nil {
 			logger.LogError(c, err.Error())
+			return false
 		}
-		if isStop {
-			if info.RelayFormat != types.RelayFormatClaude {
-				_ = handleStream(c, info, helper.GenerateStopResponse(id, createAt, info.UpstreamModelName, finishReason))
+		if isStop && info.RelayFormat != types.RelayFormatClaude {
+			if err := handleStream(c, info, helper.GenerateStopResponse(id, createAt, info.UpstreamModelName, finishReason)); err != nil {
+				logger.LogError(c, err.Error())
+				return false
 			}
 		}
 		return true

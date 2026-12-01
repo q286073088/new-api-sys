@@ -48,6 +48,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	if err := helper.ApplyReasoningModelSuffix(c, info, request); err != nil {
 		return newConvertRequestFailedError(c, info, err)
 	}
+	mappedModelName := info.GetUpstreamModelName()
 
 	includeUsage := true
 	// 判断用户是否需要返回使用情况
@@ -83,6 +84,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		applySystemPromptIfNeeded(c, info, request)
 		usage, newApiErr := textRequestViaResponses(c, info, adaptor, request)
 		if newApiErr != nil {
+			settleInterruptedTextResponse(c, info, mappedModelName, usage, newApiErr)
 			return newApiErr
 		}
 
@@ -175,6 +177,9 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 
 	usage, newApiErr := adaptor.DoResponse(c, httpResp, info)
 	if newApiErr != nil {
+		if partialUsage, ok := usage.(*dto.Usage); ok {
+			settleInterruptedTextResponse(c, info, mappedModelName, partialUsage, newApiErr)
+		}
 		// reset status code 重置状态码
 		service.ResetStatusCode(newApiErr, statusCodeMappingStr)
 		return newApiErr

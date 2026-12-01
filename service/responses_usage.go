@@ -94,6 +94,14 @@ func (a *ResponsesUsageAccumulator) Finish() *dto.Usage {
 	if a.usage.CompletionTokens == 0 {
 		if output := a.outputText.String(); output != "" {
 			a.usage.CompletionTokens = CountTextToken(output, a.info.GetUpstreamModelName())
+			if a.usage.CompletionTokens > 0 {
+				if a.usage.BillingUsage != nil {
+					a.usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(a.usage.BillingUsage, a.usage.CompletionTokens)
+				} else if billingUsage := dto.NewOpenAIResponsesBillingUsage(a.usage); billingUsage != nil {
+					billingUsage.Estimated = true
+					a.usage.BillingUsage = billingUsage
+				}
+			}
 		}
 	}
 	// Upstream bills the prompt as soon as it starts generating, so a stream

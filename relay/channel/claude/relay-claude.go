@@ -85,6 +85,92 @@ func FormatClaudeResponseInfo(claudeResponse *dto.ClaudeResponse, oaiResponse *d
 	return relayconvert.FormatClaudeResponseInfo(claudeResponse, oaiResponse, claudeInfo)
 }
 
+func estimateClaudeMissingOutputUsage(c *gin.Context, info *relaycommon.RelayInfo, mappedModelName string, usage *dto.Usage, outputText string) {
+	if usage == nil || info == nil || usage.CompletionTokens > 0 || outputText == "" || !service.IsInterruptedTextBillingModel(mappedModelName) {
+		return
+	}
+	estimated := service.ResponseText2Usage(c, outputText, mappedModelName, usage.PromptTokens)
+	if usage.PromptTokens == 0 {
+		usage.PromptTokens = info.GetEstimatePromptTokens()
+	}
+	usage.CompletionTokens = estimated.CompletionTokens
+	usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	usage.UsageSemantic = "anthropic"
+	if usage.BillingUsage != nil {
+		usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(usage.BillingUsage, usage.CompletionTokens)
+	} else {
+		claudeUsage := &dto.ClaudeUsage{
+			InputTokens:                 usage.PromptTokens,
+			OutputTokens:                usage.CompletionTokens,
+			CacheReadInputTokens:        usage.PromptTokensDetails.CachedTokens,
+			CacheCreationInputTokens:    usage.PromptTokensDetails.CachedCreationTokens,
+			ClaudeCacheCreation5mTokens: usage.ClaudeCacheCreation5mTokens,
+			ClaudeCacheCreation1hTokens: usage.ClaudeCacheCreation1hTokens,
+		}
+		if usage.ClaudeCacheCreation5mTokens > 0 || usage.ClaudeCacheCreation1hTokens > 0 {
+			claudeUsage.CacheCreation = &dto.ClaudeCacheCreationUsage{
+				Ephemeral5mInputTokens: usage.ClaudeCacheCreation5mTokens,
+				Ephemeral1hInputTokens: usage.ClaudeCacheCreation1hTokens,
+			}
+		}
+		usage.BillingUsage = dto.NewClaudeMessagesBillingUsage(claudeUsage)
+		if usage.BillingUsage != nil {
+			usage.BillingUsage.Estimated = true
+		}
+	}
+}
+
+func appendClaudeStructuredOutput(claudeInfo *ClaudeResponseInfo, response *dto.ClaudeResponse) {
+	if claudeInfo == nil || response == nil {
+		return
+	}
+	var output string
+	switch response.Type {
+	case "content_block_start":
+		if response.ContentBlock != nil && (response.ContentBlock.Type == "tool_use" || response.ContentBlock.Type == "server_tool_use") {
+			output = response.ContentBlock.Name
+			if response.ContentBlock.Input != nil {
+				if encoded, err := common.Marshal(response.ContentBlock.Input); err == nil {
+					output += string(encoded)
+				}
+			}
+		}
+	case "content_block_delta":
+		if response.Delta != nil && response.Delta.PartialJson != nil {
+			output = *response.Delta.PartialJson
+		}
+	}
+	claudeInfo.ResponseText.WriteString(output)
+}
+
+func claudeResponseGeneratedText(response *dto.ClaudeResponse) string {
+	if response == nil {
+		return ""
+	}
+	var output strings.Builder
+	if len(response.Content) == 0 {
+		return response.Completion
+	}
+	for _, block := range response.Content {
+		switch block.Type {
+		case "text":
+			output.WriteString(block.GetText())
+		case "thinking":
+			if block.Thinking != nil {
+				output.WriteString(*block.Thinking)
+			}
+		case "tool_use", "server_tool_use":
+			output.WriteString(block.Name)
+			if block.Input != nil {
+				if encoded, err := common.Marshal(block.Input); err == nil {
+					output.Write(encoded)
+				}
+			}
+		}
+	}
+	return output.String()
+}
+
 func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, data string) *types.NewAPIError {
 	var claudeResponse dto.ClaudeResponse
 	err := common.UnmarshalJsonStr(data, &claudeResponse)
@@ -95,6 +181,7 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
 		return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
 	}
+	appendClaudeStructuredOutput(claudeInfo, &claudeResponse)
 	if claudeResponse.Type == "message_start" && claudeResponse.Message != nil {
 		info.ObserveResponseModel(claudeResponse.Message.Model)
 	}
@@ -123,7 +210,9 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 			}
 		}
 		countClaudeStreamBillableTools(c, info, &claudeResponse)
-		helper.ClaudeChunkData(c, claudeResponse, data)
+		if err := helper.ClaudeChunkData(c, claudeResponse, data); err != nil && c.Request.Context().Err() == nil {
+			return types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
+		}
 	} else if info.RelayFormat == types.RelayFormatOpenAI {
 		state, err := claudeToChatStreamState(info)
 		if err != nil {
@@ -146,6 +235,7 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		err = helper.ObjectData(c, response)
 		if err != nil {
 			logger.LogError(c, "send_stream_response_failed: "+err.Error())
+			return types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
 		}
 	} else if info.RelayFormat == types.RelayFormatGemini {
 		state, err := claudeToGeminiStreamState(info)
@@ -293,6 +383,7 @@ func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, clau
 }
 
 func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (*dto.Usage, *types.NewAPIError) {
+	mappedModelName := info.GetUpstreamModelName()
 	claudeInfo := &ClaudeResponseInfo{
 		ResponseId:   helper.GetResponseID(c),
 		Created:      common.GetTimestamp(),
@@ -314,7 +405,8 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 	}
 	// 断流检查必须早于 message_stop，客户端不能先收到正常结束再收到错误。
 	if truncated := service.StreamResponseError(info); truncated != nil {
-		return nil, truncated
+		estimateClaudeMissingOutputUsage(c, info, mappedModelName, claudeInfo.Usage, claudeInfo.ResponseText.String())
+		return claudeInfo.Usage, truncated
 	}
 
 	if err := HandleStreamFinalResponse(c, info, claudeInfo); err != nil {
@@ -324,6 +416,7 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 }
 
 func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claudeInfo *ClaudeResponseInfo, httpResp *http.Response, data []byte) *types.NewAPIError {
+	mappedModelName := info.GetUpstreamModelName()
 	var claudeResponse dto.ClaudeResponse
 	err := common.Unmarshal(data, &claudeResponse)
 	if err != nil {
@@ -405,6 +498,8 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 	}
 
+	outputText := claudeResponseGeneratedText(&claudeResponse)
+	estimateClaudeMissingOutputUsage(c, info, mappedModelName, claudeInfo.Usage, outputText)
 	if err := service.ValidateTextUsage(c, info, claudeInfo.Usage); err != nil {
 		return err
 	}

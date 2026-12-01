@@ -43,7 +43,8 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	usage := &dto.Usage{}
 	service.ApplyResponsesUsage(usage, responsesResponse.Usage)
 	if usage.CompletionTokens == 0 {
-		usage.CompletionTokens = service.CountTextToken(service.ExtractOutputTextFromResponses(&responsesResponse), info.GetUpstreamModelName())
+		estimated := service.ResponseText2Usage(c, service.ExtractOutputTextFromResponses(&responsesResponse), info.GetUpstreamModelName(), usage.PromptTokens)
+		usage.CompletionTokens = estimated.CompletionTokens
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
 		if usage.BillingUsage != nil {
 			usage.BillingUsage = dto.CloneBillingUsageWithEstimatedCompletion(usage.BillingUsage, usage.CompletionTokens)
@@ -101,14 +102,18 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		if streamResponse.Response != nil {
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
-		sendResponsesStreamData(c, streamResponse, data)
+		if err := sendResponsesStreamData(c, streamResponse, data); err != nil {
+			sr.Stop(err)
+			return
+		}
 		accumulator.Observe(&streamResponse)
 	})
 
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
-	// 断流检查必须早于 usage 结算，客户端不能先收到 response.completed。
+	// Collect usage before returning the interruption, but never send a success
+	// terminal event for an incomplete stream.
 	if truncated := service.StreamResponseError(info); truncated != nil {
-		return nil, truncated
+		return accumulator.Finish(), truncated
 	}
 	usage := accumulator.Finish()
 	if err := service.ValidateTextOutput(c, info, usage); err != nil {

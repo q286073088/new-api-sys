@@ -102,6 +102,9 @@ func TestResponsesUsageAccumulatorInterruptedTextFallback(t *testing.T) {
 			} else {
 				assert.Equal(t, 100, usage.PromptTokens)
 				assert.Equal(t, 101, usage.TotalTokens)
+				require.NotNil(t, usage.BillingUsage)
+				assert.Equal(t, dto.BillingUsageSourceOAIResponses, usage.BillingUsage.Source)
+				assert.True(t, usage.BillingUsage.Estimated)
 			}
 			accumulator.Observe(&dto.ResponsesStreamResponse{Type: "response.output_text.delta", Delta: " late output"})
 			assert.Equal(t, usage, accumulator.Finish())

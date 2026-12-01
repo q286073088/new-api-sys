@@ -12,7 +12,9 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -20,6 +22,31 @@ import (
 )
 
 const textResponseKeepaliveOnlyKey = "text_response_keepalive_only"
+
+func settleInterruptedTextResponse(c *gin.Context, info *relaycommon.RelayInfo, mappedModelName string, usage *dto.Usage, apiErr *types.NewAPIError) {
+	if apiErr == nil || apiErr.GetErrorCode() != service.ErrorCodeStreamIncomplete || usage == nil || info == nil || info.AudioUsage {
+		return
+	}
+	if !service.IsInterruptedTextBillingModel(mappedModelName) || !textResponseHasDeliveredOutput(c) {
+		return
+	}
+	if err := service.PostInterruptedTextConsumeQuota(c, info, mappedModelName, usage, nil); err != nil {
+		logger.LogError(c, "partial text settlement failed: "+err.Error())
+	}
+}
+
+func textResponseHasDeliveredOutput(c *gin.Context) bool {
+	if c == nil || c.Writer == nil {
+		return false
+	}
+	writer, ok := c.Writer.(interface {
+		TextResponseDiagnostics() relaycommon.TextResponseDiagnostics
+	})
+	if !ok {
+		return false
+	}
+	return !writer.TextResponseDiagnostics().FirstOutputWrittenAt.IsZero()
+}
 
 // textResponseWriter buffers the pre-output prelude, while SSE keepalives
 // commit the transport and reach the client without releasing that prelude.

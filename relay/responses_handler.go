@@ -74,8 +74,12 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		}
 	}
 
+	mappedModelName := info.GetUpstreamModelName()
 	usage, newAPIError := adaptor.DoResponse(c, httpResp, info)
 	if newAPIError != nil {
+		if partialUsage, ok := usage.(*dto.Usage); ok {
+			settleInterruptedTextResponse(c, info, mappedModelName, partialUsage, newAPIError)
+		}
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError

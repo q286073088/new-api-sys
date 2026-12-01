@@ -43,6 +43,7 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 	if err := helper.ApplyReasoningModelSuffix(c, info, request); err != nil {
 		return newConvertRequestFailedError(c, info, err)
 	}
+	mappedModelName := info.GetUpstreamModelName()
 
 	adaptor := GetAdaptor(info.ApiType)
 	if adaptor == nil {
@@ -80,6 +81,7 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName) {
 		usage, newApiErr := textRequestViaResponses(c, info, adaptor, request)
 		if newApiErr != nil {
+			settleInterruptedTextResponse(c, info, mappedModelName, usage, newApiErr)
 			return newApiErr
 		}
 
@@ -148,6 +150,9 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 
 	usage, newAPIError := adaptor.DoResponse(c, httpResp, info)
 	if newAPIError != nil {
+		if partialUsage, ok := usage.(*dto.Usage); ok {
+			settleInterruptedTextResponse(c, info, mappedModelName, partialUsage, newAPIError)
+		}
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError
