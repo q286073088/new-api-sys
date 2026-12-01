@@ -114,6 +114,53 @@ body,
   width: 100%;
 }
 
+/* 全屏鼠标跟随粒子画布与 Hero 光晕 */
+.page-particles-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.site-header,
+.flystar-standalone-page > main,
+.site-footer {
+  position: relative;
+  z-index: 1;
+}
+
+.hero-section {
+  background-color: transparent !important;
+}
+
+.hero-mouse-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(217, 119, 87, 0.13),
+    rgba(217, 119, 87, 0.04) 45%,
+    transparent 75%
+  );
+}
+
+.hero-section:hover .hero-mouse-glow {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-particles-canvas,
+  .hero-mouse-glow {
+    display: none;
+  }
+}
+
 a {
   color: inherit;
   text-decoration: none;
@@ -2194,6 +2241,7 @@ details.faq-item[open] .faq-answer {
 <body>
   <!-- 根页面容器：支持 Shadow DOM、独立网页及内嵌 iframe 全场景背景自适应 -->
   <div class="flystar-standalone-page" id="flystarApp">
+  <canvas class="page-particles-canvas" id="pageParticlesCanvas" aria-hidden="true"></canvas>
   <!-- 顶部导航栏 -->
   <header class="site-header" id="siteHeader">
     <div class="header-container">
@@ -2213,7 +2261,7 @@ details.faq-item[open] .faq-answer {
 
       <!-- 主导航链接（采用 label+原生表单控件驱动，彻底突破 Shadow DOM 隔离限制，无脚本环境下 100% 触发视口原生平滑滚动） -->
       <nav class="nav-links">
-        <label for="anchor-hero" class="nav-link active">首页</label>
+        <label for="anchor-hero" class="nav-link active">主页</label>
         <label for="anchor-pricing-calculator" class="nav-link">费用测算</label>
         <label for="anchor-business" class="nav-link">商业合作</label>
         <label for="anchor-faq" class="nav-link">常见问题</label>
@@ -2255,7 +2303,7 @@ details.faq-item[open] .faq-answer {
 
     <!-- 移动端导航菜单 -->
     <div class="mobile-menu" id="mobileMenu">
-      <label for="anchor-hero" class="mobile-nav-link active">首页</label>
+      <label for="anchor-hero" class="mobile-nav-link active">主页</label>
       <label for="anchor-pricing-calculator" class="mobile-nav-link">费用测算</label>
       <label for="anchor-business" class="mobile-nav-link">商业合作</label>
       <label for="anchor-faq" class="mobile-nav-link">常见问题</label>
@@ -2271,6 +2319,7 @@ details.faq-item[open] .faq-answer {
     <!-- Hero 首屏区域 -->
     <section class="hero-section" id="hero">
       <input type="text" id="anchor-hero" class="scroll-anchor" readonly tabindex="-1" aria-hidden="true">
+      <div class="hero-mouse-glow" id="heroMouseGlow" aria-hidden="true"></div>
       <div class="hero-bg-network" aria-hidden="true" style="opacity: 0.22;">
         <svg class="network-svg" viewBox="0 0 1440 760" fill="none" xmlns="http://www.w3.org/2000/svg">
           <defs>
@@ -3583,6 +3632,177 @@ details.faq-item[open] .faq-answer {
           .catch(function() {});
       }
     } catch (e) {}
+
+    // 11. 全屏鼠标跟随粒子视差与 Hero 聚光灯动效
+    (function initInteractiveBackground() {
+      var prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (prefersReduced) return;
+
+      var heroEl = document.getElementById('hero');
+      var heroGlow = document.getElementById('heroMouseGlow');
+      if (heroEl && heroGlow) {
+        var glowTargetX = 50;
+        var glowTargetY = 50;
+        var glowCurX = 50;
+        var glowCurY = 50;
+        heroEl.addEventListener('pointermove', function(e) {
+          var rect = heroEl.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            glowTargetX = ((e.clientX - rect.left) / rect.width) * 100;
+            glowTargetY = ((e.clientY - rect.top) / rect.height) * 100;
+          }
+        }, { passive: true });
+        (function animateHeroGlow() {
+          glowCurX += (glowTargetX - glowCurX) * 0.12;
+          glowCurY += (glowTargetY - glowCurY) * 0.12;
+          heroGlow.style.setProperty('--mx', glowCurX.toFixed(2) + '%');
+          heroGlow.style.setProperty('--my', glowCurY.toFixed(2) + '%');
+          requestAnimationFrame(animateHeroGlow);
+        })();
+      }
+
+      var canvas = document.getElementById('pageParticlesCanvas');
+      if (!canvas || !canvas.getContext) return;
+      var ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      var width = 0;
+      var height = 0;
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var pointer = { nx: 0, ny: 0, cx: -9999, cy: -9999, active: false };
+      var parallax = { x: 0, y: 0 };
+      var particles = [];
+      var paletteLight = [
+        [217, 119, 87],
+        [224, 131, 101],
+        [16, 185, 129],
+        [120, 113, 108]
+      ];
+      var paletteDark = [
+        [217, 119, 87],
+        [232, 157, 131],
+        [52, 211, 153],
+        [168, 162, 158]
+      ];
+
+      function resizeCanvas() {
+        width = window.innerWidth || document.documentElement.clientWidth || 1440;
+        height = window.innerHeight || document.documentElement.clientHeight || 900;
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      function createParticles() {
+        var count = width >= 1280 ? 85 : 50;
+        particles = [];
+        for (var i = 0; i < count; i++) {
+          var depth = 0.35 + Math.random() * 0.85;
+          particles.push({
+            x: Math.random() * width,
+            y: Math.random() * height,
+            vx: (Math.random() - 0.5) * 0.28 * depth,
+            vy: (Math.random() - 0.5) * 0.24 * depth,
+            r: (1.2 + Math.random() * 2.1) * depth,
+            depth: depth,
+            phase: Math.random() * Math.PI * 2,
+            colorIdx: i % 4,
+            alpha: 0.25 + Math.random() * 0.45
+          });
+        }
+      }
+
+      window.addEventListener('pointermove', function(e) {
+        if (!width || !height) return;
+        pointer.nx = (e.clientX / width) * 2 - 1;
+        pointer.ny = (e.clientY / height) * 2 - 1;
+        pointer.cx = e.clientX;
+        pointer.cy = e.clientY;
+        pointer.active = true;
+      }, { passive: true });
+
+      window.addEventListener('pointerleave', function() {
+        pointer.active = false;
+      }, { passive: true });
+
+      window.addEventListener('resize', function() {
+        resizeCanvas();
+        createParticles();
+      }, { passive: true });
+
+      resizeCanvas();
+      createParticles();
+
+      var tick = 0;
+      function renderParticles() {
+        tick += 0.016;
+        ctx.clearRect(0, 0, width, height);
+
+        var targetPx = pointer.active ? -pointer.nx * 28 : 0;
+        var targetPy = pointer.active ? -pointer.ny * 22 : 0;
+        parallax.x += (targetPx - parallax.x) * 0.055;
+        parallax.y += (targetPy - parallax.y) * 0.055;
+
+        var isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+        var palette = isDark ? paletteDark : paletteLight;
+        var alphaScale = isDark ? 0.65 : 0.55;
+
+        var screenCoords = [];
+        for (var i = 0; i < particles.length; i++) {
+          var p = particles[i];
+          p.x += p.vx;
+          p.y += p.vy;
+          if (p.x < -20) p.x = width + 20;
+          if (p.x > width + 20) p.x = -20;
+          if (p.y < -20) p.y = height + 20;
+          if (p.y > height + 20) p.y = -20;
+
+          var sx = p.x + parallax.x * p.depth;
+          var sy = p.y + parallax.y * p.depth;
+          screenCoords.push({ sx: sx, sy: sy, p: p });
+
+          var shimmer = 0.85 + 0.15 * Math.sin(tick * 2.2 + p.phase);
+          var c = palette[p.colorIdx];
+          var a = p.alpha * alphaScale * shimmer;
+
+          if (pointer.active) {
+            var dx = sx - pointer.cx;
+            var dy = sy - pointer.cy;
+            var dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist < 160) {
+              var boost = 1 - dist / 160;
+              a = Math.min(0.9, a + boost * 0.35);
+            }
+          }
+
+          ctx.beginPath();
+          ctx.arc(sx, sy, p.r, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a.toFixed(3) + ')';
+          ctx.fill();
+        }
+
+        if (pointer.active) {
+          for (var j = 0; j < screenCoords.length; j++) {
+            var node = screenCoords[j];
+            var mdx = node.sx - pointer.cx;
+            var mdy = node.sy - pointer.cy;
+            var mdist = Math.sqrt(mdx * mdx + mdy * mdy);
+            if (mdist < 145) {
+              var lineAlpha = (1 - mdist / 145) * (isDark ? 0.22 : 0.18);
+              ctx.beginPath();
+              ctx.moveTo(pointer.cx, pointer.cy);
+              ctx.lineTo(node.sx, node.sy);
+              ctx.strokeStyle = 'rgba(217,119,87,' + lineAlpha.toFixed(3) + ')';
+              ctx.lineWidth = 1;
+              ctx.stroke();
+            }
+          }
+        }
+
+        requestAnimationFrame(renderParticles);
+      }
+      requestAnimationFrame(renderParticles);
+    })();
 
     // 9. 站内链接穿透 iframe 跳到顶层窗口
     document.addEventListener('click', function(e) {
