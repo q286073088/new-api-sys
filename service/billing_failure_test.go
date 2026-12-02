@@ -283,4 +283,26 @@ func TestPreConsumeBillingRetryReserveBeforeSubmitAndFullRefund(t *testing.T) {
 			return wErr == nil && w == 1000 && getTokenRemainQuota(t, info.TokenId) == 1000
 		}, 2*time.Second, 10*time.Millisecond, "refund must restore the full accumulated wallet and token reservation")
 	})
+
+	t.Run("playground wallet pre-consume refunds properly", func(t *testing.T) {
+		c, info := billingFailureFixture(t)
+		info.IsPlayground = true
+		info.ForcePreConsume = true
+
+		require.Nil(t, PreConsumeBilling(c, 300, info))
+		require.Nil(t, PreConsumeBilling(c, 500, info))
+		assert.True(t, info.Billing.NeedsRefund())
+
+		wallet, err := model.GetUserQuota(info.UserId, false)
+		require.NoError(t, err)
+		assert.Equal(t, 500, wallet)
+		assert.Equal(t, 1000, getTokenRemainQuota(t, info.TokenId), "playground must not deduct token quota")
+
+		info.Billing.Refund(c)
+		require.Eventually(t, func() bool {
+			w, wErr := model.GetUserQuota(info.UserId, false)
+			return wErr == nil && w == 1000
+		}, 2*time.Second, 10*time.Millisecond, "playground wallet reservation must be refunded on failure")
+		assert.Equal(t, 1000, getTokenRemainQuota(t, info.TokenId))
+	})
 }

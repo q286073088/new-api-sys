@@ -289,6 +289,10 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	}
+	if err := operation_setting.ValidateQuotaOption(option.Key, option.Value.(string)); err != nil {
+		common.ApiErrorMsg(c, err.Error())
+		return
+	}
 	if option.Key == "TaskPublicAddress" && option.Value.(string) != "" {
 		if err := service.ValidateTaskArtifactBaseURL(option.Value.(string)); err != nil {
 			common.ApiErrorMsg(c, err.Error())

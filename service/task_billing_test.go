@@ -505,6 +505,64 @@ func TestTaskBillingContextPriceDataFiltersMultiplier(t *testing.T) {
 	}, priceData.OtherRatios())
 }
 
+func TestRecalculateTaskQuotaByTokensUsesFrozenAndUserGroupRatio(t *testing.T) {
+	t.Run("prefers frozen BillingContext group ratio", func(t *testing.T) {
+		truncate(t)
+		const userID, channelID = 71, 71
+		seedUser(t, userID, 10_000)
+		seedChannel(t, channelID)
+		previousModelRatios := ratio_setting.ModelRatio2JSONString()
+		previousGroupRatios := ratio_setting.GroupRatio2JSONString()
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"video-token-model":1}`))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":5}`))
+		t.Cleanup(func() {
+			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(previousModelRatios))
+			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousGroupRatios))
+		})
+
+		task := makeTask(userID, channelID, 100, 0, BillingSourceWallet, 0)
+		task.PrivateData.BillingContext = &model.TaskBillingContext{
+			OriginModelName: "video-token-model",
+			GroupRatio:      2,
+		}
+		require.NoError(t, model.DB.Create(task).Error)
+
+		// 300 tokens * modelRatio(1) * frozen GroupRatio(2) = 600 (delta +500), not live groupRatio 5.
+		require.True(t, RecalculateTaskQuotaByTokens(context.Background(), task, 300))
+		assert.Equal(t, 600, task.Quota)
+		assert.Equal(t, 9_500, getUserQuota(t, userID))
+	})
+
+	t.Run("legacy task without BillingContext queries user group to task group ratio", func(t *testing.T) {
+		truncate(t)
+		const userID, channelID = 72, 72
+		require.NoError(t, model.DB.Create(&model.User{Id: userID, Username: "vip-user", Group: "vip", Quota: 10_000}).Error)
+		seedChannel(t, channelID)
+		previousModelRatios := ratio_setting.ModelRatio2JSONString()
+		previousGroupRatios := ratio_setting.GroupRatio2JSONString()
+		previousGroupGroup := ratio_setting.GroupGroupRatio2JSONString()
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"video-token-model":1}`))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":1}`))
+		require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"vip":{"default":3}}`))
+		t.Cleanup(func() {
+			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(previousModelRatios))
+			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousGroupRatios))
+			require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(previousGroupGroup))
+		})
+
+		task := makeTask(userID, channelID, 100, 0, BillingSourceWallet, 0)
+		task.Group = "default"
+		task.Properties.OriginModelName = "video-token-model"
+		task.PrivateData.BillingContext = nil
+		require.NoError(t, model.DB.Create(task).Error)
+
+		// userGroup="vip", taskGroup="default" -> GroupGroupRatio = 3 -> 200 * 1 * 3 = 600 (delta +500).
+		require.True(t, RecalculateTaskQuotaByTokens(context.Background(), task, 200))
+		assert.Equal(t, 600, task.Quota)
+		assert.Equal(t, 9_500, getUserQuota(t, userID))
+	})
+}
+
 // ---------------------------------------------------------------------------
 // Read-back helpers
 // ---------------------------------------------------------------------------

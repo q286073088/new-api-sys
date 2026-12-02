@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"math/rand"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -332,6 +334,7 @@ func TestTryTieredSettle_NoRequestInput_FallsBackToDefault(t *testing.T) {
 type recordingBillingSettler struct {
 	preConsumedQuota int
 	reserveTargets   []int
+	reserveErr       error
 }
 
 func (*recordingBillingSettler) Settle(int) error { return nil }
@@ -346,6 +349,9 @@ func (s *recordingBillingSettler) GetPreConsumedQuota() int {
 
 func (s *recordingBillingSettler) Reserve(targetQuota int) error {
 	s.reserveTargets = append(s.reserveTargets, targetQuota)
+	if s.reserveErr != nil {
+		return s.reserveErr
+	}
 	if targetQuota > s.preConsumedQuota {
 		s.preConsumedQuota = targetQuota
 	}
@@ -1670,4 +1676,99 @@ func TestBuildTieredTokenParams_ClaudeCacheSplitAndFallback(t *testing.T) {
 	assert.Equal(t, 70.0, paramsInferredClaude.CC)
 	assert.Equal(t, 20.0, paramsInferredClaude.CC1h)
 	assert.Equal(t, 200.0, paramsInferredClaude.Len)
+}
+
+func TestRealtimeWssTieredAudioBillingAvoidsDoubleChargeAndLegacyClamp(t *testing.T) {
+	c, info := billingFailureFixture(t)
+	previousLogConsume := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = previousLogConsume })
+	info.ChannelMeta = &relaycommon.ChannelMeta{ChannelId: 1}
+	info.OriginModelName = "gpt-realtime"
+	info.ForcePreConsume = true
+	// Extreme legacy model ratio would overflow calculateAudioQuota if run,
+	// verifying PostWssConsumeQuota skips legacy calculation when tieredOk=true.
+	info.PriceData = types.PriceData{
+		ModelRatio:     1e300,
+		GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 1},
+	}
+	const expr = `tier("base", p * 4 + cr * 0.4 + ai * 32 + c * 16 + ao * 64)`
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		BillingMode:  "tiered_expr",
+		ModelName:    "gpt-realtime",
+		ExprString:   expr,
+		ExprHash:     billingexpr.ExprHashString(expr),
+		GroupRatio:   1,
+		QuotaPerUnit: common.QuotaPerUnit,
+		ExprVersion:  billingexpr.ExprVersion(expr),
+	}
+
+	require.Nil(t, PreConsumeBilling(c, 0, info))
+
+	// Turn 1: Input=1000 (text=200, cached=300, audio=500), Output=200 (text=100, audio=100)
+	// Cost USD/1M = (200*4 + 300*0.4 + 500*32 + 100*16 + 100*64) = 800 + 120 + 16000 + 1600 + 6400 = 24920
+	// Quota = round(24920 / 1e6 * 500000) = 12460 -> exceeds 1000 wallet, must fail atomically.
+	// Use smaller counts so Turn 1 fits in 1000 wallet:
+	// Input=20 (text=4, cached=6, audio=10), Output=4 (text=2, audio=2)
+	// Cost = 16 + 2.4 + 320 + 32 + 128 = 498.4 -> Quota = round(498.4 * 0.5) = 249
+	turn1 := &dto.RealtimeUsage{
+		TotalTokens:  24,
+		InputTokens:  20,
+		OutputTokens: 4,
+		InputTokenDetails: dto.InputTokenDetails{
+			TextTokens:   4,
+			CachedTokens: 6,
+			AudioTokens:  10,
+		},
+		OutputTokenDetails: dto.OutputTokenDetails{
+			TextTokens:  2,
+			AudioTokens: 2,
+		},
+	}
+	require.NoError(t, PreWssConsumeQuota(c, info, turn1))
+	assert.Equal(t, 249, info.Billing.GetPreConsumedQuota())
+
+	// Turn 2 exceeds remaining 751 wallet -> rejected atomically without overdraft.
+	turn2TooBig := &dto.RealtimeUsage{
+		TotalTokens:  100,
+		InputTokens:  100,
+		OutputTokens: 0,
+		InputTokenDetails: dto.InputTokenDetails{
+			AudioTokens: 100,
+		},
+	}
+	require.Error(t, PreWssConsumeQuota(c, info, turn2TooBig))
+	assert.Equal(t, 249, info.Billing.GetPreConsumedQuota())
+
+	// Final settlement of Turn 1 must NOT double-charge and must NOT set QuotaClamp.
+	PostWssConsumeQuota(c, info, "gpt-realtime", turn1, "")
+	assert.Nil(t, info.QuotaClamp)
+	wallet, err := model.GetUserQuota(info.UserId, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1000-249, wallet, "Realtime WS must charge Turn 1 exactly once")
+	assert.Equal(t, 1000-249, getTokenRemainQuota(t, info.TokenId))
+}
+
+func TestPrepareTieredBillingForSelectedGroupPreservesAPIError(t *testing.T) {
+	forbiddenErr := relaytypes.NewErrorWithStatusCode(
+		errors.New("insufficient"),
+		relaytypes.ErrorCodeInsufficientUserQuota,
+		http.StatusForbidden,
+		relaytypes.ErrOptionWithSkipRetry(),
+	)
+	relayInfo := &relaycommon.RelayInfo{
+		Billing: &recordingBillingSettler{preConsumedQuota: 10, reserveErr: forbiddenErr},
+		TieredBillingSnapshot: &billingexpr.BillingSnapshot{
+			BillingMode:               "tiered_expr",
+			ExprString:                `tier("base", p)`,
+			GroupRatio:                1,
+			EstimatedQuotaBeforeGroup: 10,
+			EstimatedQuotaAfterGroup:  10,
+		},
+		PriceData: types.PriceData{GroupRatioInfo: types.GroupRatioInfo{GroupRatio: 2}},
+	}
+	apiErr := PrepareTieredBillingForSelectedGroup(nil, relayInfo)
+	require.NotNil(t, apiErr)
+	assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
+	assert.Equal(t, relaytypes.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
 }
