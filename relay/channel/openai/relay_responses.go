@@ -110,13 +110,6 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 	})
 
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
-	if info.StreamStatus.ResponseFailed() {
-		return accumulator.Finish(), types.NewOpenAIError(
-			fmt.Errorf("upstream Responses stream failed"),
-			service.ErrorCodeStreamIncomplete,
-			http.StatusBadGateway,
-		)
-	}
 	// Collect usage before returning the interruption, but never send a success
 	// terminal event for an incomplete stream.
 	if truncated := service.StreamResponseError(info); truncated != nil {

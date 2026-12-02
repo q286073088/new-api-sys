@@ -439,7 +439,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 						info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 						s.lastResponseID = responseID
 						state.terminal, state.closeAfter = &incoming, ambiguous
-						return ConsumeResponsesQuota(c, info, accumulator.Finish())
+						return settleResponsesWSUsage(c, info, accumulator.Finish(), deliveredOutput)
 					}
 					if rejection.Error == nil {
 						// An error frame without an error object still describes the
@@ -471,7 +471,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 				}
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 				state.terminal = &incoming
-				return ConsumeResponsesQuota(c, info, accumulator.Finish())
+				return settleResponsesWSUsage(c, info, accumulator.Finish(), deliveredOutput)
 			}
 			if err := s.writeClient(incoming.kind, incoming.body); err != nil {
 				s.shutdown()

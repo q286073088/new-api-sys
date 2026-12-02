@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -236,7 +237,7 @@ func runResponsesImageBillingStream(t *testing.T, events ...string) *relaycommon
 	return info
 }
 
-func TestOaiResponsesStreamHandlerTreatsFailedTerminalAsInterrupted(t *testing.T) {
+func TestOaiResponsesStreamHandlerSettlesFailedTerminalConsistentlyWithWebSocket(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	oldTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 5
@@ -247,14 +248,15 @@ func TestOaiResponsesStreamHandlerTreatsFailedTerminalAsInterrupted(t *testing.T
 		modelName           string
 		wantEstimatedOutput bool
 	}{
-		{name: "target model estimates delivered output", modelName: "gpt-4o", wantEstimatedOutput: true},
-		{name: "non-target model remains unestimated", modelName: "deepseek-v3"},
+		{name: "target model estimates delivered output and settles", modelName: "gpt-4o", wantEstimatedOutput: true},
+		{name: "non-target model remains unestimated and rejects as empty", modelName: "deepseek-v3"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 			info := &relaycommon.RelayInfo{
+				RelayMode:   relayconstant.RelayModeResponses,
 				IsStream:    true,
 				DisablePing: true,
 				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: tc.modelName},
@@ -271,21 +273,19 @@ func TestOaiResponsesStreamHandlerTreatsFailedTerminalAsInterrupted(t *testing.T
 
 			usage, apiErr := OaiResponsesStreamHandler(c, info, resp)
 
-			require.Error(t, apiErr)
-			assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
-			require.NotNil(t, usage)
 			assert.Contains(t, recorder.Body.String(), "partial answer")
 			assert.Contains(t, recorder.Body.String(), "response.failed")
 			assert.NotContains(t, recorder.Body.String(), "response.completed")
 			if tc.wantEstimatedOutput {
+				require.Nil(t, apiErr)
+				require.NotNil(t, usage)
 				assert.Positive(t, usage.CompletionTokens)
 				require.NotNil(t, usage.BillingUsage)
 				assert.True(t, usage.BillingUsage.Estimated)
 			} else {
-				assert.Zero(t, usage.CompletionTokens)
-				if usage.BillingUsage != nil {
-					assert.False(t, usage.BillingUsage.Estimated)
-				}
+				require.Error(t, apiErr)
+				assert.Equal(t, service.ErrorCodeEmptyResponse, apiErr.GetErrorCode())
+				assert.Nil(t, usage)
 			}
 		})
 	}

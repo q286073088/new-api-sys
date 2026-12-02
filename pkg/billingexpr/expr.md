@@ -156,7 +156,11 @@ OpenAI 已于 2026-05-12 下线 DALL·E 2/3；其校验、默认值和倍率保�
 （Qwen-Image-3.0 为 `usage.output_image_count`）或按各 `choices[].message.content[]` / `results[]`
 中的图片载荷数结算，任务消费日志同样记录 `image_count`。
 
-> **注意：** 自动扣除针对 GPT/OpenAI 格式的 API（prompt_tokens 包含子类别）。Claude 格式的 API 不重复扣除缓存；未独立计价的缓存读取加回输入。系统根据上游返回格式自动处理。
+> **注意：** 自动扣除针对 GPT/OpenAI 格式的 API（prompt_tokens 包含子类别）。Claude/Anthropic 语义的 API 中 `input_tokens` 不包含缓存读取与缓存写入，系统按以下规则自动处理：
+> - 省略 `cr` 时，缓存读取 token 加回 `p`（1× 输入价）。
+> - 省略 `cc1h` 但声明了 `cc` 时，1h 缓存写入按 Anthropic 官方比例 `6 / 3.75`（1.6×）折算进 `cc`。
+> - 省略 `cc` 时，5m 缓存写入按 `1.25×` 折算进 `p`；若同时省略 `cc1h`，1h 缓存写入按 `2×` 折算进 `p`，避免未配置缓存写入变量时少计费。
+> - 未完整拆分 5m/1h 的缓存写入差额统一归入 5m（`cc`）计费。
 
 ### Built-in Functions
 

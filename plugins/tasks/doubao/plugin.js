@@ -175,7 +175,7 @@ function seedanceUsageSchema(profile) {
     tokens: {
       type: "number",
       unit: "token",
-      description: { en: "Billing token unit price", zh: "计费 Token 单价" },
+      description: { en: "Video generation unit price", zh: "视频生成单价" },
     },
     // Output video resolution; Seedance token unit price varies by resolution tier.
     resolution: {
@@ -672,6 +672,31 @@ function responsesOutputText(ctx, task) {
   return parts.join("\n\n");
 }
 
+const MAX_VIDEO_DURATION_SECONDS = 3600;
+const MAX_VIDEO_FRAMES = MAX_VIDEO_DURATION_SECONDS * 24;
+
+function validateVideoDuration(req) {
+  if (!req || typeof req !== "object") return;
+  const metadata = req.metadata && typeof req.metadata === "object" && !Array.isArray(req.metadata) ? req.metadata : null;
+  for (const field of [
+    ["seconds", req.seconds],
+    ["duration", req.duration],
+    ["metadata.duration", metadata ? metadata.duration : undefined],
+  ]) {
+    if (field[1] === undefined || field[1] === null || field[1] === "") continue;
+    const value = Number(field[1]);
+    if (!Number.isFinite(value) || value <= 0 || value > MAX_VIDEO_DURATION_SECONDS) {
+      throw new Error(field[0] + " must be between 1 and " + MAX_VIDEO_DURATION_SECONDS);
+    }
+  }
+  if (metadata && metadata.frames !== undefined && metadata.frames !== null && metadata.frames !== "") {
+    const frames = Number(metadata.frames);
+    if (!Number.isFinite(frames) || frames <= 0 || frames > MAX_VIDEO_FRAMES) {
+      throw new Error("metadata.frames must be between 1 and " + MAX_VIDEO_FRAMES);
+    }
+  }
+}
+
 export const native = {
   createTask: function (ctx) {
     if (!ctx.body || ctx.body.kind !== "json") throw new Error("JSON body required");
@@ -698,6 +723,7 @@ export const native = {
         .join("\n"),
       metadata: body,
     };
+    validateVideoDuration({ duration: body.duration, metadata: body });
     const seconds = Number(body.duration);
     if (Number.isFinite(seconds) && seconds > 0) requestBody.seconds = seconds;
     const intent = { kind: "submit", model: model, action: hasReference ? "image_to_video" : "text_to_video", requestBody: requestBody };
@@ -751,8 +777,9 @@ export function buildSubmitRequest(ctx) {
   }
   const req = ctx.requestBody;
   const metadata = req.metadata || {};
-  // Reject output tiers the model does not offer before any quota is reserved.
+  // Reject output tiers and out-of-range durations before any quota is reserved.
   videoResolution(ctx);
+  validateVideoDuration(req);
   const body = Object.assign({ model: req.model || "", content: [] }, metadata);
   const imageContent = [];
   const images = Array.isArray(req.images) ? req.images : [];
@@ -968,6 +995,7 @@ export const protocols = {
       if (images.length) requestBody.images = images;
       if (Object.prototype.hasOwnProperty.call(req, "seconds")) requestBody.seconds = req.seconds;
       else if (Object.prototype.hasOwnProperty.call(req, "duration")) requestBody.seconds = req.duration;
+      validateVideoDuration(requestBody);
       if (Object.prototype.hasOwnProperty.call(req, "size")) requestBody.size = req.size;
       const intent = { kind: "submit", model: model, action: images.length ? "image_to_video" : "text_to_video", requestBody: requestBody };
       const originTaskIds = draftTaskIds(metadata.content);
@@ -1031,9 +1059,7 @@ protocols.openai_video = {
     if (ctx.body.kind === "json") {
       if (!ctx.body.value || Array.isArray(ctx.body.value)) throw new Error("JSON object required");
       const req = ctx.body.value;
-      const seconds = req.seconds === undefined ? req.duration : req.seconds;
-      if (seconds !== undefined && (!Number.isFinite(Number(seconds)) || Number(seconds) <= 0 || Number(seconds) > 3600))
-        throw new Error("seconds must be between 1 and 3600");
+      validateVideoDuration(req);
       return {
         kind: "submit",
         model: ctx.model,
@@ -1064,9 +1090,7 @@ protocols.openai_video = {
     if ((ctx.body.files || []).length) throw new Error("Doubao requires image and video references to be URLs inside metadata.content");
     if (req.seconds !== undefined) req.seconds = Number(req.seconds);
     else if (req.duration !== undefined) req.seconds = Number(req.duration);
-    const seconds = req.seconds === undefined ? req.duration : req.seconds;
-    if (seconds !== undefined && (!Number.isFinite(Number(seconds)) || Number(seconds) <= 0 || Number(seconds) > 3600))
-      throw new Error("seconds must be between 1 and 3600");
+    validateVideoDuration(req);
     return {
       kind: "submit",
       model: ctx.model,

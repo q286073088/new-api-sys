@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -849,6 +850,63 @@ func TestDoubaoImageEndpointMappingKeepsDeclaredModel(t *testing.T) {
 			facts, err := adaptor.ExtractUsageFactsValidated(c, info)
 			require.NoError(t, err)
 			assert.Equal(t, map[string]any{"images_up_to_1_5k": float64(0), "images_above_1_5k": float64(1), "input_images": float64(0), "layer_decomposition": false}, alibabaObject(t, facts))
+		})
+	}
+}
+
+func TestDoubaoVideoDurationBoundsAndTokenDescription(t *testing.T) {
+	_, builtinPlugin := newDoubaoPlugin(t)
+	customSource, err := os.ReadFile("custom/doubao-1.2.3.js")
+	require.NoError(t, err)
+	customPlugin, err := jsplugin.NewRegistry().RegisterFactory(string(customSource), jsplugin.Options{Key: "doubao-custom"})
+	require.NoError(t, err)
+
+	const model = "doubao-seedance-2-0-260128"
+	for _, variant := range []struct {
+		name   string
+		plugin *jsplugin.LoadedPlugin
+	}{
+		{"builtin", builtinPlugin},
+		{"custom-1.2.3", customPlugin},
+	} {
+		t.Run(variant.name, func(t *testing.T) {
+			schema, _ := variant.plugin.Meta.UsageForModels(model, model)
+			assert.Equal(t, jsplugin.LocalizedText{"en": "Video generation unit price", "zh": "视频生成单价"}, schema["tokens"].Description)
+
+			_, err := variant.plugin.Engine.CallPath(t.Context(), "native", []string{"createTask"}, map[string]any{
+				"body": map[string]any{"kind": "json", "value": map[string]any{
+					"model":    model,
+					"duration": 3601,
+					"content":  []any{map[string]any{"type": "text", "text": "a cat"}},
+				}},
+			})
+			require.ErrorContains(t, err, "must be between 1 and 3600")
+
+			_, err = variant.plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_responses", "decodeRequest"}, map[string]any{
+				"model": model,
+				"body": map[string]any{"kind": "json", "value": map[string]any{
+					"model":    model,
+					"input":    "a cat",
+					"metadata": map[string]any{"duration": 3601},
+				}},
+			})
+			require.ErrorContains(t, err, "metadata.duration must be between 1 and 3600")
+
+			_, err = variant.plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
+				"model": model,
+				"body": map[string]any{"kind": "json", "value": map[string]any{
+					"model":    model,
+					"prompt":   "a cat",
+					"metadata": map[string]any{"frames": 3600*24 + 1},
+				}},
+			})
+			require.ErrorContains(t, err, "metadata.frames must be between 1 and 86400")
+
+			_, err = variant.plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+				"model": model, "upstreamModel": model, "baseUrl": doubaoBaseURL, "apiKey": "test-key",
+				"requestBody": map[string]any{"model": model, "prompt": "a cat", "metadata": map[string]any{"duration": 9999}},
+			})
+			require.ErrorContains(t, err, "metadata.duration must be between 1 and 3600")
 		})
 	}
 }
