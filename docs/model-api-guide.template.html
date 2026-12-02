@@ -25,10 +25,11 @@
     .skip-link { position:fixed; left:20px; top:-80px; z-index:100; background:var(--ink); color:var(--paper); padding:10px 20px; }
     .skip-link:focus { top:10px; }
     .topbar { position:sticky; top:0; z-index:30; height:74px; padding:0 32px; display:flex; align-items:center; gap:28px; background:var(--paper); border-bottom:1px solid var(--line); }
-    .brand { display:flex; align-items:center; gap:10px; white-space:nowrap; }
-    .brand-mark { width:33px; height:33px; object-fit:contain; border-radius:8px; flex-shrink:0; }
-    .brand-name { font:600 25px/1.1 'Lora',serif; letter-spacing:-1px; }
-    .brand-name small { display:block; font:500 8px/1.6 var(--font); letter-spacing:2.6px; margin-top:4px; }
+    .brand { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:3px; white-space:nowrap; line-height:1; }
+    .brand-main { display:flex; align-items:center; justify-content:flex-start; gap:8px; }
+    .brand-mark { width:26px; height:26px; object-fit:contain; border-radius:6px; flex-shrink:0; }
+    .brand-title { font:600 22px/1.05 'Lora',serif; letter-spacing:1px; }
+    .brand-sub { display:block; font:500 8px/1.2 var(--font); letter-spacing:2.2px; color:var(--muted); text-align:left; }
     .header-divider { height:24px; width:1px; background:var(--line); margin-left:2px; }
     .header-label { color:var(--muted); font-size:13px; }
     .header-actions { margin-left:auto; display:flex; align-items:center; gap:22px; }
@@ -155,9 +156,9 @@
     @media (max-width:1180px) { .document-layout { grid-template-columns:minmax(0,1fr); } .on-this-page { display:none; } .header-label,.header-divider { display:none; } .hero { padding-bottom:30px; } }
     @media (max-width:800px) {
       .topbar { height:65px; padding:0 18px; gap:12px; }
-      .brand-mark { width:27px; height:27px; }
-      .brand-name { font-size:21px; }
-      .brand-name small { font-size:7px; letter-spacing:2px; }
+      .brand-mark { width:22px; height:22px; }
+      .brand-title { font-size:19px; }
+      .brand-sub { font-size:7px; letter-spacing:1.8px; }
       .header-actions { gap:10px; }
       .top-tabs a { padding:6px 6px; font-size:11px; }
       .top-tabs { gap:2px; }
@@ -190,7 +191,7 @@
       .copy-code { min-height:44px; padding:8px; }
       .site-footer { flex-direction:column; gap:8px; }
     }
-    @media (max-width:560px) { .brand-name small { display:none; } .brand-name { font-size:20px; } .topbar { gap:8px; } }
+    @media (max-width:560px) { .brand-sub { display:none; } .brand-title { font-size:18px; } .topbar { gap:8px; } }
     @media (max-width:380px) { .main { padding:20px 16px; } .quick-links { grid-template-columns:1fr; } .quick-link { grid-template-columns:24px 1fr 18px; column-gap:10px; } .quick-link strong { grid-column:2; grid-row:1; align-self:center; } .quick-link small { grid-column:2; } .quick-link .arrow { grid-column:3; grid-row:1; } }
     @media print { .topbar,.sidebar,.breadcrumb,.hero,.on-this-page,.page-navigation,.site-footer,.copy-code,.toast,.sidebar-backdrop,.search-dialog { display:none !important; } .main { margin:0; padding:0; } .doc-panel[hidden] { display:block !important; } .document-layout { display:block; } .doc-panel { break-before:page; } .prose { font-size:10pt; } .prose h2 { font-size:19pt; } .code-block pre { white-space:pre-wrap; overflow-wrap:anywhere; } .code-block { break-inside:avoid; } .table-scroll { overflow:visible; } th,td { min-width:0; } }
   </style>
@@ -209,7 +210,7 @@
   </defs></svg>
   <a class="skip-link" href="#content">跳到文档内容</a>
   <header class="topbar">
-    <a class="brand" href="#apps" aria-label="飞心 文档首页"><img class="brand-mark" src="https://flystarglobal-1409427155.cos.eu-frankfurt.myqcloud.com/flystar-ai-logo.png" alt="" width="33" height="33"><span class="brand-name">飞心<small>FLYSTAR AI PLATFORM</small></span></a>
+    <a class="brand" href="#apps" aria-label="飞心 文档首页"><span class="brand-main"><img class="brand-mark" src="https://flystarglobal-1409427155.cos.eu-frankfurt.myqcloud.com/flystar-ai-logo.png" alt="" width="26" height="26"><span class="brand-title">飞心</span></span><small class="brand-sub">FLYSTAR AI PLATFORM</small></a>
     <nav class="top-tabs" aria-label="文档分类"><a href="#guide-dashboard" data-tab="guide">使用指南</a><a href="#apps" data-tab="apps" aria-current="page">AI 应用</a><a href="#quickstart" data-tab="docs">AI 文档</a></nav>
     <div class="header-actions"><button class="search-trigger" id="open-search" aria-label="搜索文档"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><span>搜索文档、接口或应用…</span><kbd>⌘ K</kbd></button><a class="console-link" href="https://api.flystarai.com" target="_blank" rel="noopener noreferrer">进入控制台<svg class="icon" aria-hidden="true"><use href="#icon-arrow"/></svg></a><button class="menu-button" id="menu-toggle" aria-label="打开目录" aria-controls="sidebar" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#icon-menu"/></svg></button></div>
   </header>

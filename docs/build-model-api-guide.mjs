@@ -5,13 +5,19 @@
 // runtime, so this static document reuses marked, Shiki and the actual shared
 // clipboard implementation.
 import { readFile, writeFile } from "node:fs/promises";
-import { createRequire, stripTypeScriptTypes } from "node:module";
+import * as nodeModule from "node:module";
+const { createRequire } = nodeModule;
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const require = createRequire(new URL("../web/package.json", import.meta.url));
 const { Marked, Renderer } = await import(pathToFileURL(require.resolve("marked")).href);
 const { createHighlighter } = await import(pathToFileURL(require.resolve("shiki")).href);
-const { JSDOM } = await import(pathToFileURL(require.resolve("jsdom")).href);
+let JSDOM = null;
+try {
+  ({ JSDOM } = await import(pathToFileURL(require.resolve("jsdom")).href));
+} catch {
+  // Node 20 下 jsdom 可能因 require(esm) 失败，回退至轻量正则索引提取
+}
 const source = await readFile(new URL("./model-api-guide.zh-CN.md", import.meta.url), "utf8");
 for (const marker of ["<!-- guide -->", "<!-- apps -->", "<!-- docs -->"]) {
   if (!source.includes(marker)) throw new Error(`Missing ${marker} marker`);
@@ -33,7 +39,6 @@ const guideMeta = [
   ["guide-chat", "聊天"],
   ["guide-playground", "游乐场"],
   ["guide-usage-logs", "使用日志"],
-  ["guide-drawing-logs", "绘图日志"],
   ["guide-task-logs", "任务日志"],
   ["guide-wallet", "钱包"],
   ["guide-profile", "个人设置"],
@@ -215,23 +220,54 @@ function renderPage(page) {
   return markdown.parser(page.tokens);
 }
 
+function stripHtmlText(fragment) {
+  return fragment
+    .replaceAll(/<script[\s\S]*?<\/script>/giu, " ")
+    .replaceAll(/<style[\s\S]*?<\/style>/giu, " ")
+    .replaceAll(/<[^>]+>/gu, " ")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&amp;", "&")
+    .replaceAll(/\s+/gu, " ")
+    .trim();
+}
+
 function collectSearch(page, html) {
-  const document = new JSDOM(html).window.document;
-  for (const heading of document.querySelectorAll("h2, h3")) {
-    if (!heading.id) continue;
-    let content = "";
-    for (
-      let next = heading.nextElementSibling;
-      next && !/^H[23]$/u.test(next.tagName);
-      next = next.nextElementSibling
-    ) {
-      content += ` ${next.textContent}`;
+  if (JSDOM) {
+    const document = new JSDOM(html).window.document;
+    for (const heading of document.querySelectorAll("h2, h3")) {
+      if (!heading.id) continue;
+      let content = "";
+      for (
+        let next = heading.nextElementSibling;
+        next && !/^H[23]$/u.test(next.tagName);
+        next = next.nextElementSibling
+      ) {
+        content += ` ${next.textContent}`;
+      }
+      searchIndex.push({
+        title: heading.textContent,
+        id: heading.id,
+        section: page.id,
+        text: content.replaceAll(/\s+/gu, " ").trim(),
+      });
     }
+    return;
+  }
+
+  const headingRegex = /<h([23])\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/giu;
+  const matches = [...html.matchAll(headingRegex)];
+  for (let i = 0; i < matches.length; i++) {
+    const current = matches[i];
+    const nextStart = i + 1 < matches.length ? matches[i + 1].index : html.length;
+    const bodySlice = html.slice(current.index + current[0].length, nextStart);
     searchIndex.push({
-      title: heading.textContent,
-      id: heading.id,
+      title: stripHtmlText(current[3]),
+      id: current[2],
       section: page.id,
-      text: content.replaceAll(/\s+/gu, " ").trim(),
+      text: stripHtmlText(bodySlice),
     });
   }
 }
@@ -327,9 +363,17 @@ const intro = await new Marked({
     },
   },
 }).parse(introSource);
-const clipboardSource = stripTypeScriptTypes(
-  await readFile(new URL("../web/src/lib/copy-to-clipboard.ts", import.meta.url), "utf8"),
+const rawClipboardTs = await readFile(
+  new URL("../web/src/lib/copy-to-clipboard.ts", import.meta.url),
+  "utf8",
 );
+// 兼容 Node 20（无内置 stripTypeScriptTypes）与 Node 22+
+const clipboardSource =
+  typeof nodeModule.stripTypeScriptTypes === "function"
+    ? nodeModule.stripTypeScriptTypes(rawClipboardTs)
+    : rawClipboardTs
+        .replace(/function\s+fallbackCopyToClipboard\s*\(\s*text\s*:\s*string\s*\)\s*:\s*boolean/, "function fallbackCopyToClipboard(text)")
+        .replace(/export\s+async\s+function\s+copyToClipboard\s*\(\s*text\s*:\s*string\s*\)\s*:\s*Promise<boolean>/, "export async function copyToClipboard(text)");
 const template = await readFile(
   new URL("./model-api-guide.template.html", import.meta.url),
   "utf8",

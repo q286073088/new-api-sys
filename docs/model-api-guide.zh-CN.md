@@ -16,11 +16,11 @@ API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台�
 
 概览页按时间范围展示请求数、消耗额度、Token 用量和成功率，数据看板则按模型维度拆分调用趋势，用来判断哪些模型消耗最多、哪些请求失败。切换顶部的时间范围会同时刷新所有卡片和图表。
 
-![数据看板](screenshots/dashboard.png)
+![数据看板](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796112615738-dashboard.png)
 
 查看时注意三点：
 
-1. 统计只包含当前账户有权限看到的请求，管理员才能看到全站汇总。
+1. 统计只包含当前账户有权限看到的请求汇总。
 2. 消耗按实际结算记录汇总，充值和赠送额度不计入模型消耗。
 3. 图表中的时间按浏览器所在时区展示，跨时区协作时先确认时区。
 
@@ -32,13 +32,14 @@ API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台�
 
 创建步骤：
 
-1. 点击右上角「创建 API 密钥」，填写名称，选择分组和可用模型。
+1. 点击右上角「创建 API 密钥」，填写名称，可以选择单分组，全局分组和多分组。如果想一个key用多个不同分组模型请选多分组。
 2. 按需设置额度上限、过期时间和 IP 白名单；不确定时先留空，后续可以再改。
 3. 保存后复制生成的密钥，立即保存到密码管理器或服务端环境变量。
+4. 如果企业需要知道每个key的实际用量，可以点击右上角的用量统计，查看每个key的使用情况。
 
-![API 密钥列表](screenshots/api-keys.png)
+![API密钥](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796112732422-api-keys.png)
 
-![创建 API 密钥](screenshots/create-api-key.png)
+![新建密钥](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796112811439-add-key.png)
 
 列表中的每一行显示密钥名称、分组、已用额度、剩余额度和最近使用时间。点击「编辑」可以调整额度与限制，点击「禁用」会立即停止该令牌的调用，删除后无法恢复。
 
@@ -54,8 +55,6 @@ API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台�
 > 「聊天 → 聊天」提供常用聊天应用的快捷入口，用当前账户的 API Key 和接口地址一键打开应用，或把配置导入到本地客户端。
 
 列表会读取平台配置的聊天应用模板，点击后按应用支持的协议生成跳转链接或配置。需要导入配置的应用要先在本地安装对应客户端；也可以按「AI 应用」中的教程手动填写地址、密钥和模型。
-
-![聊天应用入口](screenshots/chat-presets.png)
 
 使用前确认：
 
@@ -75,7 +74,7 @@ API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台�
 2. 选择已启用的令牌，按需调整温度、最大输出等参数。
 3. 输入测试消息发送，确认能够正常返回。
 
-![游乐场](screenshots/playground.png)
+![游乐场](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796113140108-playgroud.png)
 
 游乐场走的是与 API 相同的计费链路，每次发送都会产生真实消耗。排查时先用一句短消息确认连通，再逐步加入系统提示、图片或工具调用。
 
@@ -87,7 +86,7 @@ API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台�
 
 每一行对应一次模型请求，包含时间、模型 ID、令牌名称、分组、提示与补全 Token、消耗额度和状态。点击记录可以展开请求详情，查看错误的 HTTP 状态与返回正文。
 
-![使用日志](screenshots/usage-logs.png)
+![使用日志](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796113380617-usage-logs.png)
 
 常用筛选方式：
 
@@ -97,30 +96,11 @@ API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台�
 
 日志存在延迟，刚发出的请求可能几秒后才出现。日志只用于核对，不包含完整密钥；分享排障信息时不要附带 Authorization 请求头。
 
-## 绘图日志
-
-> 在「常规 → 使用日志」中切换到「绘图日志」标签页（也可以直接打开 `/usage-logs/drawing`），这里记录图片生成与编辑类任务，包括 Midjourney 任务和平台支持的图片任务。
-
-每条记录显示任务 ID、模型、提交时间、状态和消耗。任务从提交到完成可能经历排队、生成和下载多个阶段，列表中的状态以平台最近一次同步结果为准。
-
-![绘图日志](screenshots/drawing-logs.png)
-
-排查图片任务时按以下顺序检查：
-
-1. 任务是否已经提交成功，是否拿到任务 ID。
-2. 状态是否仍在排队或生成中，图片任务通常比文本慢。
-3. 失败时查看错误正文，确认是提示词、尺寸、参考图还是上游限流导致。
-4. 已产生任务时优先查询任务，不要无条件重复提交。
-
-图片结果会保留在任务记录中，下载链接可能过期，需要长期保存时及时转存。
-
 ## 任务日志
 
 > 「常规 → 任务日志」（或「使用日志」中的「任务日志」标签页）记录视频生成、音乐生成等异步任务，对应平台的任务协议，与同步的文本和图片请求分开管理。
 
 任务日志按任务 ID 展示提交时间、模型、状态、进度和结果地址。异步任务需要先提交再轮询，日志中的状态就是平台向上游查询后的结果。
-
-![任务日志](screenshots/task-logs.png)
 
 处理异步任务时注意：
 
@@ -137,16 +117,16 @@ API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台�
 
 页面顶部显示当前余额、累计充值和累计消耗。充值区可以选择支付方式与金额，确认后跳转到对应的支付页面；兑换码区输入卡密后立即到账。
 
-![钱包](screenshots/wallet.png)
+![钱包](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796113542031-wallet.png)
 
 充值与额度说明：
 
-- 余额按平台配置的货币展示，实际扣费以模型价格和分组倍率为准。
+- 充值比例1:1，充值1块钱，到账1美金。
 - 充值到账后无需刷新令牌，额度限制按令牌自身设置独立计算。
+- 偶尔会出包月订阅，具体使用规则可看订阅的描述；我的订阅里可以设置扣款的顺序；
 - 兑换码一次性使用，兑换后不能撤回。
-- 推荐奖励在使用日志中单独记录，不计入模型消耗。
 
-支付遇到问题时先确认订单状态，再联系客服并提供订单号和时间，不要发送完整支付凭证截图。
+支付遇到问题时先确认订单状态，再联系客服并提供订单号和时间，最好发送完整支付凭证截图。
 
 ## 个人设置
 
@@ -154,25 +134,12 @@ API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台�
 
 个人资料页展示用户名、角色、注册时间和当前分组。可用模型区域列出当前账户可以调用的模型，点击模型名可以复制模型 ID，配置应用时直接粘贴。
 
-![个人设置](screenshots/profile.png)
-
-![可用模型](screenshots/profile-models.png)
-
-账户绑定支持配置平台开启的第三方登录方式，绑定后可以用对应账号登录；解绑前确认还有其他可用的登录方式，避免把自己锁在账号外。
-
-![账户绑定](screenshots/profile-bind.png)
-
-安全设置中可以修改密码、重置登录凭据和管理会话。修改密码后其他设备上的会话可能失效，需要重新登录。
-
-![安全设置](screenshots/profile-security.png)
+![个人资料](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796113954781-profile.png)
 
 其它设置包括：
 
 - 通知设置：配置接收通知的方式，平台支持邮件和 Webhook 时按提示填写。
-- 价格设置：控制是否接受未单独设置价格的模型，关闭后这类模型不会出现在可用列表中。
-- IP 记录：开启后在使用日志中显示请求来源 IP，便于排查异常调用。
-
-![通知设置](screenshots/profile-notifications.png)
+- 接受未定价模型：控制是否接受未单独设置价格的模型，关闭后这类模型不会出现在可用列表中。
 
 ## 定价
 
@@ -180,16 +147,13 @@ API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台�
 
 模型卡片显示模型 ID、输入输出单价和计价方式。点击卡片可以查看官方定价、不同分组的实际消耗价格，以及动态计费或按次计费的说明。
 
-![模型广场](screenshots/pricing.png)
-
-![价格说明](screenshots/pricing-detail.png)
+![模型广场](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796115293867-pricing.png)
 
 查看价格时注意：
 
 1. 实际扣费 = 模型价格 × 分组倍率 × 用量，分组倍率在令牌或用户分组中配置。
 2. 缓存命中的输入、图片张数、视频秒数等计费口径以模型说明为准。
-3. 动态计费会随上游价格变化，重要业务先按当前价格估算再上线。
-4. 模型广场展示的是当前可见模型，账户没有权限的模型不会出现。
+3. 状态是绿色每个点代表一个小时，绿色表示当前时间用户使用成功率100%
 
 ## 联系客服
 
@@ -197,7 +161,8 @@ API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台�
 
 点击右上角的「联系客服」打开对话框，扫码或复制客服账号。咨询时准备好账号、请求时间和具体问题，涉及调用失败时附上模型 ID、接口路径、HTTP 状态和错误正文。
 
-![联系客服](screenshots/support.png)
+![联系客服](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796114124092-support.png)
+
 
 支持范围：
 
@@ -209,6 +174,51 @@ API 地址统一为 `https://api.flystarai.com`，API Key 使用飞心控制台�
 客服工作时间以控制台公告为准，非工作时间提交的问题会在下一个工作时段处理。
 
 <!-- apps -->
+
+## WorkBuddy
+
+> AI 编程工具 · 腾讯 WorkBuddy 办公 Agent，通过自定义 OpenAI 兼容供应商接入。
+
+
+
+1. 点左下角的个人名字进入设置页面。
+
+![设置页面](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796115637499-workbuddy-1.png)
+
+![设置页面2](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796115663368-workbuddy-2.PNG)
+
+2. 在设置里找到模型，添加模型，提供商拉到最下面，选择一个自定义模型。
+
+![模型](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796115709549-workbuddy-3.PNG)
+
+![自定义模型](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796115728016-workbuddy-4.png)
+
+![自定义模型2](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796115749653-workbuddy-5.png)
+
+3. 在api平台创建key
+
+![API密钥](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796112732422-api-keys.png)
+
+![新建密钥](https://static.world-m2m.com.cn/flystar/docs/screenshots/1796112811439-add-key.png)
+
+4. 填写url，key，模型名称
+https://api.flystarai.com/v1
+上图复制api key信息。
+模型名字跟分组里的模型保持一致。具体可以在模型广场里查看模型名字。比如codex分组里可以用gpt模型
+那么模型名称就可以填gpt-6.1-sol
+
+![模型广场](https://fwsfhd63k9g.feishu.cn/d9c0c341-87b3-47fd-ac0b-62df93b03b4f)
+
+总结： WorkBuddy 的“设置 → 模型 → 自定义模型 → 添加模型”中选择“自定义”供应商：
+
+| WorkBuddy 配置项 | 填写内容 |
+| --- | --- |
+| 供应商 | `自定义` |
+| 接口地址 | `https://api.flystarai.com/v1` |
+| API Key | 飞心 API Key |
+| 模型名称 | 模型广场中的准确模型 ID |
+
+WorkBuddy 的自定义模型只支持 OpenAI 兼容协议，接口地址必须带 `/v1`，不要填写 `/v1/messages`。高级配置中勾选“工具调用”；“图片输入”和“思考模式”只在模型支持时勾选；“仅思考模式”和“自定义协议”不要勾选。点击“测试连接”通过后保存，在对话模型选择器中选中该模型并发送测试消息。
 
 ## Claude Code
 
@@ -346,6 +356,7 @@ models:
 ```
 
 `apiBase` 固定填到 `/v1`，密钥放在 `.env` 的 `OPENAI_API_KEY` 中，不要把明文写入 `config.yaml`。`useResponsesApi: false` 让 Continue 使用兼容性更广的 `/chat/completions`；只有确认所选模型支持 Responses 时才改为 `true`。`capabilities` 中的 `tool_use` 只在模型确实支持工具调用时添加，否则 Agent 模式可能报错。保存后重新加载 IDE，在模型列表中选择“飞心 Chat”并测试一次普通对话。
+
 ## Aider
 
 > AI 编程工具 · 终端 AI 结对编程助手，通过 OpenAI 兼容端点接入。
@@ -427,21 +438,6 @@ Content-Type: application/json
 
 不要在 Base URL 后面再写 `/chat/completions`、`/responses` 或 `/v1/messages`，否则会拼出重复路径。每个供应商分别填写 API Key，点击“添加模型”手动填写模型 ID 和上下文窗口，打开启用开关。用只读任务测试后，在飞心使用日志中核对模型和请求时间。
 
-## WorkBuddy
-
-> AI 编程工具 · 腾讯 WorkBuddy 办公 Agent，通过自定义 OpenAI 兼容供应商接入。
-
-在 WorkBuddy 的“设置 → 模型 → 自定义模型 → 添加模型”中选择“自定义”供应商：
-
-| WorkBuddy 配置项 | 填写内容 |
-| --- | --- |
-| 供应商 | `自定义` |
-| 接口地址 | `https://api.flystarai.com/v1` |
-| API Key | 飞心 API Key |
-| 模型名称 | 模型广场中的准确模型 ID |
-
-WorkBuddy 的自定义模型只支持 OpenAI 兼容协议，接口地址必须带 `/v1`，不要填写 `/v1/messages`。高级配置中勾选“工具调用”；“图片输入”和“思考模式”只在模型支持时勾选；“仅思考模式”和“自定义协议”不要勾选。点击“测试连接”通过后保存，在对话模型选择器中选中该模型并发送测试消息。
-
 ## DeepSeek Harness
 
 > AI 编程工具 · DeepSeek Harness Web UI，通过自定义 Responses 协议接入。
@@ -495,6 +491,7 @@ Droid 通过 `~/.factory/settings.json`（Windows 为 `%USERPROFILE%\.factory\se
 `provider` 为 `openai` 时 `baseUrl` 必须带 `/v1`；使用 Claude 模型时可改为 `provider: anthropic`，此时 `baseUrl` 填 `https://api.flystarai.com`，不带 `/v1`。`maxOutputTokens` 按模型实际输出上限填写。旧版 `~/.factory/config.json` 只在启动时复制到 `settings.json`，之后修改不再生效，请以 `settings.json` 为准。
 
 保存后重新启动 `droid`，输入 `/model`，在 Custom models 分组中选择刚添加的模型；不切换时 Droid 会使用 Factory 官方模型，请求不经过飞心。Droid CLI 需要登录 Factory 官方账号（免费）后才能使用。
+
 ## Cherry Studio
 
 > 桌面客户端 · 支持多模型对话的桌面 AI 客户端。
@@ -665,6 +662,7 @@ FEIXIN_API_KEY=sk-你的飞心密钥
 ```
 
 `baseUrl` 必须带 `/v1`，`api` 使用 `openai-completions`，模型 ID 必须与飞心实际提供的名称一致。`agents.defaults.model.primary` 的格式必须是 `供应商/模型ID`。保存后执行 `openclaw gateway restart`，再用 `openclaw models list` 检查 `feixin/` 前缀的模型，或在 Control UI 中发起一次对话。若配置未生效，先确认密钥写入的是 Gateway 能读取的 `.env`，再检查 `models.providers` 与模型引用是否对应。
+
 ## Dify
 
 > 自动化平台 · 可视化 AI 应用开发平台。
@@ -820,6 +818,7 @@ Memoh 支持接入任何 OpenAI 兼容的模型提供商。登录 Memoh 后，�
 点击“保存修改”，可点“测试连接”测试连通性，并确认顶部的启用开关已打开。点击 `Import Models` 勾选需要的模型；批量导入的模型默认是禁用状态，请在模型列表中打开对应模型的启用开关，否则机器人设置里会显示 `No models available`。
 
 在“交互方式”设置中，将“默认对话模型”选择为刚启用的飞心模型。下拉列表中没有模型时，说明导入的模型尚未启用，请先在服务商的模型列表中打开开关。Memoh 当前版本不会把聊天中上传的图片交给模型，模型只能看到附件的文件路径，需要识图时请改用其他客户端。
+
 ## Jupyter
 
 > 数据分析 · 在 JupyterLab 或 Jupyter Notebook 中通过 Python SDK 调用飞心。
