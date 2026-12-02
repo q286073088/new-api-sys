@@ -113,6 +113,59 @@ func TestResponsesUsageAccumulatorInterruptedTextFallback(t *testing.T) {
 	}
 }
 
+func TestResponsesUsageAccumulatorEstimatesPartialFunctionCall(t *testing.T) {
+	argumentText := `{"query":"one two three four five six seven eight nine ten"}`
+	for _, tc := range []struct {
+		name                string
+		modelName           string
+		withDelta           bool
+		withDone            bool
+		addedOnly           bool
+		wantEstimatedOutput bool
+	}{
+		{name: "function name delivered before arguments", modelName: "gpt-4o", addedOnly: true, wantEstimatedOutput: true},
+		{name: "completed item carries arguments", modelName: "gpt-4o", withDone: true, wantEstimatedOutput: true},
+		{name: "argument delta and completed item are counted once", modelName: "gpt-4o", withDelta: true, withDone: true, wantEstimatedOutput: true},
+		{name: "non-target models do not estimate partial function output", modelName: "deepseek-v3", withDelta: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: tc.modelName}}
+			accumulator := NewResponsesUsageAccumulator(info)
+			index := 0
+			item := &dto.ResponsesOutput{ID: "call_1", Type: dto.BuildInCallFunctionCall, Name: "lookup"}
+			accumulator.Observe(&dto.ResponsesStreamResponse{Type: dto.ResponsesOutputTypeItemAdded, OutputIndex: &index, Item: item})
+			if tc.withDelta {
+				arguments := argumentText
+				accumulator.Observe(&dto.ResponsesStreamResponse{Type: "response.function_call_arguments.delta", OutputIndex: &index, Delta: arguments})
+			}
+			if tc.withDone {
+				doneItem := *item
+				doneItem.Arguments = []byte(argumentText)
+				accumulator.Observe(&dto.ResponsesStreamResponse{Type: dto.ResponsesOutputTypeItemDone, OutputIndex: &index, Item: &doneItem})
+			}
+
+			usage := accumulator.Finish()
+			if !tc.wantEstimatedOutput {
+				assert.Zero(t, usage.CompletionTokens)
+				assert.Nil(t, usage.BillingUsage)
+				return
+			}
+			require.Positive(t, usage.CompletionTokens, "delivered function output must be included in the estimate")
+			require.NotNil(t, usage.BillingUsage)
+			assert.True(t, usage.BillingUsage.Estimated)
+			canonical, ok := usage.BillingUsage.CanonicalUsage()
+			require.True(t, ok)
+			assert.Equal(t, usage.CompletionTokens, canonical.CompletionTokens)
+			if tc.withDelta {
+				expected := CountTextToken(argumentText+"lookup", "gpt-4o")
+				assert.Equal(t, expected, usage.CompletionTokens, "the completed item must not duplicate streamed arguments")
+			}
+			if tc.addedOnly {
+				assert.Equal(t, CountTextToken("lookup", "gpt-4o"), usage.CompletionTokens)
+			}
+		})
+	}
+}
 func TestObserveResponsesOutcomeRecordsProtocolFacts(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

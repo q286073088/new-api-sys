@@ -14,14 +14,38 @@ import (
 // HTTP SSE and WebSocket transports feed the same events into it, then settle
 // Finish's usage through the normal text billing path, including interrupted
 // streams. Observe and Finish must be called by the same stream owner.
+type responsesFunctionCallOutput struct {
+	name              string
+	arguments         string
+	argumentsStreamed bool
+}
+
 type ResponsesUsageAccumulator struct {
-	info           *relaycommon.RelayInfo
-	usage          *dto.Usage
-	outputText     strings.Builder
-	imageCounter   relaycommon.ImageGenerationCallCounter
-	imageCommitted bool
-	started        bool
-	finished       bool
+	info              *relaycommon.RelayInfo
+	usage             *dto.Usage
+	outputText        strings.Builder
+	functionCalls     map[string]*responsesFunctionCallOutput
+	functionCallOrder []string
+	imageCounter      relaycommon.ImageGenerationCallCounter
+	imageCommitted    bool
+	started           bool
+	finished          bool
+}
+
+func (a *ResponsesUsageAccumulator) functionCallOutput(key string) *responsesFunctionCallOutput {
+	if key == "" {
+		return nil
+	}
+	if a.functionCalls == nil {
+		a.functionCalls = make(map[string]*responsesFunctionCallOutput)
+	}
+	if output := a.functionCalls[key]; output != nil {
+		return output
+	}
+	output := &responsesFunctionCallOutput{}
+	a.functionCalls[key] = output
+	a.functionCallOrder = append(a.functionCallOrder, key)
+	return output
 }
 
 func NewResponsesUsageAccumulator(info *relaycommon.RelayInfo) *ResponsesUsageAccumulator {
@@ -37,6 +61,14 @@ func (a *ResponsesUsageAccumulator) Observe(event *dto.ResponsesStreamResponse) 
 	}
 	a.started = true
 	ObserveResponsesOutcome(a.info, event)
+	functionCallKey := event.ItemID
+	if event.OutputIndex != nil {
+		functionCallKey = fmt.Sprintf("output:%d", *event.OutputIndex)
+	} else if event.Item != nil && event.Item.ID != "" {
+		functionCallKey = "item:" + event.Item.ID
+	} else if functionCallKey != "" {
+		functionCallKey = "item:" + functionCallKey
+	}
 	switch event.Type {
 	case "response.completed", "response.done", "response.failed", "response.incomplete", "response.cancelled", "response.canceled":
 		if event.Response != nil {
@@ -59,13 +91,40 @@ func (a *ResponsesUsageAccumulator) Observe(event *dto.ResponsesStreamResponse) 
 		}
 		a.imageCounter.Commit(a.info)
 		a.imageCommitted = true
-	case "response.output_text.delta", "response.function_call_arguments.delta",
-		"response.reasoning_summary_text.delta", "response.reasoning_text.delta", "response.refusal.delta":
+	case "response.output_text.delta", "response.reasoning_summary_text.delta",
+		"response.reasoning_text.delta", "response.refusal.delta":
 		// Every delta kind here is generated output that upstream bills as
 		// output tokens, so all of them feed the missing-usage estimate.
 		a.outputText.WriteString(event.Delta)
-	case dto.ResponsesOutputTypeItemDone:
+	case "response.function_call_arguments.delta":
+		if call := a.functionCallOutput(functionCallKey); call != nil {
+			call.argumentsStreamed = call.argumentsStreamed || event.Delta != ""
+			if event.Name != "" {
+				call.name = event.Name
+			}
+		}
+		a.outputText.WriteString(event.Delta)
+	case "response.function_call_arguments.done":
+		if event.Arguments != nil {
+			if call := a.functionCallOutput(functionCallKey); call != nil && !call.argumentsStreamed {
+				call.arguments = *event.Arguments
+			}
+		}
+	case dto.ResponsesOutputTypeItemAdded, dto.ResponsesOutputTypeItemDone:
 		if event.Item == nil {
+			return
+		}
+		if event.Item.Type == dto.BuildInCallFunctionCall {
+			if call := a.functionCallOutput(functionCallKey); call != nil {
+				if event.Item.Name != "" {
+					call.name = event.Item.Name
+				}
+				if len(event.Item.Arguments) > 0 && !call.argumentsStreamed {
+					call.arguments = string(event.Item.Arguments)
+				}
+			}
+		}
+		if event.Type == dto.ResponsesOutputTypeItemAdded {
 			return
 		}
 		switch event.Item.Type {
@@ -91,8 +150,21 @@ func (a *ResponsesUsageAccumulator) Finish() *dto.Usage {
 		a.imageCounter.Commit(a.info)
 		a.imageCommitted = true
 	}
-	if a.usage.CompletionTokens == 0 {
-		if output := a.outputText.String(); output != "" {
+	if a.usage.CompletionTokens == 0 && IsInterruptedTextBillingModel(a.info.GetUpstreamModelName()) {
+		output := a.outputText.String()
+		if len(a.functionCallOrder) > 0 {
+			var generated strings.Builder
+			generated.WriteString(output)
+			for _, key := range a.functionCallOrder {
+				call := a.functionCalls[key]
+				generated.WriteString(call.name)
+				if !call.argumentsStreamed {
+					generated.WriteString(call.arguments)
+				}
+			}
+			output = generated.String()
+		}
+		if output != "" {
 			a.usage.CompletionTokens = CountTextToken(output, a.info.GetUpstreamModelName())
 			if a.usage.CompletionTokens > 0 {
 				if a.usage.BillingUsage != nil {

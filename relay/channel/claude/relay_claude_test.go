@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
@@ -452,33 +453,141 @@ func TestOpenAIChatRequestToClaudeMessages_ClaudeOpus48ThinkingUsesAdaptiveHighE
 
 func TestClaudeHandlerEstimatesMissingOutputUsageFromContent(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
-	info := &relaycommon.RelayInfo{
-		RelayFormat: types.RelayFormatClaude,
-		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-opus-5-5"},
+	for _, tc := range []struct {
+		name                   string
+		upstreamUsage          string
+		estimatedPromptTokens  int
+		wantPromptTokens       int
+		wantCachedReadTokens   int
+		wantCachedCreateTokens int
+		wantServerToolUse      int
+	}{
+		{
+			name:                   "zero output tokens preserve upstream usage fields",
+			upstreamUsage:          `"usage":{"input_tokens":100,"output_tokens":0,"cache_read_input_tokens":10,"cache_creation_input_tokens":20,"server_tool_use":{"web_search_requests":3}}`,
+			wantPromptTokens:       100,
+			wantCachedReadTokens:   10,
+			wantCachedCreateTokens: 20,
+			wantServerToolUse:      3,
+		},
+		{
+			name:                  "missing usage is created from response content",
+			estimatedPromptTokens: 42,
+			wantPromptTokens:      42,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+			info := &relaycommon.RelayInfo{
+				RelayFormat: types.RelayFormatClaude,
+				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-opus-5-5"},
+			}
+			info.UpstreamModelName = "claude-opus-5-5"
+			info.SetEstimatePromptTokens(tc.estimatedPromptTokens)
+			body := `{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"hello world"}],"model":"claude-opus-5-5"`
+			if tc.upstreamUsage != "" {
+				body += "," + tc.upstreamUsage
+			}
+			body += "}"
+			resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
+
+			usage, apiErr := ClaudeHandler(c, resp, info)
+
+			require.Nil(t, apiErr)
+			require.NotNil(t, usage)
+			assert.Equal(t, tc.wantPromptTokens, usage.PromptTokens)
+			assert.Positive(t, usage.CompletionTokens)
+			assert.Equal(t, usage.PromptTokens+usage.CompletionTokens, usage.TotalTokens)
+			assert.Equal(t, tc.wantCachedReadTokens, usage.PromptTokensDetails.CachedTokens)
+			assert.Equal(t, tc.wantCachedCreateTokens, usage.PromptTokensDetails.CachedCreationTokens)
+			require.NotNil(t, usage.BillingUsage)
+			assert.True(t, usage.BillingUsage.Estimated)
+			canonical, ok := usage.BillingUsage.CanonicalUsage()
+			require.True(t, ok)
+			assert.Equal(t, usage.CompletionTokens, canonical.CompletionTokens)
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Contains(t, recorder.Body.String(), "hello world")
+			var downstream dto.ClaudeResponse
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &downstream))
+			require.NotNil(t, downstream.Usage)
+			assert.Equal(t, usage.CompletionTokens, downstream.Usage.OutputTokens)
+			assert.Equal(t, usage.PromptTokensDetails.CachedTokens, downstream.Usage.CacheReadInputTokens)
+			assert.Equal(t, usage.PromptTokensDetails.CachedCreationTokens, downstream.Usage.CacheCreationInputTokens)
+			if tc.wantServerToolUse > 0 {
+				require.NotNil(t, downstream.Usage.ServerToolUse)
+				assert.Equal(t, tc.wantServerToolUse, downstream.Usage.ServerToolUse.WebSearchRequests)
+			}
+		})
 	}
-	info.UpstreamModelName = "claude-opus-5-5"
-	body := `{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"hello world"}],"model":"claude-opus-5-5","usage":{"input_tokens":100,"output_tokens":0,"cache_read_input_tokens":10,"cache_creation_input_tokens":20}}`
-	resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
+}
 
-	usage, apiErr := ClaudeHandler(c, resp, info)
+func TestClaudeResponsesStreamFailureEstimatesDeliveredOutput(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previousTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 5
+	t.Cleanup(func() { constant.StreamingTimeout = previousTimeout })
+	body := `data: {"type":"message_start","message":{"id":"msg_1","role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":100,"output_tokens":0}}}
 
-	require.Nil(t, apiErr)
-	require.NotNil(t, usage)
-	assert.Equal(t, 100, usage.PromptTokens)
-	assert.Positive(t, usage.CompletionTokens)
-	assert.Equal(t, usage.PromptTokens+usage.CompletionTokens, usage.TotalTokens)
-	assert.Equal(t, 10, usage.PromptTokensDetails.CachedTokens)
-	assert.Equal(t, 20, usage.PromptTokensDetails.CachedCreationTokens)
-	require.NotNil(t, usage.BillingUsage)
-	assert.True(t, usage.BillingUsage.Estimated)
-	canonical, ok := usage.BillingUsage.CanonicalUsage()
-	require.True(t, ok)
-	assert.Equal(t, usage.CompletionTokens, canonical.CompletionTokens)
-	assert.Equal(t, http.StatusOK, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), "hello world")
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial answer"}}
+
+data: {"type":"error","error":{"type":"api_error","message":"upstream failed"}}
+
+`
+	cases := []struct {
+		name                string
+		mappedModelName     string
+		wantEstimatedOutput bool
+	}{
+		{name: "target family", mappedModelName: "claude-opus-5-5", wantEstimatedOutput: true},
+		{name: "non-target family keeps interruption error", mappedModelName: "deepseek-v3"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			info := &relaycommon.RelayInfo{
+				RelayMode:         relayconstant.RelayModeResponses,
+				RelayFormat:       types.RelayFormatOpenAIResponses,
+				IsStream:          true,
+				DisablePing:       true,
+				ChannelMeta:       &relaycommon.ChannelMeta{UpstreamModelName: tc.mappedModelName},
+				ClaudeConvertInfo: &relaycommon.ClaudeConvertInfo{},
+			}
+			info.UpstreamModelName = tc.mappedModelName
+			info.SetEstimatePromptTokens(100)
+			resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body))}
+
+			usage, apiErr := ClaudeResponsesStreamHandler(c, resp, info)
+
+			require.Error(t, apiErr)
+			assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
+			require.NotNil(t, usage)
+			assert.Contains(t, recorder.Body.String(), "partial answer")
+			assert.Contains(t, recorder.Body.String(), "response.failed")
+			assert.NotContains(t, recorder.Body.String(), "response.completed")
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, 1, strings.Count(recorder.Body.String(), "event: error"))
+			assert.Equal(t, 1, strings.Count(recorder.Body.String(), "event: response.failed"))
+			assert.True(t, info.StreamStatus.ResponseFailed())
+			if tc.wantEstimatedOutput {
+				assert.Positive(t, usage.CompletionTokens)
+				require.NotNil(t, usage.BillingUsage)
+				assert.True(t, usage.BillingUsage.Estimated)
+			} else {
+				assert.Zero(t, usage.CompletionTokens)
+				require.NotNil(t, usage.BillingUsage)
+				assert.False(t, usage.BillingUsage.Estimated)
+				canonical, ok := usage.BillingUsage.CanonicalUsage()
+				require.True(t, ok)
+				assert.Zero(t, canonical.CompletionTokens)
+			}
+		})
+	}
 }
 
 func TestClaudeHandlerStillRejectsEmptyOutputWithZeroUsage(t *testing.T) {

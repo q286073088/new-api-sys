@@ -39,9 +39,10 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 		Usage:        &dto.Usage{},
 	}
 	var streamErr *types.NewAPIError
+	var streamFailure error
 	// streamFailed means a Responses-native terminal error was sent successfully.
-	// In that case the scanner stops without a transport error and the partial
-	// upstream usage remains billable.
+	// The caller still receives an interruption error so only supported model
+	// families with delivered output can settle the partial usage.
 	streamFailed := false
 
 	sendResponsesEvent := func(eventType string, payload dto.ResponsesStreamResponse) bool {
@@ -70,6 +71,7 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 		return sendResponsesEvent(event.Type, event.Payload)
 	}
 	failResponsesStream := func(err error) bool {
+		streamFailure = err
 		failureResults, handled := state.FailResponsesStream("server_error", err.Error(), "")
 		if !handled {
 			return false
@@ -79,8 +81,16 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 				return true
 			}
 		}
+		info.StreamStatus.MarkFailed("server_error", "server_error", http.StatusInternalServerError)
 		streamFailed = true
 		return true
+	}
+	stopAfterHandledFailure := func(sr *helper.StreamResult) {
+		if streamErr != nil {
+			sr.Stop(streamErr)
+			return
+		}
+		sr.Done()
 	}
 
 	// 必须在扫描开始前声明，提前断流才能被判为不完整。
@@ -90,9 +100,9 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 		if err := common.UnmarshalJsonStr(data, &claudeResponse); err != nil {
 			logger.LogError(c, "failed to unmarshal Claude stream event: "+err.Error())
 			if failResponsesStream(err) {
-				// A nil streamErr here is intentional: the protocol-level failure
-				// event was delivered, so only the scanner needs to stop.
-				sr.Stop(streamErr)
+				// The Responses failure event is the downstream error signal. Stop
+				// scanning without adding a second transport error.
+				stopAfterHandledFailure(sr)
 				return
 			}
 			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
@@ -101,7 +111,7 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 		}
 		if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
 			if failResponsesStream(fmt.Errorf("%s", claudeError.Message)) {
-				sr.Stop(streamErr)
+				stopAfterHandledFailure(sr)
 				return
 			}
 			streamErr = types.WithClaudeError(*claudeError, http.StatusInternalServerError)
@@ -128,7 +138,7 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 		hostedEvents, consumed, err := hostedBridge.Convert(&claudeResponse, state)
 		if err != nil {
 			if failResponsesStream(err) {
-				sr.Stop(streamErr)
+				stopAfterHandledFailure(sr)
 				return
 			}
 			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
@@ -148,7 +158,7 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 		results, err := service.ConvertStreamResponseChunk(c, info, state, &claudeResponse)
 		if err != nil {
 			if failResponsesStream(err) {
-				sr.Stop(streamErr)
+				stopAfterHandledFailure(sr)
 				return
 			}
 			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
@@ -166,7 +176,11 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 		return nil, streamErr
 	}
 	if streamFailed {
-		return claudeInfo.Usage, nil
+		estimateClaudeMissingOutputUsage(c, info, mappedModelName, claudeInfo.Usage, claudeInfo.ResponseText.String())
+		if streamFailure != nil {
+			return claudeInfo.Usage, types.NewOpenAIError(streamFailure, service.ErrorCodeStreamIncomplete, http.StatusBadGateway)
+		}
+		return claudeInfo.Usage, service.StreamResponseError(info)
 	}
 	// 断流检查必须早于终止事件，客户端不能先收到正常结束再收到错误。
 	if truncated := service.StreamResponseError(info); truncated != nil {
@@ -182,6 +196,7 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 	finalResults, err := service.FinalizeStreamResponse(c, info, state)
 	if err != nil {
 		if failResponsesStream(err) {
+			estimateClaudeMissingOutputUsage(c, info, mappedModelName, claudeInfo.Usage, claudeInfo.ResponseText.String())
 			return claudeInfo.Usage, streamErr
 		}
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)

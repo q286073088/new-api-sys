@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/model_setting"
+	"github.com/tidwall/sjson"
 
 	"github.com/gin-gonic/gin"
 )
@@ -444,6 +445,29 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		claudeInfo.Usage.ClaudeCacheCreation5mTokens = claudeResponse.Usage.GetCacheCreation5mTokens()
 		claudeInfo.Usage.ClaudeCacheCreation1hTokens = claudeResponse.Usage.GetCacheCreation1hTokens()
 	}
+	outputText := claudeResponseGeneratedText(&claudeResponse)
+	missingOutput := claudeInfo.Usage.CompletionTokens == 0
+	missingClaudeUsage := claudeResponse.Usage == nil
+	estimateClaudeMissingOutputUsage(c, info, mappedModelName, claudeInfo.Usage, outputText)
+	estimatedOutput := missingOutput && claudeInfo.Usage.CompletionTokens > 0
+	if estimatedOutput {
+		if missingClaudeUsage {
+			claudeResponse.Usage = &dto.ClaudeUsage{
+				InputTokens:                 claudeInfo.Usage.PromptTokens,
+				CacheReadInputTokens:        claudeInfo.Usage.PromptTokensDetails.CachedTokens,
+				CacheCreationInputTokens:    claudeInfo.Usage.PromptTokensDetails.CachedCreationTokens,
+				ClaudeCacheCreation5mTokens: claudeInfo.Usage.ClaudeCacheCreation5mTokens,
+				ClaudeCacheCreation1hTokens: claudeInfo.Usage.ClaudeCacheCreation1hTokens,
+			}
+			if claudeInfo.Usage.ClaudeCacheCreation5mTokens > 0 || claudeInfo.Usage.ClaudeCacheCreation1hTokens > 0 {
+				claudeResponse.Usage.CacheCreation = &dto.ClaudeCacheCreationUsage{
+					Ephemeral5mInputTokens: claudeInfo.Usage.ClaudeCacheCreation5mTokens,
+					Ephemeral1hInputTokens: claudeInfo.Usage.ClaudeCacheCreation1hTokens,
+				}
+			}
+		}
+		claudeResponse.Usage.OutputTokens = claudeInfo.Usage.CompletionTokens
+	}
 	var responseData []byte
 	switch info.RelayFormat {
 	case types.RelayFormatOpenAI:
@@ -471,6 +495,23 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 	case types.RelayFormatClaude:
 		responseData = data
+		if estimatedOutput {
+			var usageJSON []byte
+			usagePath := "usage.output_tokens"
+			if missingClaudeUsage {
+				usagePath = "usage"
+				usageJSON, err = common.Marshal(claudeResponse.Usage)
+			} else {
+				usageJSON, err = common.Marshal(claudeInfo.Usage.CompletionTokens)
+			}
+			if err != nil {
+				return types.NewError(err, types.ErrorCodeBadResponseBody)
+			}
+			responseData, err = sjson.SetRawBytes(responseData, usagePath, usageJSON)
+			if err != nil {
+				return types.NewError(err, types.ErrorCodeBadResponseBody)
+			}
+		}
 	case types.RelayFormatGemini:
 		{
 			convertResult, convertErr := service.ConvertResponse(c, info, types.RelayFormatGemini, &claudeResponse)
@@ -498,8 +539,6 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 	}
 
-	outputText := claudeResponseGeneratedText(&claudeResponse)
-	estimateClaudeMissingOutputUsage(c, info, mappedModelName, claudeInfo.Usage, outputText)
 	if err := service.ValidateTextUsage(c, info, claudeInfo.Usage); err != nil {
 		return err
 	}

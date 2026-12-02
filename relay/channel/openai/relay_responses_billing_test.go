@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -233,6 +234,61 @@ func runResponsesImageBillingStream(t *testing.T, events ...string) *relaycommon
 	require.NotNil(t, info.ResponsesUsageInfo)
 	require.Contains(t, info.ResponsesUsageInfo.BuiltInTools, dto.BuildInToolImageGeneration)
 	return info
+}
+
+func TestOaiResponsesStreamHandlerTreatsFailedTerminalAsInterrupted(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 5
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	for _, tc := range []struct {
+		name                string
+		modelName           string
+		wantEstimatedOutput bool
+	}{
+		{name: "target model estimates delivered output", modelName: "gpt-4o", wantEstimatedOutput: true},
+		{name: "non-target model remains unestimated", modelName: "deepseek-v3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			info := &relaycommon.RelayInfo{
+				IsStream:    true,
+				DisablePing: true,
+				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: tc.modelName},
+			}
+			info.UpstreamModelName = tc.modelName
+			info.SetEstimatePromptTokens(100)
+			body := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial answer\"}\n\n" +
+				"data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"model\":\"" + tc.modelName + "\",\"usage\":{\"input_tokens\":100,\"output_tokens\":0,\"total_tokens\":100}}}\n\n"
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+			}
+
+			usage, apiErr := OaiResponsesStreamHandler(c, info, resp)
+
+			require.Error(t, apiErr)
+			assert.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
+			require.NotNil(t, usage)
+			assert.Contains(t, recorder.Body.String(), "partial answer")
+			assert.Contains(t, recorder.Body.String(), "response.failed")
+			assert.NotContains(t, recorder.Body.String(), "response.completed")
+			if tc.wantEstimatedOutput {
+				assert.Positive(t, usage.CompletionTokens)
+				require.NotNil(t, usage.BillingUsage)
+				assert.True(t, usage.BillingUsage.Estimated)
+			} else {
+				assert.Zero(t, usage.CompletionTokens)
+				if usage.BillingUsage != nil {
+					assert.False(t, usage.BillingUsage.Estimated)
+				}
+			}
+		})
+	}
 }
 
 func TestOaiResponsesStreamHandlerDeduplicatesCompletedImageOutput(t *testing.T) {
