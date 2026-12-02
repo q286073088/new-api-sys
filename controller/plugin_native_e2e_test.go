@@ -55,8 +55,12 @@ func (b *nativeRouteBilling) GetPreConsumedQuota() int {
 }
 
 func (b *nativeRouteBilling) Reserve(quota int) error {
+	if quota <= b.preConsumed {
+		return nil
+	}
+	delta := quota - b.preConsumed
 	b.events = append(b.events, "reserve")
-	if err := model.DecreaseUserQuota(b.userID, quota, true); err != nil {
+	if err := model.DecreaseUserQuota(b.userID, delta, true); err != nil {
 		return err
 	}
 	b.preConsumed = quota
@@ -79,6 +83,9 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	previousRedisEnabled := common.RedisEnabled
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := database.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, database.AutoMigrate(&model.User{}, &model.Channel{}, &model.Task{}, &model.Log{}))
 	model.DB = database
 	model.LOG_DB = database

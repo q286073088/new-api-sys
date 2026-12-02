@@ -105,7 +105,9 @@ func (b *StreamWriteBudget) Deadline(now time.Time, n int) time.Time {
 	if b.drainBy.Before(now) {
 		b.drainBy = now
 	}
-	b.drainBy = b.drainBy.Add(time.Duration(n) * time.Second / streamMinClientRate)
+	if n > 0 {
+		b.drainBy = b.drainBy.Add(time.Duration(n) * time.Second / streamMinClientRate)
+	}
 	return b.drainBy.Add(streamWriteTimeout)
 }
 
@@ -122,6 +124,18 @@ func (w *streamResponseWriter) Write(p []byte) (int, error) {
 func (w *streamResponseWriter) WriteString(s string) (int, error) {
 	_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(w.budget.Deadline(time.Now(), len(s)))
 	return w.ResponseWriter.WriteString(s)
+}
+
+// WriteKeepalive applies the stream write budget before delegating keepalive
+// writes so PingData does not bypass the deadline when unwrapping a response
+// writer such as textResponseWriter.
+func (w *streamResponseWriter) WriteKeepalive(p []byte) error {
+	_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(w.budget.Deadline(time.Now(), len(p)))
+	if writer, ok := UnwrapWriterAs[interface{ WriteKeepalive([]byte) error }](w.ResponseWriter); ok {
+		return writer.WriteKeepalive(p)
+	}
+	_, err := w.ResponseWriter.Write(p)
+	return err
 }
 
 // Unwrap lets http.ResponseController reach the connection.

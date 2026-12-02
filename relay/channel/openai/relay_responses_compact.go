@@ -36,7 +36,9 @@ func OaiResponsesCompactionHandler(c *gin.Context, resp *http.Response, info *re
 		usage.TotalTokens = compactResp.Usage.TotalTokens
 		if compactResp.Usage.InputTokensDetails != nil {
 			usage.PromptTokensDetails.CachedTokens = compactResp.Usage.InputTokensDetails.CachedTokens
+			usage.PromptTokensDetails.CachedCreationTokens = compactResp.Usage.InputTokensDetails.CachedCreationTokens
 			usage.PromptTokensDetails.CacheWriteTokens = compactResp.Usage.InputTokensDetails.CacheWriteTokens
+			usage.PromptTokensDetails.CacheCreationInputTokens = compactResp.Usage.InputTokensDetails.CacheCreationInputTokens
 		}
 	}
 	if err := service.ValidateTextUsage(c, info, &usage); err != nil {

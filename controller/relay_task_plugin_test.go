@@ -110,15 +110,18 @@ func TestTaskSubmissionPreservesPreConsumeRetryPolicy(t *testing.T) {
 }
 
 type taskSubmissionTestBilling struct {
-	events     *[]string
-	settleErr  error
-	reserveErr error
-	onSettle   func()
-	refunds    int
+	events        *[]string
+	settleErr     error
+	reserveErr    error
+	onSettle      func()
+	refunds       int
+	preConsumed   int
+	settledQuotas []int
 }
 
-func (b *taskSubmissionTestBilling) Settle(int) error {
+func (b *taskSubmissionTestBilling) Settle(quota int) error {
 	*b.events = append(*b.events, "settle")
+	b.settledQuotas = append(b.settledQuotas, quota)
 	if b.onSettle != nil {
 		b.onSettle()
 	}
@@ -131,7 +134,7 @@ func (b *taskSubmissionTestBilling) Refund(*gin.Context) {
 }
 
 func (b *taskSubmissionTestBilling) NeedsRefund() bool        { return b.refunds == 0 }
-func (b *taskSubmissionTestBilling) GetPreConsumedQuota() int { return 0 }
+func (b *taskSubmissionTestBilling) GetPreConsumedQuota() int { return b.preConsumed }
 func (b *taskSubmissionTestBilling) Reserve(int) error {
 	*b.events = append(*b.events, "reserve")
 	return b.reserveErr
@@ -756,4 +759,81 @@ func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {
 	assert.Equal(t, []string{"reserve", "refund"}, events)
 	assert.Equal(t, 1, billing.refunds)
 	assert.False(t, c.Writer.Written())
+}
+
+func TestExecuteTaskSubmissionRelayedStreamSettlesOnCancelOrFailure(t *testing.T) {
+	previousLogConsume := common.LogConsumeEnabled
+	previousMemoryCache := common.MemoryCacheEnabled
+	previousRedisEnabled := common.RedisEnabled
+	common.LogConsumeEnabled = false
+	common.MemoryCacheEnabled = false
+	common.RedisEnabled = false
+	t.Cleanup(func() {
+		common.LogConsumeEnabled = previousLogConsume
+		common.MemoryCacheEnabled = previousMemoryCache
+		common.RedisEnabled = previousRedisEnabled
+	})
+
+	t.Run("client cancels after stream written", func(t *testing.T) {
+		events := []string{}
+		setupTaskSubmissionDatabase(t, true, &events)
+		billing := &taskSubmissionTestBilling{events: &events, preConsumed: 300}
+		c := taskSubmissionTestContext()
+		reqCtx, cancel := context.WithCancel(c.Request.Context())
+		c.Request = c.Request.WithContext(reqCtx)
+		info := taskSubmissionRelayInfo(billing)
+
+		outcome, taskErr := executeTaskSubmissionWith(c, info, func(c *gin.Context, _ *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+			_, err := c.Writer.Write([]byte("data: ok\n\n"))
+			require.NoError(t, err)
+			cancel()
+			return &relay.TaskSubmitResult{Platform: "plugin", Quota: 500, Immediate: &relaycommon.TaskInfo{Status: "SUCCESS"}}, nil
+		})
+		require.Nil(t, taskErr)
+		require.NotNil(t, outcome)
+		assert.Equal(t, []string{"reserve", "insert", "settle"}, events)
+		assert.Equal(t, []int{500}, billing.settledQuotas)
+		assert.Equal(t, 0, billing.refunds)
+	})
+
+	t.Run("submit fails after stream written settles pre-consumed without retry", func(t *testing.T) {
+		events := []string{}
+		setupTaskSubmissionDatabase(t, true, &events)
+		billing := &taskSubmissionTestBilling{events: &events, preConsumed: 300}
+		c := taskSubmissionTestContext()
+		info := taskSubmissionRelayInfo(billing)
+		attempts := 0
+
+		outcome, taskErr := executeTaskSubmissionWith(c, info, func(c *gin.Context, _ *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+			attempts++
+			_, err := c.Writer.Write([]byte("data: partial\n\n"))
+			require.NoError(t, err)
+			return nil, service.TaskErrorWrapper(errors.New("upstream broke"), "fail", http.StatusBadGateway)
+		})
+		require.Nil(t, outcome)
+		require.NotNil(t, taskErr)
+		assert.Equal(t, 1, attempts)
+		assert.Equal(t, []string{"settle"}, events)
+		assert.Equal(t, []int{300}, billing.settledQuotas)
+		assert.Equal(t, 0, billing.refunds)
+	})
+
+	t.Run("insert failure after stream written settles once", func(t *testing.T) {
+		events := []string{}
+		setupTaskSubmissionDatabase(t, false, &events)
+		billing := &taskSubmissionTestBilling{events: &events, preConsumed: 300, reserveErr: errors.New("over budget")}
+		c := taskSubmissionTestContext()
+		info := taskSubmissionRelayInfo(billing)
+
+		outcome, taskErr := executeTaskSubmissionWith(c, info, func(c *gin.Context, _ *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+			_, err := c.Writer.Write([]byte("data: done\n\n"))
+			require.NoError(t, err)
+			return &relay.TaskSubmitResult{Platform: "plugin", Quota: 600, Immediate: &relaycommon.TaskInfo{Status: "SUCCESS"}}, nil
+		})
+		require.Nil(t, outcome)
+		require.NotNil(t, taskErr)
+		assert.Equal(t, []string{"reserve", "insert", "settle"}, events)
+		assert.Equal(t, []int{600}, billing.settledQuotas)
+		assert.Equal(t, 0, billing.refunds)
+	})
 }

@@ -699,4 +699,45 @@ func TestStreamWriteBudget_DeadlineScalesAndResetsAfterIdle(t *testing.T) {
 	tLater := t0.Add(10 * time.Second)
 	d3 := budget.Deadline(tLater, 8<<10)
 	assert.Equal(t, tLater.Add(streamWriteTimeout+1*time.Second), d3)
+
+	// 非正字节数不能倒退 drainBy
+	d4 := budget.Deadline(tLater, -8<<10)
+	assert.Equal(t, d3, d4)
+}
+
+type deadlineTrackingKeepaliveWriter struct {
+	gin.ResponseWriter
+	deadlines           []time.Time
+	deadlineOnKeepalive time.Time
+	keepaliveCalled     bool
+}
+
+func (w *deadlineTrackingKeepaliveWriter) SetWriteDeadline(d time.Time) error {
+	w.deadlines = append(w.deadlines, d)
+	return nil
+}
+
+func (w *deadlineTrackingKeepaliveWriter) WriteKeepalive(p []byte) error {
+	w.keepaliveCalled = true
+	if len(w.deadlines) > 0 {
+		w.deadlineOnKeepalive = w.deadlines[len(w.deadlines)-1]
+	}
+	_, err := w.ResponseWriter.Write(p)
+	return err
+}
+
+func TestStreamResponseWriter_KeepaliveAppliesWriteDeadline(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+
+	inner := &deadlineTrackingKeepaliveWriter{ResponseWriter: c.Writer}
+	c.Writer = &streamResponseWriter{ResponseWriter: inner}
+
+	before := time.Now()
+	require.NoError(t, PingData(c))
+	assert.True(t, inner.keepaliveCalled)
+	assert.False(t, inner.deadlineOnKeepalive.IsZero(), "keepalive write must run under an armed write deadline")
+	assert.True(t, inner.deadlineOnKeepalive.After(before.Add(streamWriteTimeout-time.Second)))
 }

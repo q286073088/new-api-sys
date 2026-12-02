@@ -610,3 +610,86 @@ func TestClaudeHandlerStillRejectsEmptyOutputWithZeroUsage(t *testing.T) {
 	assert.Equal(t, service.ErrorCodeEmptyResponse, apiErr.GetErrorCode())
 	assert.False(t, c.Writer.Written())
 }
+
+func TestHandleStreamFinalResponse_CachedPromptAndZeroOutputRefusal(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	t.Run("fully cached prompt with output preserves zero input_tokens", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		info := &relaycommon.RelayInfo{
+			RelayFormat: types.RelayFormatClaude,
+			ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-opus-5-5"},
+		}
+		info.UpstreamModelName = "claude-opus-5-5"
+		info.SetEstimatePromptTokens(999)
+		claudeInfo := &ClaudeResponseInfo{
+			Done: true,
+			Usage: &dto.Usage{
+				PromptTokens:     0,
+				CompletionTokens: 12,
+				PromptTokensDetails: dto.InputTokenDetails{
+					CachedTokens: 500,
+				},
+			},
+		}
+		claudeInfo.ResponseText.WriteString("ok")
+
+		apiErr := HandleStreamFinalResponse(c, info, claudeInfo)
+		require.Nil(t, apiErr)
+		assert.Equal(t, 0, claudeInfo.Usage.PromptTokens, "fully cached prompt must not be overwritten with estimated input tokens")
+		assert.Equal(t, 500, claudeInfo.Usage.PromptTokensDetails.CachedTokens)
+		assert.Equal(t, 12, claudeInfo.Usage.CompletionTokens)
+	})
+
+	t.Run("refusal before any output keeps zero completion_tokens and rejects as empty", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		info := &relaycommon.RelayInfo{
+			RelayFormat: types.RelayFormatClaude,
+			ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-opus-5-5"},
+		}
+		info.UpstreamModelName = "claude-opus-5-5"
+		info.SetEstimatePromptTokens(999)
+		claudeInfo := &ClaudeResponseInfo{
+			Done: true,
+			Usage: &dto.Usage{
+				PromptTokens:     0,
+				CompletionTokens: 0,
+				PromptTokensDetails: dto.InputTokenDetails{
+					CachedTokens: 500,
+				},
+			},
+		}
+
+		apiErr := HandleStreamFinalResponse(c, info, claudeInfo)
+		require.NotNil(t, apiErr)
+		assert.Equal(t, service.ErrorCodeEmptyResponse, apiErr.GetErrorCode())
+		assert.Equal(t, 0, claudeInfo.Usage.PromptTokens)
+		assert.Equal(t, 0, claudeInfo.Usage.CompletionTokens)
+	})
+
+	t.Run("interrupted fully cached prompt does not double-bill input", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		info := &relaycommon.RelayInfo{
+			RelayFormat: types.RelayFormatClaude,
+			ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "claude-opus-5-5"},
+		}
+		info.UpstreamModelName = "claude-opus-5-5"
+		info.SetEstimatePromptTokens(999)
+		usage := &dto.Usage{
+			PromptTokens: 0,
+			PromptTokensDetails: dto.InputTokenDetails{
+				CachedTokens: 500,
+			},
+		}
+
+		estimateClaudeMissingOutputUsage(c, info, "claude-opus-5-5", usage, "partial output")
+		assert.Equal(t, 0, usage.PromptTokens)
+		assert.Positive(t, usage.CompletionTokens)
+	})
+}

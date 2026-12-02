@@ -91,7 +91,7 @@ func estimateClaudeMissingOutputUsage(c *gin.Context, info *relaycommon.RelayInf
 		return
 	}
 	estimated := service.ResponseText2Usage(c, outputText, mappedModelName, usage.PromptTokens)
-	if usage.PromptTokens == 0 {
+	if buildOpenAIStyleUsageFromClaudeUsage(usage).PromptTokens == 0 {
 		usage.PromptTokens = info.GetEstimatePromptTokens()
 	}
 	usage.CompletionTokens = estimated.CompletionTokens

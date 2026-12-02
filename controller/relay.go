@@ -548,14 +548,36 @@ func executeTaskSubmissionWith(
 	var result *relay.TaskSubmitResult
 	var taskErr *taskdto.TaskError
 	durable := false
+	settled := false
 	stage := "start"
 	defer func() {
-		// The client of a relayed event stream already holds the vendor's
-		// work, so the submission is billed instead of refunded.
-		if !durable && relayInfo.Billing != nil && !c.Writer.Written() {
-			diagnostics.refund(stage)
-			relayInfo.Billing.Refund(c)
+		if durable || settled || relayInfo.Billing == nil {
+			return
 		}
+		// The client of a relayed event stream already holds the vendor's
+		// work, so the submission is settled instead of refunded.
+		if c.Writer.Written() {
+			settleQuota := relayInfo.Billing.GetPreConsumedQuota()
+			if result != nil && result.Quota >= 0 {
+				settleQuota = result.Quota
+			}
+			if settleErr := service.SettleBilling(c, relayInfo, settleQuota); settleErr != nil {
+				common.SysError("settle task billing error: " + settleErr.Error())
+				return
+			}
+			fallbackTask := model.InitTask(constant.TaskPlatform(c.GetString("platform")), relayInfo)
+			if result != nil {
+				fallbackTask.Platform = result.Platform
+				fallbackTask.PrivateData.UpstreamTaskID = result.UpstreamTaskID
+				fallbackTask.Data = result.TaskData
+			}
+			fallbackTask.Quota = settleQuota
+			fallbackTask.Action = relayInfo.Action
+			service.LogTaskConsumption(c, relayInfo, fallbackTask)
+			return
+		}
+		diagnostics.refund(stage)
+		relayInfo.Billing.Refund(c)
 	}()
 	stage = "before_attempt"
 	if requestErr := c.Request.Context().Err(); requestErr != nil {
@@ -616,7 +638,7 @@ func executeTaskSubmissionWith(
 
 		stage = "submit"
 		result, taskErr = submit(c, relayInfo)
-		if requestErr := c.Request.Context().Err(); requestErr != nil {
+		if requestErr := c.Request.Context().Err(); requestErr != nil && !c.Writer.Written() {
 			diagnostics.cancelled("after_submit", retryParam.Attempt+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 			break
@@ -624,6 +646,9 @@ func executeTaskSubmissionWith(
 		if taskErr == nil {
 			diagnostics.attemptSucceeded(retryParam.Attempt+1, result)
 			break
+		}
+		if c.Writer.Written() {
+			taskErr.NoRetry = true
 		}
 
 		taskAPIError := taskSubmissionAPIError(taskErr)
@@ -660,7 +685,7 @@ func executeTaskSubmissionWith(
 		diagnostics.failed("submit", "missing_result", taskErr, false)
 		return nil, taskErr
 	}
-	if requestErr := c.Request.Context().Err(); requestErr != nil {
+	if requestErr := c.Request.Context().Err(); requestErr != nil && !c.Writer.Written() {
 		diagnostics.cancelled("before_reserve", retryParam.GetRetry()+1)
 		return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 	}
@@ -684,7 +709,7 @@ func executeTaskSubmissionWith(
 			diagnostics.reserve("reserve_complete", result.Quota)
 		}
 	}
-	if requestErr := c.Request.Context().Err(); requestErr != nil {
+	if requestErr := c.Request.Context().Err(); requestErr != nil && !c.Writer.Written() {
 		diagnostics.cancelled("before_insert", retryParam.GetRetry()+1)
 		return nil, service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
 	}
@@ -755,13 +780,18 @@ func executeTaskSubmissionWith(
 		}
 	}
 	diagnostics.insertStart(task)
-	if insertErr := task.InsertWithContext(c.Request.Context(), insertOmits...); insertErr != nil {
+	insertCtx := c.Request.Context()
+	if c.Writer.Written() {
+		insertCtx = context.WithoutCancel(insertCtx)
+	}
+	if insertErr := task.InsertWithContext(insertCtx, insertOmits...); insertErr != nil {
 		common.SysError("insert task error: " + insertErr.Error())
 		taskErr = service.TaskErrorWrapperLocal(errors.New("failed to persist task"), "task_insert_failed", http.StatusInternalServerError)
 		diagnostics.failed("insert", "database_error", taskErr, false)
 		// The client of a relayed event stream already holds the vendor's
 		// work, so it is settled and logged without a task row.
 		if c.Writer.Written() {
+			settled = true
 			if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
 				common.SysError("settle task billing error: " + settleErr.Error())
 				return nil, taskErr

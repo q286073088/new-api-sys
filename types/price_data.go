@@ -7,10 +7,13 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// Long-lived cache writes cost a fixed multiple of the short write price.
+// Anthropic prompt-caching write multipliers relative to base input (5m = 1.25x,
+// 1h = 2x input, i.e. 1h = 6/3.75 = 1.6x of 5m).
 const (
 	// https://docs.claude.com/en/docs/build-with-claude/prompt-caching#1-hour-cache-duration
-	ClaudeCacheCreation1hMultiplier = 6 / 3.75
+	ClaudeCacheCreation5mMultiplier      = 1.25
+	ClaudeCacheCreation1hMultiplier      = 6 / 3.75
+	ClaudeCacheCreation1hInputMultiplier = 2.0
 )
 
 type GroupRatioInfo struct {

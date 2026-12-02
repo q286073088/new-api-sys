@@ -32,7 +32,7 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 	cc5m := float64(usage.PromptTokensDetails.CacheCreationTokensTotal())
 	cc1h := float64(0)
 
-	if usage.UsageSemantic == "anthropic" {
+	if isClaudeUsageSemantic || usage.UsageSemantic == "anthropic" {
 		// Upstreams may report the cache-write total without a full 5m/1h
 		// split; the unlabelled remainder is billed as 5m writes.
 		split5m, split1h := relayconvert.NormalizeCacheCreationSplit(
@@ -90,17 +90,22 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 
 	if isClaudeUsageSemantic {
 		// Anthropic input excludes cache reads and writes. When they have no
-		// separate price, merge those tokens into the input category instead.
+		// separate price, fold them into the remaining billed categories using
+		// Anthropic's standard write multipliers (5m = 1.25x input, 1h = 2x
+		// input or 1.6x of 5m) so omitting cc/cc1h never underbills cache writes.
 		if !usedVars["cr"] {
 			p += cr
 		}
-		if !usedVars["cc1h"] {
+		if !usedVars["cc"] {
+			p += cc5m * hosttypes.ClaudeCacheCreation5mMultiplier
+			cc5m = 0
+			if !usedVars["cc1h"] {
+				p += cc1h * hosttypes.ClaudeCacheCreation1hInputMultiplier
+				cc1h = 0
+			}
+		} else if !usedVars["cc1h"] {
 			cc5m += cc1h * hosttypes.ClaudeCacheCreation1hMultiplier
 			cc1h = 0
-		}
-		if !usedVars["cc"] {
-			p += cc5m
-			cc5m = 0
 		}
 	} else {
 		if usedVars["cr"] {

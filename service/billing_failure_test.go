@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -235,4 +236,51 @@ func TestBillingFailureCompensationIsDurableAndDoesNotBlindlyRefundToken(t *test
 		}
 	}
 	assert.Equal(t, 1000, getTokenRemainQuota(t, info.TokenId), "unknown additive write results must never trigger automatic credits")
+}
+
+func TestPreConsumeBillingRetryReserveBeforeSubmitAndFullRefund(t *testing.T) {
+	t.Run("insufficient wallet quota on retry rejects without overdraft", func(t *testing.T) {
+		c, info := billingFailureFixture(t)
+		info.ForcePreConsume = true
+
+		require.Nil(t, PreConsumeBilling(c, 400, info))
+		wallet, err := model.GetUserQuota(info.UserId, false)
+		require.NoError(t, err)
+		assert.Equal(t, 600, wallet)
+		assert.Equal(t, 600, getTokenRemainQuota(t, info.TokenId))
+
+		// Retry switches to a more expensive channel (1200 > 1000 initial wallet).
+		apiErr := PreConsumeBilling(c, 1200, info)
+		require.NotNil(t, apiErr)
+		assert.Equal(t, http.StatusForbidden, apiErr.StatusCode)
+		assert.Equal(t, types.ErrorCodeInsufficientUserQuota, apiErr.GetErrorCode())
+		assert.True(t, types.IsSkipRetryError(apiErr))
+
+		// Wallet and token balances must remain untouched by the rejected delta.
+		wallet, err = model.GetUserQuota(info.UserId, false)
+		require.NoError(t, err)
+		assert.Equal(t, 600, wallet)
+		assert.Equal(t, 600, getTokenRemainQuota(t, info.TokenId))
+		assert.Equal(t, 400, info.Billing.GetPreConsumedQuota())
+	})
+
+	t.Run("multiple wallet reserves accumulate and refund full amount", func(t *testing.T) {
+		c, info := billingFailureFixture(t)
+		info.ForcePreConsume = true
+
+		require.Nil(t, PreConsumeBilling(c, 300, info))
+		require.Nil(t, PreConsumeBilling(c, 750, info))
+
+		wallet, err := model.GetUserQuota(info.UserId, false)
+		require.NoError(t, err)
+		assert.Equal(t, 250, wallet)
+		assert.Equal(t, 250, getTokenRemainQuota(t, info.TokenId))
+		assert.Equal(t, 750, info.Billing.GetPreConsumedQuota())
+
+		info.Billing.Refund(c)
+		require.Eventually(t, func() bool {
+			w, wErr := model.GetUserQuota(info.UserId, false)
+			return wErr == nil && w == 1000 && getTokenRemainQuota(t, info.TokenId) == 1000
+		}, 2*time.Second, 10*time.Millisecond, "refund must restore the full accumulated wallet and token reservation")
+	})
 }

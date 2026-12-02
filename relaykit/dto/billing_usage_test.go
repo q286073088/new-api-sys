@@ -146,3 +146,20 @@ func TestBillingUsageJSONUsesProtocolNamedFields(t *testing.T) {
 	assert.Nil(t, clone.ClaudeUsage.BillingUsage)
 	assert.Nil(t, clone.GeminiUsageMetadata.BillingUsage)
 }
+
+func TestOpenAICacheCreationInputTokensPreservedAcrossBillingUsageAndMerge(t *testing.T) {
+	chatOnly := &Usage{PromptTokensDetails: InputTokenDetails{CacheCreationInputTokens: 40}}
+	assert.True(t, HasOpenAIUsageTokens(chatOnly))
+	assert.Equal(t, 40, chatOnly.PromptTokensDetails.CacheCreationTokensTotal())
+
+	responsesOnly := &Usage{InputTokensDetails: &InputTokenDetails{CacheCreationInputTokens: 55}}
+	assert.True(t, HasOpenAIUsageTokens(responsesOnly))
+	canonical, ok := NewOpenAIResponsesBillingUsage(responsesOnly).CanonicalUsage()
+	require.True(t, ok)
+	assert.Equal(t, 55, canonical.PromptTokensDetails.CacheCreationInputTokens)
+	assert.Equal(t, 55, canonical.PromptTokensDetails.CacheCreationTokensTotal())
+
+	merged := MergeUsageNonZero(&Usage{}, responsesOnly)
+	require.NotNil(t, merged.InputTokensDetails)
+	assert.Equal(t, 55, merged.InputTokensDetails.CacheCreationInputTokens)
+}

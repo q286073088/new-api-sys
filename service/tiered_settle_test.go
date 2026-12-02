@@ -1629,7 +1629,7 @@ func TestSubscriptionGroupsAutoRetryKeepsScopeAndModelPermissions(t *testing.T) 
 
 func TestBuildTieredTokenParams_ClaudeCacheSplitAndFallback(t *testing.T) {
 	// 未完整拆分 5m/1h 的 Claude 缓存写入，差额应归入 5m 计费；
-	// 表达式未配置 cc1h / cc 时按倍数逐级回退，不可免费。
+	// 表达式未配置 cc / cc1h 时按 Anthropic 1.25x / 2x（或 1h=1.6x 5m）回退，不可少计费。
 	usage := &dto.Usage{
 		PromptTokens:                100,
 		CompletionTokens:            20,
@@ -1649,11 +1649,25 @@ func TestBuildTieredTokenParams_ClaudeCacheSplitAndFallback(t *testing.T) {
 	assert.Equal(t, 200.0, paramsWithBoth.Len)
 
 	paramsWithoutCC1h := BuildTieredTokenParams(usage, true, map[string]bool{"cr": true, "cc": true})
+	assert.Equal(t, 100.0, paramsWithoutCC1h.P)
 	assert.Equal(t, 0.0, paramsWithoutCC1h.CC1h)
 	assert.InDelta(t, 70.0+20.0*types.ClaudeCacheCreation1hMultiplier, paramsWithoutCC1h.CC, 1e-6)
 
-	paramsWithoutCC := BuildTieredTokenParams(usage, true, map[string]bool{"cr": true})
-	assert.Equal(t, 0.0, paramsWithoutCC.CC)
-	assert.Equal(t, 0.0, paramsWithoutCC.CC1h)
-	assert.InDelta(t, 100.0+70.0+20.0*types.ClaudeCacheCreation1hMultiplier, paramsWithoutCC.P, 1e-6)
+	paramsWithoutCCOnly := BuildTieredTokenParams(usage, true, map[string]bool{"cr": true, "cc1h": true})
+	assert.Equal(t, 0.0, paramsWithoutCCOnly.CC)
+	assert.Equal(t, 20.0, paramsWithoutCCOnly.CC1h)
+	assert.InDelta(t, 100.0+70.0*types.ClaudeCacheCreation5mMultiplier, paramsWithoutCCOnly.P, 1e-6)
+
+	paramsWithoutBoth := BuildTieredTokenParams(usage, true, map[string]bool{"cr": true})
+	assert.Equal(t, 0.0, paramsWithoutBoth.CC)
+	assert.Equal(t, 0.0, paramsWithoutBoth.CC1h)
+	assert.InDelta(t, 100.0+70.0*types.ClaudeCacheCreation5mMultiplier+20.0*types.ClaudeCacheCreation1hInputMultiplier, paramsWithoutBoth.P, 1e-6)
+
+	// 当 isClaudeUsageSemantic=true 但 UsageSemantic 未显式填充时，同样拆分并计费 5m/1h
+	usageWithoutSemantic := *usage
+	usageWithoutSemantic.UsageSemantic = ""
+	paramsInferredClaude := BuildTieredTokenParams(&usageWithoutSemantic, true, map[string]bool{"cr": true, "cc": true, "cc1h": true})
+	assert.Equal(t, 70.0, paramsInferredClaude.CC)
+	assert.Equal(t, 20.0, paramsInferredClaude.CC1h)
+	assert.Equal(t, 200.0, paramsInferredClaude.Len)
 }
