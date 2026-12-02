@@ -63,6 +63,10 @@ func (b *nativeRouteBilling) Reserve(quota int) error {
 	return nil
 }
 
+func (b *nativeRouteBilling) ReserveBeforeSubmit(quota int) error {
+	return b.Reserve(quota)
+}
+
 func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	service.InitHttpClient()

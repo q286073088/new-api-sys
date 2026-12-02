@@ -146,7 +146,7 @@ func PingData(c *gin.Context) error {
 	if IsCodexResponsesRequest(c) {
 		ping = []byte("event: ping\ndata: {\"type\":\"ping\"}\n\n")
 	}
-	if writer, ok := c.Writer.(interface{ WriteKeepalive([]byte) error }); ok {
+	if writer, ok := UnwrapWriterAs[interface{ WriteKeepalive([]byte) error }](c.Writer); ok {
 		if err := writer.WriteKeepalive(ping); err != nil {
 			return fmt.Errorf("write ping data failed: %w", err)
 		}
@@ -159,6 +159,27 @@ func PingData(c *gin.Context) error {
 	c.Set(downstreamPingScheduleKey, time.Now())
 	common.RecordDownstreamKeepalive(c.Request.Context())
 	return nil
+}
+
+// UnwrapWriterAs walks Unwrap() chains on an HTTP/Gin response writer to find
+// the first layer implementing T.
+func UnwrapWriterAs[T any](w any) (T, bool) {
+	var zero T
+	for w != nil {
+		if matched, ok := w.(T); ok {
+			return matched, true
+		}
+		unwrapper, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			break
+		}
+		next := unwrapper.Unwrap()
+		if next == nil || any(next) == w {
+			break
+		}
+		w = next
+	}
+	return zero, false
 }
 
 func ObjectData(c *gin.Context, object any) error {

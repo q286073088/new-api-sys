@@ -68,10 +68,13 @@ type textQuotaSummary struct {
 	FixedPriceBilling      bool
 }
 
-// hasBillableUsage distinguishes missing usage from tokens, fixed request fees
-// and actual tool calls. A free group may price valid tool usage at zero.
+// hasBillableUsage distinguishes missing usage from tokens, fixed request fees,
+// Claude cache usage, and actual tool calls. A free group may price valid tool usage at zero.
 func (s *textQuotaSummary) hasBillableUsage() bool {
-	return s.FixedPriceBilling || s.TotalTokens > 0 || len(s.ToolSurchargeItems) > 0 || !s.ToolCallSurchargeQuota.IsZero()
+	return s.FixedPriceBilling || s.TotalTokens > 0 ||
+		(s.IsClaudeUsageSemantic && (s.CacheTokens > 0 || s.CacheCreationTokens > 0 ||
+			s.CacheCreationTokens5m > 0 || s.CacheCreationTokens1h > 0)) ||
+		len(s.ToolSurchargeItems) > 0 || !s.ToolCallSurchargeQuota.IsZero()
 }
 
 func cacheWriteTokensTotal(summary textQuotaSummary) int {

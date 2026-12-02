@@ -1500,3 +1500,40 @@ func TestAppendToolSurchargeLogInfoWritesOnlyStructuredFields(t *testing.T) {
 	assert.NotContains(t, fields, "image_generation_call")
 	assert.NotContains(t, fields, "image_generation_call_price")
 }
+
+func TestCalculateTextQuotaSummary_CacheCreationInputTokensAndClaudeCacheOnly(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+
+	// 1. OpenAI-compatible 上游通过 prompt_tokens_details.cache_creation_input_tokens 上报缓存写入
+	oaiRelayInfo := &relaycommon.RelayInfo{
+		RelayFormat:     types.RelayFormatOpenAI,
+		OriginModelName: "qwen-plus",
+		PriceData: hosttypes.PriceData{
+			ModelRatio:         1,
+			CompletionRatio:    2,
+			CacheCreationRatio: 1.5,
+			GroupRatioInfo:     hosttypes.GroupRatioInfo{GroupRatio: 1},
+		},
+		StartTime: time.Now(),
+	}
+	oaiUsage := &dto.Usage{
+		PromptTokens:     100,
+		CompletionTokens: 10,
+		TotalTokens:      110,
+		PromptTokensDetails: dto.InputTokenDetails{
+			CacheCreationInputTokens: 40,
+		},
+	}
+	oaiSummary := calculateTextQuotaSummary(ctx, oaiRelayInfo, oaiUsage)
+	assert.Equal(t, 40, oaiSummary.CacheCreationTokens)
+	// 60 ordinary input + 40*1.5 cache creation + 10*2 output = 140
+	assert.Equal(t, 140, oaiSummary.Quota)
+
+	// 2. Claude 纯缓存命中（PromptTokens=0, CompletionTokens=0, CachedTokens>0）应视为可计费
+	claudeSummary := textQuotaSummary{
+		IsClaudeUsageSemantic: true,
+		CacheTokens:           50,
+	}
+	assert.True(t, claudeSummary.hasBillableUsage())
+}

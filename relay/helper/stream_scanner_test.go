@@ -682,3 +682,21 @@ func TestNewStreamScannerCallerLimit(t *testing.T) {
 	assert.Equal(t, "data: ok", scanner.Text())
 	require.NoError(t, scanner.Err())
 }
+
+func TestStreamWriteBudget_DeadlineScalesAndResetsAfterIdle(t *testing.T) {
+	var budget StreamWriteBudget
+	t0 := time.Unix(1000, 0)
+
+	// 写入 16 KiB 在 8 KiB/s 基线下增加 2s + 30s 基础超时
+	d1 := budget.Deadline(t0, 16<<10)
+	assert.Equal(t, t0.Add(streamWriteTimeout+2*time.Second), d1)
+
+	// 紧接着再写 8 KiB，预算在原 drainBy 基础上累加 1s
+	d2 := budget.Deadline(t0.Add(500*time.Millisecond), 8<<10)
+	assert.Equal(t, t0.Add(streamWriteTimeout+3*time.Second), d2)
+
+	// 空闲超过 drainBy 后，drainBy 重置为当前时间
+	tLater := t0.Add(10 * time.Second)
+	d3 := budget.Deadline(tLater, 8<<10)
+	assert.Equal(t, tLater.Add(streamWriteTimeout+1*time.Second), d3)
+}

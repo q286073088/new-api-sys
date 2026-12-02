@@ -352,6 +352,10 @@ func (s *recordingBillingSettler) Reserve(targetQuota int) error {
 	return nil
 }
 
+func (s *recordingBillingSettler) ReserveBeforeSubmit(targetQuota int) error {
+	return s.Reserve(targetQuota)
+}
+
 func TestPrepareTieredBillingForSelectedGroupUpdatesReservation(t *testing.T) {
 	const expr = `tier("base", p)`
 	billing := &recordingBillingSettler{preConsumedQuota: 50_000}
@@ -1621,4 +1625,35 @@ func TestSubscriptionGroupsAutoRetryKeepsScopeAndModelPermissions(t *testing.T) 
 	assert.Nil(t, channel)
 	assert.Equal(t, "default", group)
 	assert.Equal(t, 2.0, ratio_setting.GetGroupRatio("vip"))
+}
+
+func TestBuildTieredTokenParams_ClaudeCacheSplitAndFallback(t *testing.T) {
+	// 未完整拆分 5m/1h 的 Claude 缓存写入，差额应归入 5m 计费；
+	// 表达式未配置 cc1h / cc 时按倍数逐级回退，不可免费。
+	usage := &dto.Usage{
+		PromptTokens:                100,
+		CompletionTokens:            20,
+		ClaudeCacheCreation5mTokens: 30,
+		ClaudeCacheCreation1hTokens: 20,
+		PromptTokensDetails: dto.InputTokenDetails{
+			CachedTokens:         10,
+			CachedCreationTokens: 90, // 还有 40 未标注 5m/1h
+		},
+		UsageSemantic: "anthropic",
+	}
+
+	paramsWithBoth := BuildTieredTokenParams(usage, true, map[string]bool{"cr": true, "cc": true, "cc1h": true})
+	assert.Equal(t, 100.0, paramsWithBoth.P)
+	assert.Equal(t, 70.0, paramsWithBoth.CC)   // 30 + (90 - 30 - 20)
+	assert.Equal(t, 20.0, paramsWithBoth.CC1h) // 20
+	assert.Equal(t, 200.0, paramsWithBoth.Len)
+
+	paramsWithoutCC1h := BuildTieredTokenParams(usage, true, map[string]bool{"cr": true, "cc": true})
+	assert.Equal(t, 0.0, paramsWithoutCC1h.CC1h)
+	assert.InDelta(t, 70.0+20.0*types.ClaudeCacheCreation1hMultiplier, paramsWithoutCC1h.CC, 1e-6)
+
+	paramsWithoutCC := BuildTieredTokenParams(usage, true, map[string]bool{"cr": true})
+	assert.Equal(t, 0.0, paramsWithoutCC.CC)
+	assert.Equal(t, 0.0, paramsWithoutCC.CC1h)
+	assert.InDelta(t, 100.0+70.0+20.0*types.ClaudeCacheCreation1hMultiplier, paramsWithoutCC.P, 1e-6)
 }

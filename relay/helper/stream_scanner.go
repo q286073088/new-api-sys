@@ -31,8 +31,10 @@ const (
 	// streamWriteTimeout bounds a single blocked write to a slow client so the
 	// unconditional wg.Wait() in cleanup can always finish. Without it, a slow
 	// but connected client (full TCP buffer, no server WriteTimeout) could hang
-	// the handler forever.
-	streamWriteTimeout = 30 * time.Second
+	// the handler forever. StreamWriteBudget adds the time a client reading at
+	// streamMinClientRate needs for the data.
+	streamWriteTimeout  = 30 * time.Second
+	streamMinClientRate = 8 << 10 // bytes per second
 )
 
 var clientGoneDrainTimeout = 120 * time.Second
@@ -89,6 +91,42 @@ func ClearWriteDeadline(c *gin.Context) {
 		return
 	}
 	_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Time{})
+}
+
+// StreamWriteBudget gives the writes of one stream a deadline of
+// streamWriteTimeout past the time a client reading at streamMinClientRate
+// needs for everything written so far.
+type StreamWriteBudget struct {
+	drainBy time.Time
+}
+
+// Deadline returns the write deadline for n more bytes written at now.
+func (b *StreamWriteBudget) Deadline(now time.Time, n int) time.Time {
+	if b.drainBy.Before(now) {
+		b.drainBy = now
+	}
+	b.drainBy = b.drainBy.Add(time.Duration(n) * time.Second / streamMinClientRate)
+	return b.drainBy.Add(streamWriteTimeout)
+}
+
+type streamResponseWriter struct {
+	gin.ResponseWriter
+	budget StreamWriteBudget
+}
+
+func (w *streamResponseWriter) Write(p []byte) (int, error) {
+	_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(w.budget.Deadline(time.Now(), len(p)))
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *streamResponseWriter) WriteString(s string) (int, error) {
+	_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(w.budget.Deadline(time.Now(), len(s)))
+	return w.ResponseWriter.WriteString(s)
+}
+
+// Unwrap lets http.ResponseController reach the connection.
+func (w *streamResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo, dataHandler func(data string, sr *StreamResult)) {
@@ -173,7 +211,16 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		})
 	}
 	// Ensure gin.Context is not returned to Gin's pool while any stream goroutine can still use it.
-	defer cleanup()
+	if c != nil && c.Writer != nil {
+		origWriter := c.Writer
+		c.Writer = &streamResponseWriter{ResponseWriter: origWriter}
+		defer func() {
+			cleanup()
+			c.Writer = origWriter
+		}()
+	} else {
+		defer cleanup()
+	}
 
 	scanner.Split(bufio.ScanLines)
 	copyCodexSSEHeaders(c, resp)
@@ -207,7 +254,6 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 					func() {
 						writeMutex.Lock()
 						defer writeMutex.Unlock()
-						ExtendWriteDeadline(c)
 						defer ClearWriteDeadline(c)
 						err = PingData(c)
 					}()
@@ -252,7 +298,6 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 			func() {
 				writeMutex.Lock()
 				defer writeMutex.Unlock()
-				ExtendWriteDeadline(c)
 				defer ClearWriteDeadline(c)
 				dataHandler(data, sr)
 			}()
@@ -428,9 +473,9 @@ func StreamScannerHandler(c *gin.Context, resp *http.Response, info *relaycommon
 		clientGoneAt = time.Now()
 		eventsAtClientGone = append([]relaycommon.StreamEventDiagnostic(nil), recentEvents...)
 		eventsMu.Unlock()
-		if writer, ok := c.Writer.(interface {
+		if writer, ok := UnwrapWriterAs[interface {
 			TextResponseDiagnostics() relaycommon.TextResponseDiagnostics
-		}); ok {
+		}](c.Writer); ok {
 			snapshot := writer.TextResponseDiagnostics()
 			textResponseAtClientGone = &snapshot
 		}

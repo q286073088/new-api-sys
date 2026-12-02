@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -39,9 +40,9 @@ func textResponseHasDeliveredOutput(c *gin.Context) bool {
 	if c == nil || c.Writer == nil {
 		return false
 	}
-	writer, ok := c.Writer.(interface {
+	writer, ok := helper.UnwrapWriterAs[interface {
 		TextResponseDiagnostics() relaycommon.TextResponseDiagnostics
-	})
+	}](c.Writer)
 	if !ok {
 		return false
 	}
