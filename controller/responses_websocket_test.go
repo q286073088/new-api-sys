@@ -454,6 +454,7 @@ func TestResponsesInterruptedStreamHealth(t *testing.T) {
 				require.NoError(t, fixture.client.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"ws-billing","input":"hello"}`)))
 				assert.Equal(t, "response.created", readResponsesWSTestEvent(t, fixture.client)["type"])
 				assert.Equal(t, "response.output_text.delta", readResponsesWSTestEvent(t, fixture.client)["type"])
+				assert.Equal(t, "error", readResponsesWSTestEvent(t, fixture.client)["type"])
 				_, _, err := fixture.client.ReadMessage()
 				require.Error(t, err, "idle timeout closes the incomplete stream")
 			} else {

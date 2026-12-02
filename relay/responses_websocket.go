@@ -17,6 +17,7 @@ import (
 	appconstant "github.com/QuantumNous/new-api/constant"
 	appdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	appmodel "github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
@@ -374,6 +375,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 	idle := time.NewTimer(timeout)
 	defer idle.Stop()
 	accepted := false
+	deliveredOutput := false
 	var pendingControl []byte
 	var sentControl []byte
 	var responseID string
@@ -384,7 +386,7 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			if incoming.err != nil {
 				info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, incoming.err)
 				state.closeAfter = true
-				return ConsumeResponsesQuota(c, info, accumulator.Finish())
+				return settleResponsesWSUsage(c, info, accumulator.Finish(), deliveredOutput)
 			}
 			info.SetFirstResponseTime()
 			var event struct {
@@ -470,6 +472,8 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 			}
 			if err := s.writeClient(incoming.kind, incoming.body); err != nil {
 				s.shutdown()
+			} else if !deliveredOutput && textStreamHasOutput(string(incoming.body)) {
+				deliveredOutput = true
 			}
 			if accepted && pendingControl != nil {
 				if err := s.writeTarget(websocket.TextMessage, pendingControl); err != nil {
@@ -494,12 +498,27 @@ func (s *responsesWSSession) runCall(c *gin.Context, state *responsesWSCallState
 		case <-idle.C:
 			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, context.DeadlineExceeded)
 			state.closeAfter = true
-			return ConsumeResponsesQuota(c, info, accumulator.Finish())
+			return settleResponsesWSUsage(c, info, accumulator.Finish(), deliveredOutput)
 		case <-s.ctx.Done():
 			info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, s.ctx.Err())
-			return ConsumeResponsesQuota(c, info, accumulator.Finish())
+			return settleResponsesWSUsage(c, info, accumulator.Finish(), deliveredOutput)
 		}
 	}
+}
+
+func settleResponsesWSUsage(c *gin.Context, info *relaycommon.RelayInfo, usage *dto.Usage, deliveredOutput bool) *types.NewAPIError {
+	apiErr := ConsumeResponsesQuota(c, info, usage)
+	if apiErr == nil || !deliveredOutput || apiErr.GetErrorCode() != service.ErrorCodeStreamIncomplete || info == nil || info.AudioUsage {
+		return apiErr
+	}
+	mappedModelName := info.GetUpstreamModelName()
+	if !service.IsInterruptedTextBillingModel(mappedModelName) {
+		return apiErr
+	}
+	if err := service.PostInterruptedTextConsumeQuota(c, info, mappedModelName, usage, nil); err != nil {
+		logger.LogError(c, "partial text settlement failed: "+err.Error())
+	}
+	return apiErr
 }
 
 // A single generation is active, but a cancel can fail independently. Correlate
