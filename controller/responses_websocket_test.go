@@ -523,6 +523,18 @@ func assertResponsesWSAccounting(t *testing.T, fixture *responsesWSBillingTest, 
 		assert.Equal(t, quota, logs[index].Quota)
 		charged += quota
 	}
+	require.Eventually(t, func() bool {
+		if err := model.DB.First(fixture.token, fixture.token.Id).Error; err != nil {
+			return false
+		}
+		if err := model.DB.First(fixture.user, fixture.user.Id).Error; err != nil {
+			return false
+		}
+		return fixture.token.RemainQuota == 3000-charged &&
+			fixture.token.UsedQuota == charged &&
+			fixture.user.Quota == 100000-charged &&
+			fixture.user.UsedQuota == charged
+	}, 2*time.Second, 10*time.Millisecond)
 	require.NoError(t, model.DB.First(fixture.token, fixture.token.Id).Error)
 	require.NoError(t, model.DB.First(fixture.user, fixture.user.Id).Error)
 	assert.Equal(t, 3000-charged, fixture.token.RemainQuota)
