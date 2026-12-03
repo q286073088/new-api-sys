@@ -193,6 +193,62 @@
     }
     @media (max-width:560px) { .brand-sub { display:none; } .brand-title { font-size:18px; } .topbar { gap:8px; } }
     @media (max-width:380px) { .main { padding:20px 16px; } .quick-links { grid-template-columns:1fr; } .quick-link { grid-template-columns:24px 1fr 18px; column-gap:10px; } .quick-link strong { grid-column:2; grid-row:1; align-self:center; } .quick-link small { grid-column:2; } .quick-link .arrow { grid-column:3; grid-row:1; } }
+    /* 交互式配置向导 */
+    .wiz-root { margin: 18px 0 28px; }
+    .wiz-card { background: #fdfcf9; border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 24px; }
+    .wiz-q { display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 600; color: var(--ink); margin: 0 0 10px; }
+    .wiz-q + .wiz-seg { margin-bottom: 18px; }
+    .wiz-n { width: 22px; height: 22px; border-radius: 50%; background: var(--ink); color: var(--paper); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .wiz-auto { font-size: 11px; font-weight: 500; color: var(--green); background: #ebf2ec; border: 1px solid #c9dbcc; border-radius: 4px; padding: 1px 7px; margin-left: 4px; }
+    .wiz-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .wiz-opt { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; transition: border-color .15s, background .15s; min-width: 0; }
+    .wiz-opt:hover:not(:disabled) { border-color: #c5baa8; background: #faf8f3; }
+    .wiz-opt[aria-checked="true"] { border-color: var(--accent); background: #fbf4ef; box-shadow: 0 0 0 1px var(--accent); }
+    .wiz-opt:disabled { opacity: .5; cursor: not-allowed; background: #f4f3ee; }
+    .wiz-opt-t { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: var(--ink); }
+    .wiz-opt-t svg { width: 16px; height: 16px; color: var(--muted); flex-shrink: 0; }
+    .wiz-opt[aria-checked="true"] .wiz-opt-t svg { color: var(--accent); }
+    .wiz-opt-d { font-size: 11.5px; line-height: 1.5; color: var(--muted); }
+    .wiz-tag { position: absolute; top: -9px; right: 10px; background: var(--accent); color: #fff; font-size: 10px; font-weight: 600; padding: 1px 8px; border-radius: 999px; line-height: 1.6; }
+    .wiz-hint { margin: 12px 0 0; font-size: 12px; color: var(--muted); line-height: 1.6; }
+    .wiz-steps-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 26px 0 16px; flex-wrap: wrap; }
+    .wiz-steps-h h3 { margin: 0 !important; font-size: 18px; font-weight: 600; }
+    .wiz-sel { font-size: 12px; color: var(--muted); font-weight: 500; }
+    .wiz-steps { list-style: none; padding: 0 !important; margin: 0 0 28px !important; position: relative; }
+    .wiz-steps::before { content: ""; position: absolute; left: 13px; top: 14px; bottom: 18px; width: 1px; background: var(--line); }
+    .wiz-step { position: relative; padding-left: 40px !important; margin: 0 0 22px !important; }
+    .wiz-step:last-child { margin-bottom: 0 !important; }
+    .wiz-step-num { position: absolute; left: 0; top: 1px; width: 27px; height: 27px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; border: 2px solid var(--paper); z-index: 1; }
+    .wiz-step h4 { margin: 0 0 8px; font-size: 14.5px; font-weight: 600; color: var(--ink); line-height: 1.5; }
+    .wiz-step p { margin: 6px 0 8px; font-size: 13px; color: var(--muted); line-height: 1.75; }
+    .wiz-term { margin: 10px 0; border: 1px solid #32372e; border-radius: 8px; background: var(--code); color: #e2e6db; overflow: hidden; }
+    .wiz-term-bar { display: flex; align-items: center; gap: 6px; padding: 8px 14px; border-bottom: 1px solid #33382f; background: #282c25; }
+    .wiz-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+    .wiz-dot.r { background: #d96b5c; }
+    .wiz-dot.y { background: #d9a44b; }
+    .wiz-dot.g { background: #65a36e; }
+    .wiz-term-lbl { font: 11px/1.4 var(--mono); color: #9ea695; margin-left: 4px; }
+    .wiz-term-body { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 13px 15px; }
+    .wiz-term-body pre { margin: 0; font: 11.5px/1.75 var(--mono); color: #eef2e6; white-space: pre-wrap; word-break: break-all; overflow-x: auto; flex: 1; min-width: 0; }
+    .wiz-term-p { color: #8c9684; user-select: none; }
+    .wiz-copy { flex-shrink: 0; background: var(--accent); color: #fff; border: 0; border-radius: 5px; padding: 5px 12px; font-size: 11.5px; font-weight: 600; line-height: 1.5; }
+    .wiz-copy:hover { background: #8c3e27; }
+    .wiz-tip { background: #f3f2eb; border: 1px solid var(--line); border-radius: 7px; padding: 10px 14px; font-size: 12.5px; color: var(--muted); line-height: 1.65; margin: 10px 0 0; }
+    .wiz-ok { background: #ebf2ec; border: 1px solid #c9dbcc; border-radius: 7px; padding: 10px 14px; font-size: 12.5px; color: #36503b; line-height: 1.65; margin: 10px 0 0; }
+    .wiz-kbd { font: 11.5px/1.4 var(--mono); background: #fff; border: 1px solid #d5d6cc; border-bottom-width: 2px; border-radius: 4px; padding: 1px 6px; color: var(--ink); margin: 0 2px; white-space: nowrap; }
+    .wiz-subsec { margin: 28px 0 12px !important; font-size: 16px !important; font-weight: 600; }
+    .wiz-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+    .wiz-mini { background: #fdfcf9; border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+    .wiz-mini h4 { margin: 0 0 6px; font-size: 13.5px; font-weight: 600; color: var(--ink); }
+    .wiz-mini p { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.65; }
+    .wiz-fx { background: #fdfcf9; border: 1px solid var(--line); border-radius: 8px; margin: 0 0 8px; }
+    .wiz-fx summary { list-style: none; cursor: pointer; padding: 12px 15px; font-size: 13px; font-weight: 600; color: var(--ink); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .wiz-fx summary::-webkit-details-marker { display: none; }
+    .wiz-fx summary::after { content: "+"; font-size: 17px; font-weight: 400; color: var(--accent); line-height: 1; }
+    .wiz-fx[open] summary::after { content: "−"; }
+    .wiz-fx-a { padding: 0 15px 13px; font-size: 12.5px; color: var(--muted); line-height: 1.7; }
+    .wiz-raw-toggle { margin-top: 22px; }
+    @media (max-width: 680px) { .wiz-seg, .wiz-grid2 { grid-template-columns: 1fr; } .wiz-step { padding-left: 34px !important; } }
     @media print { .topbar,.sidebar,.breadcrumb,.hero,.on-this-page,.page-navigation,.site-footer,.copy-code,.toast,.sidebar-backdrop,.search-dialog { display:none !important; } .main { margin:0; padding:0; } .doc-panel[hidden] { display:block !important; } .document-layout { display:block; } .doc-panel { break-before:page; } .prose { font-size:10pt; } .prose h2 { font-size:19pt; } .code-block pre { white-space:pre-wrap; overflow-wrap:anywhere; } .code-block { break-inside:avoid; } .table-scroll { overflow:visible; } th,td { min-width:0; } }
   </style>
 </head>
@@ -406,7 +462,7 @@
 </tbody></table>
 </div><p>WorkBuddy 的自定义模型只支持 OpenAI 兼容协议，接口地址必须带 <code>/v1</code>，不要填写 <code>/v1/messages</code>。高级配置中勾选“工具调用”；“图片输入”和“思考模式”只在模型支持时勾选；“仅思考模式”和“自定义协议”不要勾选。点击“测试连接”通过后保存，在对话模型选择器中选中该模型并发送测试消息。</p>
 <p class="app-back"><a href="#apps">← 返回 AI 应用</a></p><nav class="page-navigation" aria-label="章节翻页"><a href="#apps"><small>← 上一页</small><strong>应用总览</strong></a><a class="next-page" href="#app-claude-code"><small>下一页 →</small><strong>Claude Code</strong></a></nav></div><aside class="on-this-page"><p>本页目录</p><a href="#apps">AI 应用总览</a><div class="aside-note">API 根地址<code>api.flystarai.com</code><a href="#quickstart">API 接入指南 ↗</a></div></aside></div></section>
-<section class="doc-panel" data-section="app-claude-code" hidden><div class="document-layout"><div class="prose"><p class="app-kicker">AI 编程工具 · 飞心接入教程</p><h2 id="app-claude-code" tabindex="-1">Claude Code</h2><h3 id="app-claude-code-1" tabindex="-1">1. 开始前准备</h3><ol>
+<section class="doc-panel" data-section="app-claude-code" hidden><div class="document-layout"><div class="prose"><p class="app-kicker">AI 编程工具 · 飞心接入教程</p><h2 id="app-claude-code" tabindex="-1">Claude Code</h2><div class="wiz-root" data-wizard="claude"></div><details class="guide-introduction wiz-raw-toggle"><summary>查看完整文本版说明</summary><h3 id="app-claude-code-1" tabindex="-1">1. 开始前准备</h3><ol>
 <li>已在飞心控制台「API 密钥」创建好 API Key（<code>sk-</code> 开头），并确认令牌所属分组包含可用的 Claude 模型、账户额度充足。</li>
 <li>按你的使用习惯选择下方的接入方式（终端命令行 / 桌面 App / VS Code 扩展）；三种方式可共用同一个飞心 API Key。</li>
 </ol>
@@ -488,8 +544,8 @@
 <td>检查本机网络代理或加速器（如 TUN 模式冲突或同时开启多个代理软件），可切换节点或临时关闭后重试</td>
 </tr>
 </tbody></table>
-</div><p class="app-back"><a href="#apps">← 返回 AI 应用</a></p><nav class="page-navigation" aria-label="章节翻页"><a href="#app-workbuddy"><small>← 上一页</small><strong>WorkBuddy</strong></a><a class="next-page" href="#app-codex-cli"><small>下一页 →</small><strong>Codex CLI</strong></a></nav></div><aside class="on-this-page"><p>本页目录</p><a href="#app-claude-code-1">. 开始前准备</a><a href="#app-claude-code-2">. 方式一：终端命令行（macOS / Windows / Linux）</a><a href="#app-claude-code-3">. 方式二：Claude 桌面 App（macOS / Windows）</a><a href="#app-claude-code-4">. 方式三：VS Code 扩展</a><a href="#app-claude-code-5">. 装好后的常用操作</a><a href="#app-claude-code-6">. 常见问题排查</a><div class="aside-note">API 根地址<code>api.flystarai.com</code><a href="#quickstart">API 接入指南 ↗</a></div></aside></div></section>
-<section class="doc-panel" data-section="app-codex-cli" hidden><div class="document-layout"><div class="prose"><p class="app-kicker">AI 编程工具 · 飞心接入教程</p><h2 id="app-codex-cli" tabindex="-1">Codex CLI</h2><h3 id="app-codex-cli-1" tabindex="-1">1. 准备与安装</h3><ol>
+</div></details><p class="app-back"><a href="#apps">← 返回 AI 应用</a></p><nav class="page-navigation" aria-label="章节翻页"><a href="#app-workbuddy"><small>← 上一页</small><strong>WorkBuddy</strong></a><a class="next-page" href="#app-codex-cli"><small>下一页 →</small><strong>Codex CLI</strong></a></nav></div><aside class="on-this-page"><p>本页目录</p><a href="#app-claude-code-1">. 开始前准备</a><a href="#app-claude-code-2">. 方式一：终端命令行（macOS / Windows / Linux）</a><a href="#app-claude-code-3">. 方式二：Claude 桌面 App（macOS / Windows）</a><a href="#app-claude-code-4">. 方式三：VS Code 扩展</a><a href="#app-claude-code-5">. 装好后的常用操作</a><a href="#app-claude-code-6">. 常见问题排查</a><div class="aside-note">API 根地址<code>api.flystarai.com</code><a href="#quickstart">API 接入指南 ↗</a></div></aside></div></section>
+<section class="doc-panel" data-section="app-codex-cli" hidden><div class="document-layout"><div class="prose"><p class="app-kicker">AI 编程工具 · 飞心接入教程</p><h2 id="app-codex-cli" tabindex="-1">Codex CLI</h2><div class="wiz-root" data-wizard="codex" data-default-use="cli"></div><details class="guide-introduction wiz-raw-toggle"><summary>查看完整文本版说明</summary><h3 id="app-codex-cli-1" tabindex="-1">1. 准备与安装</h3><ol>
 <li>已在飞心控制台「API 密钥」创建好 API Key（<code>sk-</code> 开头），确认令牌分组包含目标模型且额度充足。</li>
 <li>macOS / Linux 使用终端；Windows 请使用<strong>原生 PowerShell</strong>。</li>
 <li>安装 Codex CLI 并确认版本：</li>
@@ -544,8 +600,8 @@
 <td>确认在原生 PowerShell 中操作，原生配置文件路径为 <code>%USERPROFILE%\.codex\config.toml</code></td>
 </tr>
 </tbody></table>
-</div><p class="app-back"><a href="#apps">← 返回 AI 应用</a></p><nav class="page-navigation" aria-label="章节翻页"><a href="#app-claude-code"><small>← 上一页</small><strong>Claude Code</strong></a><a class="next-page" href="#app-codex-client"><small>下一页 →</small><strong>Codex 客户端</strong></a></nav></div><aside class="on-this-page"><p>本页目录</p><a href="#app-codex-cli-1">. 准备与安装</a><a href="#app-codex-cli-2">. 写入配置文件</a><a href="#app-codex-cli-3">. 验证是否接上</a><a href="#app-codex-cli-4">. 常见问题排查</a><div class="aside-note">API 根地址<code>api.flystarai.com</code><a href="#quickstart">API 接入指南 ↗</a></div></aside></div></section>
-<section class="doc-panel" data-section="app-codex-client" hidden><div class="document-layout"><div class="prose"><p class="app-kicker">AI 编程工具 · 飞心接入教程</p><h2 id="app-codex-client" tabindex="-1">Codex 客户端</h2><p>Codex 桌面客户端（macOS / Windows）和 IDE 插件与 Codex CLI 共用 <code>~/.codex/config.toml</code>（Windows 原生环境为 <code>%USERPROFILE%\.codex\config.toml</code>；Windows 桌面版内置 CLI 通常位于 <code>%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe</code>）。按上方「Codex CLI」章节写入飞心 Provider 后，客户端会自动读取同一份配置。</p>
+</div></details><p class="app-back"><a href="#apps">← 返回 AI 应用</a></p><nav class="page-navigation" aria-label="章节翻页"><a href="#app-claude-code"><small>← 上一页</small><strong>Claude Code</strong></a><a class="next-page" href="#app-codex-client"><small>下一页 →</small><strong>Codex 客户端</strong></a></nav></div><aside class="on-this-page"><p>本页目录</p><a href="#app-codex-cli-1">. 准备与安装</a><a href="#app-codex-cli-2">. 写入配置文件</a><a href="#app-codex-cli-3">. 验证是否接上</a><a href="#app-codex-cli-4">. 常见问题排查</a><div class="aside-note">API 根地址<code>api.flystarai.com</code><a href="#quickstart">API 接入指南 ↗</a></div></aside></div></section>
+<section class="doc-panel" data-section="app-codex-client" hidden><div class="document-layout"><div class="prose"><p class="app-kicker">AI 编程工具 · 飞心接入教程</p><h2 id="app-codex-client" tabindex="-1">Codex 客户端</h2><div class="wiz-root" data-wizard="codex" data-default-use="desktop"></div><details class="guide-introduction wiz-raw-toggle"><summary>查看完整文本版说明</summary><p>Codex 桌面客户端（macOS / Windows）和 IDE 插件与 Codex CLI 共用 <code>~/.codex/config.toml</code>（Windows 原生环境为 <code>%USERPROFILE%\.codex\config.toml</code>；Windows 桌面版内置 CLI 通常位于 <code>%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe</code>）。按上方「Codex CLI」章节写入飞心 Provider 后，客户端会自动读取同一份配置。</p>
 <ol>
 <li><strong>完全退出</strong> Codex 桌面客户端或 IDE（macOS 按 <code>⌘ + Q</code>，Windows 在系统托盘右键退出，只关闭窗口不够）。</li>
 <li>确认 <code>~/.codex/config.toml</code>（或 <code>%USERPROFILE%\.codex\config.toml</code>）中的 <code>model_provider</code> 已指向 <code>feixin</code>。</li>
@@ -553,7 +609,7 @@
 <li><strong>新建会话 / 新线程</strong>，发送一条只读测试消息，在飞心控制台「使用日志」中确认请求已走飞心。</li>
 </ol>
 <p>桌面版模型选择器可能显示 <code>Custom</code>，这是自定义 Provider 的正常显示方式，实际模型以 <code>config.toml</code> 中的 <code>model</code> 为准。如果客户端仍请求官方地址，请检查是否存在多份 <code>config.toml</code>（例如 WSL 与 Windows 各一份），以及 IDE 设置中是否覆盖了 Codex 的配置目录（<code>CODEX_HOME</code>）。</p>
-<p class="app-back"><a href="#apps">← 返回 AI 应用</a></p><nav class="page-navigation" aria-label="章节翻页"><a href="#app-codex-cli"><small>← 上一页</small><strong>Codex CLI</strong></a><a class="next-page" href="#app-cc-switch"><small>下一页 →</small><strong>CC Switch</strong></a></nav></div><aside class="on-this-page"><p>本页目录</p><a href="#apps">AI 应用总览</a><div class="aside-note">API 根地址<code>api.flystarai.com</code><a href="#quickstart">API 接入指南 ↗</a></div></aside></div></section>
+</details><p class="app-back"><a href="#apps">← 返回 AI 应用</a></p><nav class="page-navigation" aria-label="章节翻页"><a href="#app-codex-cli"><small>← 上一页</small><strong>Codex CLI</strong></a><a class="next-page" href="#app-cc-switch"><small>下一页 →</small><strong>CC Switch</strong></a></nav></div><aside class="on-this-page"><p>本页目录</p><a href="#apps">AI 应用总览</a><div class="aside-note">API 根地址<code>api.flystarai.com</code><a href="#quickstart">API 接入指南 ↗</a></div></aside></div></section>
 <section class="doc-panel" data-section="app-cc-switch" hidden><div class="document-layout"><div class="prose"><p class="app-kicker">AI 编程工具 · 飞心接入教程</p><h2 id="app-cc-switch" tabindex="-1">CC Switch</h2><p>选择“添加供应商”或“创建自定义供应商”，按工具分别填写：</p>
 <div class="table-scroll" role="region" aria-label="参考表格" tabindex="0"><table>
 <thead>
@@ -2208,6 +2264,13 @@ export async function copyToClipboard(text) {
     }
 
     document.addEventListener('click', async event => {
+      const wizCopy = event.target.closest('[data-wiz-copy]')
+      if (wizCopy) {
+        const success = await copyToClipboard(wizCopy.dataset.wizCopy)
+        wizCopy.focus({ preventScroll: true })
+        notify(success ? '已复制到剪贴板' : '复制失败，请选中代码后手动复制')
+        return
+      }
       const copyButton = event.target.closest('[data-copy-code], #copy-base-url')
       if (copyButton) {
         const text = copyButton.id === 'copy-base-url' ? 'https://api.flystarai.com' : data.codeSamples[Number(copyButton.dataset.copyCode)]
@@ -2243,6 +2306,172 @@ export async function copyToClipboard(text) {
     window.addEventListener('hashchange', () => navigateToHash(true))
     matchMedia('(min-width: 801px)').addEventListener('change', closeMenu)
     navigateToHash()
+
+    ;(function initWizards() {
+      const roots = [...document.querySelectorAll('.wiz-root')]
+      if (!roots.length) return
+      const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+      const ICONS = {
+        mac: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6a3 3 0 0 0-3 3v6a3 3 0 0 0 3 3 3 3 0 0 0 3-3H3a3 3 0 0 0 3 3 3 3 0 0 0 3-3V9a3 3 0 0 0-3-3 3 3 0 0 0-3 3h18a3 3 0 0 0-3-3Z"/></svg>',
+        win: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg>',
+        linux: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 10 3 3-3 3M13 16h3"/></svg>',
+        desktop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>',
+        cli: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>',
+        vscode: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3-9 9-4-3-1 1 4 4-4 4 1 1 4-3 9 9 5-2V5l-5-2Zm0 4.5v9L11.5 12 16 7.5Z"/></svg>',
+      }
+      const OS_META = [
+        { id: 'mac', name: 'Mac' },
+        { id: 'win', name: 'Windows' },
+        { id: 'linux', name: 'Linux' },
+      ]
+      const ua = navigator.userAgent || ''
+      const guessedOs = /Windows/i.test(ua) ? 'win' : (/Macintosh|Mac OS X/i.test(ua) ? 'mac' : (/Linux|X11/i.test(ua) && !/Android/i.test(ua) ? 'linux' : 'mac'))
+      const termBox = (label, code, prefix = '') =>
+        '<div class="wiz-term"><div class="wiz-term-bar"><span class="wiz-dot r"></span><span class="wiz-dot y"></span><span class="wiz-dot g"></span><span class="wiz-term-lbl">' + esc(label) + '</span></div>' +
+        '<div class="wiz-term-body"><pre>' + (prefix ? '<span class="wiz-term-p">' + esc(prefix) + '</span>' : '') + esc(code) + '</pre>' +
+        '<button class="wiz-copy" type="button" data-wiz-copy="' + esc(code) + '">复制</button></div></div>'
+
+      const CLAUDE_SETTINGS = '{\n  "env": {\n    "ANTHROPIC_BASE_URL": "https://api.flystarai.com",\n    "ANTHROPIC_AUTH_TOKEN": "sk-你的飞心密钥"\n  }\n}'
+      const CLAUDE_VSCODE = '"claudeCode.environmentVariables": [\n  { "name": "ANTHROPIC_BASE_URL", "value": "https://api.flystarai.com" },\n  { "name": "ANTHROPIC_AUTH_TOKEN", "value": "sk-你的飞心密钥" }\n]'
+      const CODEX_TOML = 'model = "<MODEL_ID>"\nmodel_provider = "feixin"\nmodel_reasoning_effort = "high"\n\n[model_providers.feixin]\nname = "飞心"\nbase_url = "https://api.flystarai.com/v1"\nwire_api = "responses"\nsupports_websockets = false\nexperimental_bearer_token = "sk-你的飞心密钥"'
+
+      const WIZARDS = {
+        claude: {
+          q2: '你想在哪里用 Claude',
+          uses: [
+            { id: 'desktop', name: '桌面 App', tag: '推荐', desc: '官方图形界面，聊天 / Cowork / Code' },
+            { id: 'cli', name: '终端（命令行）', desc: '习惯命令行、或用 Linux 的选这个' },
+            { id: 'vscode', name: 'VS Code', desc: '在编辑器侧边栏里直接用' },
+          ],
+          hint: '拿不准就选「桌面 App」（Linux 暂无官方桌面 App，请用终端）。三种方式共用同一个飞心 API Key。',
+          linuxDesc: 'Linux 暂无官方桌面 App，请用终端',
+          build(os, use) {
+            const cfgPath = os === 'win' ? '%USERPROFILE%\\.claude\\settings.json' : '~/.claude/settings.json'
+            const termName = os === 'win' ? 'PowerShell' : '终端'
+            const prompt = os === 'win' ? 'PS> ' : '$ '
+            const openTerm = os === 'mac'
+              ? '按 <kbd class="wiz-kbd">⌘</kbd> + <kbd class="wiz-kbd">空格</kbd>，输入「终端」后回车，打开系统自带的「终端」App。'
+              : os === 'win'
+                ? '按 <kbd class="wiz-kbd">Win</kbd> 键，输入「PowerShell」后回车。<b>普通窗口就行</b>，无需管理员身份。'
+                : '打开系统自带的终端（多数发行版按 <kbd class="wiz-kbd">Ctrl</kbd> + <kbd class="wiz-kbd">Alt</kbd> + <kbd class="wiz-kbd">T</kbd>）。'
+            if (use === 'desktop') {
+              return [
+                { t: '安装官方 Claude 桌面 App', b: '<p>前往 <a href="https://claude.ai/download" target="_blank" rel="noopener noreferrer">claude.ai/download</a> 下载安装官方 Claude 桌面 App（支持聊天、Cowork 与 Claude Code）。已安装可跳过。</p>' },
+                { t: '写入飞心配置文件', b: '<p>打开或新建配置文件 <code>' + cfgPath + '</code>，填入以下内容（将 <code>sk-你的飞心密钥</code> 替换为飞心控制台「API 密钥」生成的密钥）：</p>' + termBox('settings.json', CLAUDE_SETTINGS) + '<div class="wiz-tip"><b>注意：</b><code>ANTHROPIC_BASE_URL</code> 不要带 <code>/v1</code>，也不要同时设置 <code>ANTHROPIC_API_KEY</code>（会优先发送旧密钥导致 401）。</div>' },
+                { t: '完全退出并重启 Claude App', b: (os === 'mac' ? '<p>按 <kbd class="wiz-kbd">⌘</kbd> + <kbd class="wiz-kbd">Q</kbd> 完全退出 Claude，再重新打开（只关窗口不够）。</p>' : '<p>在屏幕右下角系统托盘右键点击 Claude 图标 →「退出」，再重新打开（只关窗口不够）。</p>') + '<div class="wiz-ok"><b>成功的样子：</b>打开后可直接使用聊天、Cowork 与 Claude Code，并在飞心控制台「使用日志」看到请求记录。</div>' },
+              ]
+            }
+            if (use === 'cli') {
+              const installCmd = os === 'win' ? 'irm https://claude.ai/install.ps1 | iex\nclaude --version' : 'curl -fsSL https://claude.ai/install.sh | bash\nclaude --version'
+              return [
+                { t: '打开' + termName, b: '<p>' + openTerm + '</p>' },
+                { t: '安装 Claude Code CLI', b: '<p>粘贴以下命令回车，安装官方 CLI 并确认版本：</p>' + termBox(termName, installCmd, prompt) },
+                { t: '写入飞心配置文件', b: '<p>编辑 <code>' + cfgPath + '</code>，填入以下内容：</p>' + termBox('settings.json', CLAUDE_SETTINGS) + '<div class="wiz-tip"><code>ANTHROPIC_BASE_URL</code> 不要带 <code>/v1</code>；同时不要设置 <code>ANTHROPIC_API_KEY</code>，<code>settings.json</code> 中的配置会优先于终端环境变量。</div>' },
+                { t: '新开窗口启动并验证', b: '<p><b>关闭当前' + termName + '并重新打开一个新窗口</b>，运行 <code>claude</code>，输入 <code>/status</code> 确认 Base URL。</p>' + termBox(termName, 'claude', prompt) + '<div class="wiz-ok"><b>成功的样子：</b><code>/status</code> 中 <code>Anthropic base URL</code> 显示为 <code>https://api.flystarai.com</code>，即可直接用中文提问。</div>' },
+              ]
+            }
+            return [
+              { t: '安装 VS Code 与 Claude Code 扩展', b: '<p>在 VS Code 左侧「扩展」面板搜索并安装 <b>Claude Code</b>（发布者 Anthropic）。已安装可跳过。</p>' },
+              { t: '写入 VS Code 用户设置', b: '<p>VS Code 扩展在登录检查时不读取 <code>~/.claude/settings.json</code>。打开 VS Code 用户设置 <code>settings.json</code>，加入以下配置：</p>' + termBox('VS Code settings.json', CLAUDE_VSCODE) },
+              { t: '完全退出 VS Code 再打开', b: '<p>使用菜单「退出 / Quit」<b>完全退出 VS Code</b>（只关窗口不够），重新打开后点开侧边栏 Claude Code 面板。</p><div class="wiz-ok"><b>成功的样子：</b>面板不再要求登录 Anthropic，直接就能对话。</div>' },
+            ]
+          },
+          after: [
+            { t: '切换模型', b: '桌面 App 在输入框旁的模型菜单选择；终端 / VS Code 中输入 <code>/model</code> 切换，模型需在当前飞心 API Key 的可用分组内。' },
+            { t: '查看用量与日志', b: '登录飞心控制台，在「使用日志」或「数据看板」中查看请求记录与额度消耗。' },
+          ],
+          faqs: [
+            { q: '输入 claude 提示「找不到命令 / 无法识别」', a: '把当前终端窗口<b>关掉，重新开一个</b>再输入（新装的命令要在新窗口里才认 PATH）。仍不行可重跑一次安装命令。' },
+            { q: '桌面 App / VS Code 打开后还是要登录 Anthropic', a: '需要<b>完全退出</b>再重开：Mac 按 <kbd class="wiz-kbd">⌘</kbd> + <kbd class="wiz-kbd">Q</kbd>；Windows 右键托盘图标 →「退出」；VS Code 用菜单「退出 / Quit」，只关窗口不够。' },
+            { q: '提示 401 / 403 或鉴权失败', a: '检查系统环境变量是否残留 <code>ANTHROPIC_API_KEY</code>；确认 <code>ANTHROPIC_BASE_URL</code> 未多写 <code>/v1</code>；检查飞心 API Key 是否有效且余额充足。' },
+            { q: '连不上或报 connection dropped', a: '可能与本地代理或加速器冲突（如 TUN 模式或同时开启多个代理软件），可切换节点或临时关闭代理后重试。' },
+          ],
+        },
+        codex: {
+          q2: '你想在哪里用 Codex',
+          uses: [
+            { id: 'cli', name: 'Codex CLI', tag: '推荐', desc: '官方命令行助手，支持 macOS / Windows / Linux' },
+            { id: 'desktop', name: 'Codex 桌面端 / IDE', desc: 'Codex 桌面 App 与 IDE 插件，共用本机配置' },
+          ],
+          hint: 'Codex 桌面客户端、IDE 插件与 Codex CLI 共用同一份 <code>config.toml</code>（Linux 暂无官方桌面 App，请用 CLI）。',
+          linuxDesc: 'Linux 暂无官方桌面 App，请用 Codex CLI',
+          build(os, use) {
+            const cfgPath = os === 'win' ? '%USERPROFILE%\\.codex\\config.toml' : '~/.codex/config.toml'
+            const termName = os === 'win' ? 'PowerShell' : '终端'
+            const prompt = os === 'win' ? 'PS> ' : '$ '
+            if (use === 'cli') {
+              return [
+                { t: '安装 Codex CLI', b: '<p>' + (os === 'win' ? '在<b>原生 PowerShell</b> 中执行（不要套一层 bash）：' : '在终端中执行以下命令安装并确认版本：') + '</p>' + termBox(termName, 'npm i -g @openai/codex\ncodex --version', prompt) },
+                { t: '写入 ~/.codex/config.toml', b: '<p>编辑 <code>' + cfgPath + '</code>' + (os === 'win' ? '（若使用 WSL，请写入 WSL 用户目录的 <code>~/.codex/config.toml</code>）' : '') + '，将 <code>&lt;MODEL_ID&gt;</code> 和密钥替换为实际值：</p>' + termBox('config.toml', CODEX_TOML) + '<div class="wiz-tip"><b>注意：</b><code>base_url</code> 必须保留 <code>/v1</code>；不要把密钥写进 <code>auth.json</code>，新版 Codex 从 Provider 的 <code>experimental_bearer_token</code> 读取鉴权信息。</div>' },
+                { t: '重开终端并新建会话验证', b: '<p>完全退出并重新打开' + termName + '，启动 <code>codex</code> 后<b>新建会话 / 新线程</b>，发送一条测试消息。</p>' + termBox(termName, 'codex', prompt) + '<div class="wiz-ok"><b>成功的样子：</b>收到回复后，在飞心控制台「使用日志」中可看到对应请求与额度消耗。</div>' },
+              ]
+            }
+            return [
+              { t: '写入共享配置 config.toml', b: '<p>Codex 桌面端与 IDE 插件共用 <code>' + cfgPath + '</code>' + (os === 'win' ? '（Windows 桌面版内置 CLI 通常位于 <code>%LOCALAPPDATA%\\Programs\\OpenAI\\Codex\\bin\\codex.exe</code>）' : '') + '。先按以下格式写入飞心 Provider：</p>' + termBox('config.toml', CODEX_TOML) },
+              { t: '完全退出 Codex 桌面端或 IDE', b: (os === 'mac' ? '<p>按 <kbd class="wiz-kbd">⌘</kbd> + <kbd class="wiz-kbd">Q</kbd> 完全退出 Codex 客户端或 IDE（只关窗口不够）。</p>' : '<p>在系统托盘右键退出 Codex 客户端或 IDE（只关窗口不够）。</p>') },
+              { t: '重新打开并新建会话验证', b: '<p>打开客户端后如遇首次登录提示，完成解锁后切回配置中的飞心 Provider，在模型选择器中选中目标模型（可能显示为 <code>Custom</code>，实际以 <code>config.toml</code> 为准），然后<b>新建会话 / 新线程</b>发送测试消息。</p><div class="wiz-ok"><b>成功的样子：</b>请求正常返回，且飞心控制台「使用日志」出现调用记录。</div>' },
+            ]
+          },
+          after: [
+            { t: '改配置后务必新建会话', b: '旧会话 / 旧线程可能仍沿用之前的请求地址；修改 <code>config.toml</code> 后请完全退出客户端再开并新建会话。' },
+            { t: '控制推理消耗', b: '长上下文、多轮连续对话或 <code>model_reasoning_effort = "high"</code> 会加快额度消耗，可按需调整推理强度。' },
+          ],
+          faqs: [
+            { q: '鉴权失败 / 401', a: '核对 <code>config.toml</code> 中的 <code>experimental_bearer_token</code> 是否为有效的飞心 Key（<code>sk-</code> 开头）；确认未在 <code>auth.json</code> 中残留旧密钥；检查飞心余额与分组权限。' },
+            { q: '仍走官方或其它地址', a: '请<b>新建会话 / 新线程</b>并完全退出客户端重开；检查是否存在多份 <code>config.toml</code>（如 WSL 与 Windows 各一份）或 <code>CODEX_HOME</code> 覆盖了配置目录。' },
+            { q: '请求报错或协议不兼容', a: '确认 <code>base_url</code> 包含 <code>/v1</code> 且 <code>wire_api = "responses"</code>；确认所选 <code>&lt;MODEL_ID&gt;</code> 支持 Responses 协议。' },
+            { q: 'Windows 命令或路径异常', a: '请确认在原生 PowerShell 中执行，原生配置文件位于 <code>%USERPROFILE%\\.codex\\config.toml</code>。' },
+          ],
+        },
+      }
+
+      for (const root of roots) {
+        const kind = root.dataset.wizard
+        const cfg = WIZARDS[kind]
+        if (!cfg) continue
+        const state = { os: guessedOs, use: root.dataset.defaultUse || cfg.uses[0].id, auto: true }
+        const render = () => {
+          if (state.os === 'linux' && state.use === 'desktop') state.use = 'cli'
+          const useName = (cfg.uses.find(u => u.id === state.use) || cfg.uses[0]).name
+          const osName = (OS_META.find(o => o.id === state.os) || OS_META[0]).name
+          const steps = cfg.build(state.os, state.use)
+          root.innerHTML =
+            '<div class="wiz-card">' +
+              '<div class="wiz-q"><span class="wiz-n">1</span>你用的电脑' + (state.auto ? '<span class="wiz-auto">已自动识别</span>' : '') + '</div>' +
+              '<div class="wiz-seg" role="radiogroup" aria-label="选择操作系统">' +
+                OS_META.map(o => '<button class="wiz-opt" type="button" role="radio" aria-checked="' + (state.os === o.id) + '" data-wiz-os="' + o.id + '"><span class="wiz-opt-t">' + ICONS[o.id] + esc(o.name) + '</span></button>').join('') +
+              '</div>' +
+              '<div class="wiz-q"><span class="wiz-n">2</span>' + esc(cfg.q2) + '</div>' +
+              '<div class="wiz-seg" role="radiogroup" aria-label="选择使用方式" style="grid-template-columns:repeat(' + cfg.uses.length + ',minmax(0,1fr))">' +
+                cfg.uses.map(u => {
+                  const disabled = state.os === 'linux' && u.id === 'desktop'
+                  const desc = disabled ? cfg.linuxDesc : u.desc
+                  return '<button class="wiz-opt" type="button" role="radio" aria-checked="' + (state.use === u.id) + '" data-wiz-use="' + u.id + '"' + (disabled ? ' disabled' : '') + '>' +
+                    (u.tag ? '<span class="wiz-tag">' + esc(u.tag) + '</span>' : '') +
+                    '<span class="wiz-opt-t">' + ICONS[u.id] + esc(u.name) + '</span>' +
+                    '<span class="wiz-opt-d">' + esc(desc) + '</span></button>'
+                }).join('') +
+              '</div>' +
+              '<p class="wiz-hint">' + cfg.hint + '</p>' +
+            '</div>' +
+            '<div class="wiz-steps-h"><h3>照着做</h3><span class="wiz-sel">' + esc(osName + ' · ' + useName) + '</span></div>' +
+            '<ol class="wiz-steps">' +
+              steps.map((s, idx) => '<li class="wiz-step"><span class="wiz-step-num">' + (idx + 1) + '</span><h4>' + esc(s.t) + '</h4>' + s.b + '</li>').join('') +
+            '</ol>' +
+            '<h3 class="wiz-subsec">装好以后</h3>' +
+            '<div class="wiz-grid2">' + cfg.after.map(a => '<div class="wiz-mini"><h4>' + esc(a.t) + '</h4><p>' + a.b + '</p></div>').join('') + '</div>' +
+            '<h3 class="wiz-subsec">卡住了？先看这几条</h3>' +
+            cfg.faqs.map(f => '<details class="wiz-fx"><summary>' + esc(f.q) + '</summary><div class="wiz-fx-a">' + f.a + '</div></details>').join('')
+        }
+        root.addEventListener('click', e => {
+          const osBtn = e.target.closest('[data-wiz-os]')
+          if (osBtn) { state.os = osBtn.dataset.wizOs; state.auto = false; render(); return }
+          const useBtn = e.target.closest('[data-wiz-use]')
+          if (useBtn && !useBtn.disabled) { state.use = useBtn.dataset.wizUse; render() }
+        })
+        render()
+      }
+    })()
   </script>
 </body>
 </html>

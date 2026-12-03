@@ -314,7 +314,20 @@ const panelMarkup = pages
       html = `<!-- INTRO -->${html}`;
     }
     if (page.kind === "apps" && page.id !== "apps") {
-      html = `<p class="app-kicker">${escapeHtml(page.category)} · 飞心接入教程</p>${html}`;
+      const wizardMap = {
+        "app-claude-code": '<div class="wiz-root" data-wizard="claude"></div>',
+        "app-codex-cli": '<div class="wiz-root" data-wizard="codex" data-default-use="cli"></div>',
+        "app-codex-client": '<div class="wiz-root" data-wizard="codex" data-default-use="desktop"></div>',
+      };
+      const wizardHtml = wizardMap[page.id];
+      if (wizardHtml) {
+        const headingMatch = html.match(/^<h2\b[^>]*>[\s\S]*?<\/h2>/u);
+        const headingHtml = headingMatch ? headingMatch[0] : "";
+        const restHtml = headingMatch ? html.slice(headingHtml.length) : html;
+        html = `<p class="app-kicker">${escapeHtml(page.category)} · 飞心接入教程</p>${headingHtml}${wizardHtml}<details class="guide-introduction wiz-raw-toggle"><summary>查看完整文本版说明</summary>${restHtml}</details>`;
+      } else {
+        html = `<p class="app-kicker">${escapeHtml(page.category)} · 飞心接入教程</p>${html}`;
+      }
     }
     if (page.kind === "apps") {
       html = `${html}<p class="app-back"><a href="#apps">← 返回 AI 应用</a></p>`;
