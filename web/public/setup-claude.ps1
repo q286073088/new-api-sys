@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 飞心 (Flystar) Claude Code 一键安装与配置脚本 (Windows PowerShell)
 

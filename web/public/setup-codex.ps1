@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
 飞心 (Flystar) Codex CLI / 桌面端一键安装与配置脚本 (Windows PowerShell)
 
