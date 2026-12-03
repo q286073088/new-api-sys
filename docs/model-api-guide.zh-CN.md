@@ -222,16 +222,30 @@ WorkBuddy 的自定义模型只支持 OpenAI 兼容协议，接口地址必须�
 
 ## Claude Code
 
-> AI 编程工具 · Anthropic 官方终端 AI 编程助手，通过 Anthropic Messages 协议接入飞心。
+> AI 编程工具 · Anthropic 官方终端、桌面 App 与 VS Code 扩展，通过 Anthropic Messages 协议接入飞心。
 
-安装并确认版本：
+### 1. 开始前准备
+
+1. 已在飞心控制台「API 密钥」创建好 API Key（`sk-` 开头），并确认令牌所属分组包含可用的 Claude 模型、账户额度充足。
+2. 按你的使用习惯选择下方的接入方式（终端命令行 / 桌面 App / VS Code 扩展）；三种方式可共用同一个飞心 API Key。
+
+### 2. 方式一：终端命令行（macOS / Windows / Linux）
+
+安装 Claude Code CLI 并确认版本：
 
 ```bash
+# macOS / Linux 终端
 curl -fsSL https://claude.ai/install.sh | bash
 claude --version
 ```
 
-在终端或 `~/.claude/settings.json` 中配置以下两项。Windows 的配置文件位于 `%USERPROFILE%\.claude\settings.json`：
+```powershell
+# Windows 原生 PowerShell（普通窗口即可，无需管理员）
+irm https://claude.ai/install.ps1 | iex
+claude --version
+```
+
+在 `~/.claude/settings.json`（Windows 为 `%USERPROFILE%\.claude\settings.json`）中配置以下两项：
 
 | 配置项 | 填写内容 |
 | --- | --- |
@@ -247,9 +261,26 @@ claude --version
 }
 ```
 
-`ANTHROPIC_BASE_URL` 不要带 `/v1`，Claude Code 会自行请求 `/v1/messages`。同时不要设置 `ANTHROPIC_API_KEY`：该变量会优先生成 `x-api-key` 请求头，旧密钥会导致 401。`settings.json` 中的值优先于终端环境变量，保存后重新运行 `claude`，输入 `/status` 确认 Anthropic base URL 显示为 `https://api.flystarai.com`。
+`ANTHROPIC_BASE_URL` **不要带 `/v1`**，Claude Code 会自行拼接 `/v1/messages`。同时**不要设置 `ANTHROPIC_API_KEY`**：该变量会优先生成 `x-api-key` 请求头，旧密钥会导致 401。`settings.json` 中的值优先于终端环境变量。
 
-VS Code 的 Claude Code 扩展在登录检查时不读取 `~/.claude/settings.json`。在 VS Code 用户设置 JSON 中加入以下内容并重启编辑器：
+保存后**关闭当前终端并重新打开一个新窗口**，运行 `claude`，输入 `/status` 确认 `Anthropic base URL` 显示为 `https://api.flystarai.com`。
+
+### 3. 方式二：Claude 桌面 App（macOS / Windows）
+
+Linux 暂无官方桌面 App，请使用上方的终端命令行或下方的 VS Code 扩展。
+
+1. 前往 [claude.ai/download](https://claude.ai/download) 下载并安装官方 Claude 桌面 App（支持聊天、Cowork 与 Claude Code）。
+2. 按照「方式一」的格式，在本机 `~/.claude/settings.json`（Windows 为 `%USERPROFILE%\.claude\settings.json`）中写入 `ANTHROPIC_BASE_URL` 与 `ANTHROPIC_AUTH_TOKEN`。
+3. **完全退出并重新打开 Claude 桌面 App**（仅关闭窗口不生效）：
+   - macOS：按 `⌘ + Q` 完全退出后重新打开。
+   - Windows：在屏幕右下角系统托盘右键点击 Claude 图标 →「退出」，再重新打开。
+
+### 4. 方式三：VS Code 扩展
+
+VS Code 的 Claude Code 扩展在登录检查时不读取 `~/.claude/settings.json`。
+
+1. 安装 VS Code 后，在左侧「扩展」面板搜索并安装 `Claude Code`（发布者：Anthropic）。
+2. 在 VS Code 用户设置 `settings.json` 中加入以下配置：
 
 ```json
 "claudeCode.environmentVariables": [
@@ -258,18 +289,40 @@ VS Code 的 Claude Code 扩展在登录检查时不读取 `~/.claude/settings.js
 ]
 ```
 
+3. 使用菜单「退出 / Quit」**完全退出 VS Code 再重新打开**（只关窗口不够），点开侧边栏 Claude Code 面板即可直接对话。
+
+### 5. 装好后的常用操作
+
+- **切换模型**：桌面 App 在输入框旁的模型菜单中选择；终端 / VS Code 中输入 `/model` 切换，所选模型需在当前飞心 API Key 的可用分组内。
+- **查看用量**：登录飞心控制台，在「使用日志」或「数据看板」中查看请求记录与额度消耗。
+
+### 6. 常见问题排查
+
+| 现象 | 处理方式 |
+| --- | --- |
+| 终端输入 `claude` 提示找不到命令 | 关掉当前终端窗口，重新打开一个新窗口再试；仍不行可重跑一次对应系统的安装命令 |
+| 桌面 App / VS Code 打开后仍要求登录 Anthropic | 需要**完全退出**后重开：macOS 按 `⌘ + Q`，Windows 右键托盘图标 →「退出」，VS Code 用菜单「退出 / Quit」 |
+| 提示 401 / 403 或鉴权失败 | 检查系统环境变量是否残留 `ANTHROPIC_API_KEY`；确认 `ANTHROPIC_BASE_URL` 未多写 `/v1`；确认飞心 API Key 有效且额度充足 |
+| 连不上或报 `connection dropped` | 检查本机网络代理或加速器（如 TUN 模式冲突或同时开启多个代理软件），可切换节点或临时关闭后重试 |
+
 ## Codex CLI
 
 > AI 编程工具 · OpenAI 命令行 AI 编程助手，通过 Responses 协议接入飞心。
 
-安装 CLI：
+### 1. 准备与安装
+
+1. 已在飞心控制台「API 密钥」创建好 API Key（`sk-` 开头），确认令牌分组包含目标模型且额度充足。
+2. macOS / Linux 使用终端；Windows 请使用**原生 PowerShell**。
+3. 安装 Codex CLI 并确认版本：
 
 ```bash
 npm i -g @openai/codex
 codex --version
 ```
 
-编辑 `~/.codex/config.toml`。Windows 原生环境为 `%USERPROFILE%\.codex\config.toml`；使用 WSL 时写入 WSL 用户目录，而不是 Windows 用户目录：
+### 2. 写入配置文件
+
+编辑 `~/.codex/config.toml`（或由 `$CODEX_HOME` 指定的目录）。Windows 原生环境为 `%USERPROFILE%\.codex\config.toml`；使用 WSL 时请写入 WSL 用户目录，而不是 Windows 用户目录：
 
 ```toml
 model = "<MODEL_ID>"
@@ -284,20 +337,40 @@ supports_websockets = false
 experimental_bearer_token = "sk-你的飞心密钥"
 ```
 
-`base_url` 必须保留 `/v1`：Codex 只会在后面追加 `/responses`，不会自动补 `/v1`。`wire_api` 填 `responses`；如果目标模型不支持 Responses 协议，请改用支持 Chat Completions 的客户端或模型。不要把密钥写进 `auth.json`，新版 Codex 从当前 Provider 的 `experimental_bearer_token` 读取鉴权信息。修改后完全退出并重新打开终端，在飞心控制台的使用日志中确认请求。
+配置要点：
+
+- `base_url` **必须保留 `/v1`**：Codex 只会在后面追加 `/responses`，不会自动补 `/v1`。
+- `wire_api` 填 `responses`；如果目标模型不支持 Responses 协议，请更换支持 Responses 的模型，或改用支持 Chat Completions 的客户端。
+- 不要把密钥写进 `auth.json`，新版 Codex 从当前 Provider 的 `experimental_bearer_token` 读取鉴权信息。
+
+### 3. 验证是否接上
+
+1. 完全退出并重新打开终端，执行 `codex` 启动。
+2. **新建会话 / 新线程**（旧会话可能仍沿用之前的请求地址）。
+3. 发送一条简单消息，成功后在飞心控制台「使用日志」中确认请求记录与消耗。
+
+### 4. 常见问题排查
+
+| 现象 | 处理方式 |
+| --- | --- |
+| 鉴权失败 / 401 | 核对 `config.toml` 中的 `experimental_bearer_token` 是否为有效的飞心 Key（`sk-` 开头）；确认未在 `auth.json` 中残留旧密钥；确认账户与令牌额度充足 |
+| 仍走官方或其它地址 | **新建会话 / 新线程**；完全退出终端重开；检查是否存在多份 `config.toml`（如 WSL 与 Windows 各一份）或 `CODEX_HOME` 指向了其他目录 |
+| 请求报错或协议不兼容 | 确认 `base_url` 包含 `/v1` 且 `wire_api = "responses"`；确认 `<MODEL_ID>` 属于飞心模型广场中的可用模型且支持 Responses 协议 |
+| 额度消耗较快 | 长上下文、多轮连续对话或 `model_reasoning_effort = "high"` 会加快额度消耗；可精简上下文或调低推理强度 |
+| Windows 命令或配置异常 | 确认在原生 PowerShell 中操作，原生配置文件路径为 `%USERPROFILE%\.codex\config.toml` |
 
 ## Codex 客户端
 
 > AI 编程工具 · Codex 桌面客户端与 IDE 插件，读取本机 `~/.codex` 配置。
 
-Codex 桌面客户端和 IDE 插件与 Codex CLI 共用 `~/.codex/config.toml`，按 Codex CLI 页面写入 Provider 后客户端会自动读取。桌面版首次启动需要用 OpenAI 账号完成一次登录，登录只用于解锁客户端，模型请求仍走配置中的飞心 Provider。
+Codex 桌面客户端（macOS / Windows）和 IDE 插件与 Codex CLI 共用 `~/.codex/config.toml`（Windows 原生环境为 `%USERPROFILE%\.codex\config.toml`；Windows 桌面版内置 CLI 通常位于 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`）。按上方「Codex CLI」章节写入飞心 Provider 后，客户端会自动读取同一份配置。
 
-1. 完全退出 Codex 桌面客户端或 IDE。
-2. 确认 `%USERPROFILE%\.codex\config.toml`（macOS / Linux 为 `~/.codex/config.toml`）中的 `model_provider` 指向飞心 Provider。
-3. 重新打开客户端，在模型选择器中选择配置里的模型 ID。
-4. 发送一条只读消息，在飞心控制台使用日志中确认请求。
+1. **完全退出** Codex 桌面客户端或 IDE（macOS 按 `⌘ + Q`，Windows 在系统托盘右键退出，只关闭窗口不够）。
+2. 确认 `~/.codex/config.toml`（或 `%USERPROFILE%\.codex\config.toml`）中的 `model_provider` 已指向 `feixin`。
+3. 重新打开客户端。若首次启动遇到登录提示，请先完成客户端解锁，不要继续使用官方订阅会话，切回配置文件中的飞心 Provider，并在模型选择器中选择对应的模型 ID。
+4. **新建会话 / 新线程**，发送一条只读测试消息，在飞心控制台「使用日志」中确认请求已走飞心。
 
-桌面版模型选择器可能显示 `Custom`，这是自定义 Provider 的显示方式，实际模型以 `config.toml` 的 `model` 为准。如果客户端仍请求官方地址，检查是否存在多份 `config.toml`（例如 WSL 与 Windows 各一份），以及 IDE 设置中是否覆盖了 Codex 的配置目录。
+桌面版模型选择器可能显示 `Custom`，这是自定义 Provider 的正常显示方式，实际模型以 `config.toml` 中的 `model` 为准。如果客户端仍请求官方地址，请检查是否存在多份 `config.toml`（例如 WSL 与 Windows 各一份），以及 IDE 设置中是否覆盖了 Codex 的配置目录（`CODEX_HOME`）。
 
 ## CC Switch
 
