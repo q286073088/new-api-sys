@@ -52,7 +52,7 @@ func newAuthzTestDB(t *testing.T, dialects ...string) *gorm.DB {
 	model.DB, common.IsMasterNode, common.RedisEnabled = db, true, false
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}, &model.AuthzUserRole{}, &model.AuthzState{}))
 	t.Cleanup(func() {
-		for _, table := range []string{"authz_user_roles", "authz_roles", "authz_states", "casbin_rules", "user_sessions", "users"} {
+		for _, table := range []string{"authz_user_roles", "authz_roles", "authz_states", "casbin_rule", "user_sessions", "users"} {
 			assert.NoError(t, db.Migrator().DropTable(table))
 		}
 		common.SetMainDatabaseType(oldMainType)
@@ -249,7 +249,7 @@ func TestAgentFinancePermissionMigrationPreservesCustomRules(t *testing.T) {
 			assert.Equal(t, EffectDeny, rules[0].V3)
 			var state model.AuthzState
 			require.NoError(t, db.First(&state, 1).Error)
-			assert.Equal(t, 2, state.MigrationVersion)
+			assert.Equal(t, authorizationMigrationVersion, state.MigrationVersion)
 			var count int64
 			require.NoError(t, db.Model(&model.CasbinRule{}).Where("v0 = ?", RoleSubject(custom.Key)).Count(&count).Error)
 			assert.Zero(t, count)
@@ -261,6 +261,37 @@ func TestAgentFinancePermissionMigrationPreservesCustomRules(t *testing.T) {
 			assert.False(t, Can(2, common.RoleAdminUser, WithdrawalPay))
 			assert.True(t, Can(2, common.RoleAdminUser, AgentReversalWrite))
 			assert.False(t, Can(2, common.RoleAdminUser, AgentWrite))
+		})
+	}
+}
+
+func TestCommissionBackfillPermissionMigrationPreservesCustomizedRoles(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := newAuthzTestDB(t, dialect)
+			require.NoError(t, Init(db))
+			require.NoError(t, db.Model(&model.AuthzState{}).Where("id = ?", 1).Update("migration_version", 2).Error)
+			require.NoError(t, db.Where("v1 = ?", CommissionBackfillWrite.Resource).Delete(&model.CasbinRule{}).Error)
+			deny := newRule("p", []string{RoleSubject(RoleFinance), CommissionBackfillWrite.Resource, CommissionBackfillWrite.Action, EffectDeny})
+			require.NoError(t, db.Create(&deny).Error)
+			// Do not restore an existing finance permission deliberately removed in v2.
+			require.NoError(t, db.Where("v0 = ? AND v1 = ? AND v2 = ?", RoleSubject(RoleFinance), WithdrawalReview.Resource, WithdrawalReview.Action).Delete(&model.CasbinRule{}).Error)
+			custom := model.AuthzRole{Key: "backfill-custom", Name: "Custom finance", Enabled: true}
+			require.NoError(t, db.Create(&custom).Error)
+			for range 2 {
+				require.NoError(t, Init(db))
+			}
+			var rules []model.CasbinRule
+			require.NoError(t, db.Where("v0 = ? AND v1 = ?", RoleSubject(RoleFinance), CommissionBackfillWrite.Resource).Find(&rules).Error)
+			require.Len(t, rules, 1)
+			assert.Equal(t, EffectDeny, rules[0].V3)
+			var count int64
+			require.NoError(t, db.Model(&model.CasbinRule{}).Where("v0 = ? AND v1 = ?", RoleSubject(BuiltInRoleAdmin), CommissionBackfillWrite.Resource).Count(&count).Error)
+			assert.EqualValues(t, 1, count)
+			require.NoError(t, db.Model(&model.CasbinRule{}).Where("v0 = ? AND v1 = ? AND v2 = ?", RoleSubject(RoleFinance), WithdrawalReview.Resource, WithdrawalReview.Action).Count(&count).Error)
+			assert.Zero(t, count)
+			require.NoError(t, db.Model(&model.CasbinRule{}).Where("v0 = ?", RoleSubject(custom.Key)).Count(&count).Error)
+			assert.Zero(t, count)
 		})
 	}
 }

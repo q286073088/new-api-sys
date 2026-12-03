@@ -129,6 +129,18 @@ type AgentCommissionReversal struct {
 	CreatedAt         int64  `json:"created_at"`
 }
 
+// AgentCommissionBackfill freezes an explicit, once-per-order reward backfill.
+type AgentCommissionBackfill struct {
+	ID          int      `json:"id"`
+	TopUpID     int      `json:"top_up_id" gorm:"uniqueIndex"`
+	TradeNo     string   `json:"trade_no" gorm:"type:varchar(255)"`
+	ActorID     int      `json:"actor_id"`
+	Reason      string   `json:"reason" gorm:"type:varchar(500)"`
+	PreviewHash string   `json:"-" gorm:"type:varchar(64)"`
+	Snapshot    LongText `json:"-"`
+	CreatedAt   int64    `json:"created_at"`
+}
+
 // In-transaction business trail is retained even when the separate audit DB is
 // unavailable. No raw bank data is ever written here.
 type AgentOperation struct {
@@ -170,8 +182,8 @@ func agentRatio(amount, numerator, denominator int64, round bool) int64 {
 	}
 	return product.Int64()
 }
-func agentCommissionCents(paid int64, rate, covered int, deduction int64) int64 {
-	return max(int64(0), agentRatio(paid, int64(max(0, rate-covered)), 10000, false)-deduction)
+func agentCommissionCents(paid int64, rate, covered int) int64 {
+	return agentRatio(paid, int64(max(0, rate-covered)), 10000, false)
 }
 func agentAccount(tx *gorm.DB, userID int) (*AgentAccount, error) {
 	account := AgentAccount{UserID: userID}

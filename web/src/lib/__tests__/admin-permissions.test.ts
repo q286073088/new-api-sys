@@ -173,6 +173,11 @@ it.each<{ path: string; permissions: AdminPermissionMatrix; allowed: boolean }>(
       permissions: { agent_reversal: { write: true } },
       allowed: true,
     },
+    {
+      path: '/agents',
+      permissions: { commission_backfill: { write: true } },
+      allowed: true,
+    },
     { path: '/withdrawals', permissions: {}, allowed: false },
     {
       path: '/withdrawals',

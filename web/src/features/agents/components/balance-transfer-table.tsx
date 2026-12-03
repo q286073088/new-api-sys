@@ -41,6 +41,11 @@ export function BalanceTransferTable() {
       header: t('API balance credited'),
       cell: ({ row }) => formatQuota(row.original.quota),
     },
+    {
+      accessorKey: 'conversion_rate_bps',
+      header: t('Conversion multiplier'),
+      cell: ({ row }) => fmt.rate(row.original.conversion_rate_bps || 10000),
+    },
     { accessorKey: 'base_price', header: t('Base recharge price (CNY)') },
     { accessorKey: 'quota_per_unit', header: t('Quota per recharge unit') },
     {

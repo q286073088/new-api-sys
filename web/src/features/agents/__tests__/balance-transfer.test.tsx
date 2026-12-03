@@ -33,7 +33,8 @@ import { overview } from './fixtures'
 let client: QueryClient
 const quote = {
   amount_cents: 7300,
-  quota: 5000000,
+  quota: 5500000,
+  conversion_rate_bps: 11000,
   base_price: '7.3',
   quota_per_unit: '500000',
 }
@@ -113,6 +114,7 @@ it.each([
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     const confirmation = await screen.findByRole('alertdialog')
     expect(confirmation).toHaveTextContent('CN¥73.00')
+    expect(confirmation).toHaveTextContent('110%')
     expect(api.request).not.toHaveBeenCalled()
     await user.click(
       within(confirmation).getByRole('button', { name: 'Continue' })

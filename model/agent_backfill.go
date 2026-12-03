@@ -1,0 +1,312 @@
+package model
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"math"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+)
+
+// Dates on planned rewards are intentionally zero. Both waiting periods start
+// at confirmation, while the signed preview freezes the calculation inputs.
+type CommissionBackfillPreview struct {
+	TopUpID           int                      `json:"top_up_id"`
+	TradeNo           string                   `json:"trade_no"`
+	UserID            int                      `json:"user_id"`
+	Username          string                   `json:"username"`
+	OrderStatus       string                   `json:"order_status"`
+	CompleteTime      int64                    `json:"complete_time"`
+	PaidCents         int64                    `json:"paid_cents"`
+	Currency          string                   `json:"currency"`
+	PaidSource        string                   `json:"paid_source"`
+	BaseQuota         int                      `json:"base_quota"`
+	BaseSource        string                   `json:"base_source"`
+	BasePrice         string                   `json:"base_price"`
+	QuotaPerUnit      string                   `json:"quota_per_unit"`
+	ReferralEnabled   bool                     `json:"referral_enabled"`
+	AgentEnabled      bool                     `json:"agent_enabled"`
+	ReferralDelayDays int                      `json:"referral_delay_days"`
+	AgentDelayDays    int                      `json:"agent_delay_days"`
+	Path              []agentPathNode          `json:"path"`
+	ReferralRewards   []ReferralReward         `json:"referral_rewards"`
+	AgentCommissions  []AgentCommission        `json:"agent_commissions"`
+	Eligible          bool                     `json:"eligible"`
+	BlockedReason     string                   `json:"blocked_reason"`
+	PreviewHash       string                   `json:"preview_hash"`
+	Backfill          *AgentCommissionBackfill `json:"backfill"`
+}
+
+type CommissionBackfillRequest struct {
+	TradeNo     string `json:"trade_no"`
+	PreviewHash string `json:"preview_hash"`
+	Reason      string `json:"reason"`
+}
+
+func PreviewCommissionBackfill(tradeNo string, actorID int) (*CommissionBackfillPreview, error) {
+	tradeNo = strings.TrimSpace(tradeNo)
+	if tradeNo == "" || len(tradeNo) > 255 || actorID <= 0 {
+		return nil, AgentError("请填写有效的充值订单号")
+	}
+	var preview *CommissionBackfillPreview
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var order TopUp
+		if err := lockForUpdate(tx).Where("trade_no = ?", tradeNo).First(&order).Error; err != nil {
+			return err
+		}
+		if err := lockAgentFinance(tx); err != nil {
+			return err
+		}
+		var err error
+		preview, err = commissionBackfillPreview(tx, &order, actorID)
+		return err
+	})
+	return preview, err
+}
+
+func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*CommissionBackfillPreview, error) {
+	referral, agents := setting.GetReferralSetting(), setting.GetAgentSetting()
+	p := &CommissionBackfillPreview{
+		TopUpID: order.Id, TradeNo: order.TradeNo, UserID: order.UserId,
+		OrderStatus: order.Status, CompleteTime: order.CompleteTime,
+		ReferralEnabled: referral.Enabled, AgentEnabled: agents.Enabled,
+		ReferralDelayDays: referral.DelayDays, AgentDelayDays: agents.DelayDays,
+		Path: []agentPathNode{}, ReferralRewards: []ReferralReward{}, AgentCommissions: []AgentCommission{},
+	}
+	var existing AgentCommissionBackfill
+	if err := tx.Where("top_up_id = ?", order.Id).First(&existing).Error; err == nil {
+		if err := common.UnmarshalJsonStr(string(existing.Snapshot), p); err != nil {
+			return nil, err
+		}
+		p.Eligible, p.BlockedReason, p.PreviewHash, p.Backfill = false, "already_backfilled", "", &existing
+		return p, nil
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	var source User
+	if err := tx.Select("id", "username").First(&source, order.UserId).Error; err != nil {
+		return nil, err
+	}
+	p.Username = source.Username
+	provider := order.PaymentProvider
+	if provider == "" {
+		provider = order.PaymentMethod
+	}
+	switch {
+	case order.Status != common.TopUpStatusSuccess:
+		p.BlockedReason = "order_not_success"
+	case order.IsGift:
+		p.BlockedReason = "gift"
+	case provider == PaymentProviderBalance:
+		p.BlockedReason = "balance_transfer"
+	case !operation_setting.IsPaymentComplianceConfirmed():
+		p.BlockedReason = "payment_compliance_disabled"
+	}
+	if p.BlockedReason != "" {
+		return p, nil
+	}
+	var count int64
+	if err := tx.Model(&SubscriptionOrder{}).Where("trade_no = ?", order.TradeNo).Count(&count).Error; err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		p.BlockedReason = "subscription"
+		return p, nil
+	}
+	switch provider {
+	case PaymentProviderEpay, PaymentProviderAdmin, PaymentProviderStripe, PaymentProviderCreem,
+		PaymentProviderWaffo, PaymentProviderWaffoPancake, PaymentProviderAlipayOfficial, PaymentProviderWechatOfficial:
+	default:
+		if order.PaymentProvider != "" || (provider != "alipay" && provider != "wxpay" && provider != "qqpay") {
+			p.BlockedReason = "unsupported_order"
+			return p, nil
+		}
+	}
+	var reversedCount int64
+	if err := tx.Model(&AgentCommissionReversal{}).Where("top_up_id = ?", order.Id).Count(&reversedCount).Error; err != nil {
+		return nil, err
+	}
+	if reversedCount > 0 {
+		p.BlockedReason = "already_reversed"
+		return p, nil
+	}
+	for _, entity := range []any{&ReferralReward{}, &AgentCommission{}} {
+		if err := tx.Model(entity).Where("top_up_id = ?", order.Id).Count(&count).Error; err != nil {
+			return nil, err
+		}
+		if count > 0 {
+			p.BlockedReason = "already_rewarded"
+			return p, nil
+		}
+	}
+	// Only exact cash receipts qualify. Historical Epay always used CNY Money;
+	// a new snapshot explicitly lacking verified payment must not use that fallback.
+	currency := strings.ToUpper(strings.TrimSpace(order.PaymentCurrency))
+	if currency == "CNY" && order.PaidAmountCents != nil {
+		p.PaidCents, p.PaidSource = *order.PaidAmountCents, "verified_payment"
+	} else if (currency == "" || currency == "CNY") && provider == PaymentProviderAdmin && order.PaidAmountCents == nil && order.InvoiceAmountCents != nil {
+		p.PaidCents, p.PaidSource = *order.InvoiceAmountCents, "manual_receipt"
+	} else if currency == "" && order.PaidAmountCents == nil && (order.PaymentProvider == PaymentProviderEpay || order.PaymentProvider == "" && (provider == "alipay" || provider == "wxpay" || provider == "qqpay")) {
+		if err := tx.Model(&AgentOrderSnapshot{}).Where("top_up_id = ?", order.Id).Count(&count).Error; err != nil {
+			return nil, err
+		}
+		if count == 0 && !math.IsNaN(order.Money) && !math.IsInf(order.Money, 0) {
+			amount := decimal.NewFromFloat(order.Money)
+			if amount.IsPositive() && amount.Equal(amount.Truncate(2)) && amount.LessThanOrEqual(decimal.NewFromInt(MaxAgentCents).Div(decimal.NewFromInt(100))) {
+				p.PaidCents, p.PaidSource = amount.Mul(decimal.NewFromInt(100)).IntPart(), "legacy_epay"
+			}
+		}
+	}
+	if p.PaidCents <= 0 || p.PaidCents > MaxAgentCents {
+		p.BlockedReason = "unverified_cny_payment"
+		return p, nil
+	}
+	p.Currency = "CNY"
+	if order.ReferralBaseQuota != nil {
+		p.BaseQuota, p.BaseSource = *order.ReferralBaseQuota, "order_snapshot"
+	} else {
+		// Referral bases use only the recharge price, never the agent cash multiplier.
+		quote, err := quoteAgentCashConversion(p.PaidCents, setting.AgentBalanceTransferDefaultRateBPS)
+		if err != nil {
+			p.BlockedReason = "invalid_base"
+			return p, nil
+		}
+		p.BaseQuota, p.BaseSource = quote.Quota, "current_base_price"
+		p.BasePrice, p.QuotaPerUnit = quote.BasePrice, quote.QuotaPerUnit
+	}
+	if p.BaseQuota <= 0 || p.BaseQuota > common.MaxWalletQuota {
+		p.BlockedReason = "invalid_base"
+		return p, nil
+	}
+	path, err := agentInvitationPath(tx, order.UserId)
+	if err != nil {
+		return nil, err
+	}
+	p.Path = path
+	if referral.Enabled {
+		for i, rate := range []float64{referral.Level1Percent, referral.Level2Percent} {
+			if i >= len(path) {
+				break
+			}
+			quota, err := common.WalletQuotaFromDecimalStrict(decimal.NewFromInt(int64(p.BaseQuota)).Mul(decimal.NewFromFloat(rate)).Div(decimal.NewFromInt(100)).Truncate(0))
+			if err != nil {
+				return nil, err
+			}
+			if quota <= 0 {
+				continue
+			}
+			directID := order.UserId
+			if i > 0 {
+				directID = path[i-1].UserID
+			}
+			p.ReferralRewards = append(p.ReferralRewards, ReferralReward{TopUpID: order.Id, UserID: path[i].UserID, InviteeID: order.UserId, DirectInviteeID: directID, Level: i + 1, BaseQuota: p.BaseQuota, Rate: rate, Quota: quota, Status: ReferralRewardPending})
+		}
+	}
+	if agents.Enabled {
+		p.AgentCommissions = planAgentCommissions(order, path, p.PaidCents)
+	}
+	positive := len(p.ReferralRewards) > 0
+	for _, commission := range p.AgentCommissions {
+		positive = positive || commission.AmountCents > 0
+	}
+	if !positive {
+		p.BlockedReason = "no_rewards"
+		return p, nil
+	}
+	p.Eligible = true
+	// Bind every order field, calculation setting, and recipient to this actor.
+	// Recalculation at confirmation rejects changed relationships or settings.
+	payload, err := common.Marshal(struct {
+		Order    *TopUp
+		Preview  *CommissionBackfillPreview
+		Referral setting.ReferralSetting
+		Agents   setting.AgentSetting
+		ActorID  int
+	}{order, p, referral, agents, actorID})
+	if err != nil {
+		return nil, err
+	}
+	signature := hmac.New(sha256.New, []byte(common.CryptoSecret))
+	signature.Write([]byte("commission-backfill-v1:"))
+	signature.Write(payload)
+	p.PreviewHash = hex.EncodeToString(signature.Sum(nil))
+	return p, nil
+}
+
+// BackfillOrderCommissions never calls a recharge/credit entry point or updates
+// the original TopUp. Only new reward rows and their own settlement are written.
+func BackfillOrderCommissions(request CommissionBackfillRequest, actorID int) error {
+	request.TradeNo, request.Reason = strings.TrimSpace(request.TradeNo), strings.TrimSpace(request.Reason)
+	if request.TradeNo == "" || len(request.TradeNo) > 255 || len(request.PreviewHash) != 64 || request.Reason == "" || len(request.Reason) > 500 || actorID <= 0 {
+		return AgentError("请先预览订单并填写补发原因")
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var order TopUp
+		if err := lockForUpdate(tx).Where("trade_no = ?", request.TradeNo).First(&order).Error; err != nil {
+			return err
+		}
+		if err := lockAgentFinance(tx); err != nil {
+			return err
+		}
+		var existing AgentCommissionBackfill
+		if err := tx.Where("top_up_id = ?", order.Id).First(&existing).Error; err == nil {
+			if existing.ActorID == actorID && hmac.Equal([]byte(existing.PreviewHash), []byte(request.PreviewHash)) && existing.Reason == request.Reason {
+				return nil
+			}
+			return AgentError("该订单已补发佣金，请查看补发记录")
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		p, err := commissionBackfillPreview(tx, &order, actorID)
+		if err != nil {
+			return err
+		}
+		if !p.Eligible || !hmac.Equal([]byte(p.PreviewHash), []byte(request.PreviewHash)) {
+			return AgentError("订单或返佣条件已变更，请重新预览")
+		}
+		encoded, err := common.Marshal(p)
+		if err != nil {
+			return err
+		}
+		now := common.GetTimestamp()
+		record := AgentCommissionBackfill{TopUpID: order.Id, TradeNo: order.TradeNo, ActorID: actorID, Reason: request.Reason, PreviewHash: p.PreviewHash, Snapshot: LongText(encoded), CreatedAt: now}
+		if err := tx.Create(&record).Error; err != nil {
+			return err
+		}
+		for _, reward := range p.ReferralRewards {
+			reward.CreatedAt, reward.AvailableAt = now, now+int64(p.ReferralDelayDays)*86400
+			if err := tx.Create(&reward).Error; err != nil {
+				return err
+			}
+			if p.ReferralDelayDays == 0 {
+				if _, err := settleReferralReward(tx, &reward, now); err != nil {
+					return err
+				}
+			}
+		}
+		pathSnapshot, err := common.Marshal(p.Path)
+		if err != nil {
+			return err
+		}
+		for _, commission := range p.AgentCommissions {
+			commission.PathSnapshot = string(pathSnapshot)
+			commission.CreatedAt, commission.AvailableAt = now, now+int64(p.AgentDelayDays)*86400
+			if err := tx.Create(&commission).Error; err != nil {
+				return err
+			}
+			if p.AgentDelayDays == 0 {
+				if err := settleAgentCommission(tx, &commission, now); err != nil {
+					return err
+				}
+			}
+		}
+		return agentOperation(tx, "commission_backfill", order.Id, actorID, common.GetJsonString(map[string]any{"backfill_id": record.ID, "reason": request.Reason, "preview_hash": p.PreviewHash}))
+	})
+}

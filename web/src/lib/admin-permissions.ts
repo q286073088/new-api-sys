@@ -27,6 +27,7 @@ export const ADMIN_PERMISSION_RESOURCES = {
   AGENT: 'agent',
   WITHDRAWAL: 'withdrawal',
   AGENT_REVERSAL: 'agent_reversal',
+  COMMISSION_BACKFILL: 'commission_backfill',
   USER: 'user',
   ORDER: 'order',
   INVOICE: 'invoice',
@@ -198,7 +199,8 @@ export function canVisitAdminPage(
     return (
       hasPermission(user, 'agent', 'read') ||
       hasPermission(user, 'agent', 'write') ||
-      hasPermission(user, 'agent_reversal', 'write')
+      hasPermission(user, 'agent_reversal', 'write') ||
+      hasPermission(user, 'commission_backfill', 'write')
     )
   }
   const routes: Record<string, string> = {

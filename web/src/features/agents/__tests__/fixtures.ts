@@ -41,6 +41,7 @@ export const overview: AgentOverview = {
     delay_days: 3,
     minimum_withdrawal_cents: 10000,
     withdrawal_fee_bps: 100,
+    balance_transfer_rate_bps: 10000,
   },
 }
 export const withdrawal: AgentWithdrawal = {

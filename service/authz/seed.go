@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const authorizationMigrationVersion = 2
+const authorizationMigrationVersion = 3
 
 // initializeRoles migrates the old effective permissions exactly once. Legacy
 // user policies stay in the database for review, but no longer authorize users.
@@ -35,7 +35,18 @@ func initializeRoles(db *gorm.DB) error {
 			return nil
 		}
 		if state.MigrationVersion == 1 {
-			return migrateAgentPermissions(tx)
+			if err := migrateAgentPermissions(tx); err != nil {
+				return err
+			}
+		}
+		if state.MigrationVersion == 1 || state.MigrationVersion == 2 {
+			if err := addMissingRoleGrants(tx, map[string][]Permission{
+				BuiltInRoleAdmin: {CommissionBackfillWrite},
+				RoleFinance:      {CommissionBackfillWrite},
+			}); err != nil {
+				return err
+			}
+			return tx.Model(&model.AuthzState{}).Where("id = ?", 1).Update("migration_version", authorizationMigrationVersion).Error
 		}
 		if state.MigrationVersion != 0 {
 			return ErrUnavailable
@@ -53,7 +64,7 @@ func initializeRoles(db *gorm.DB) error {
 		}
 		templates := map[string][]Permission{
 			BuiltInRoleAdmin: PermissionsForRole(BuiltInRoleAdmin),
-			RoleFinance:      {OrderRead, OrderExport, InvoiceRead, InvoiceReview, InvoiceExport, BusinessReportRead, BusinessReportExport, WithdrawalRead, WithdrawalReview, WithdrawalPay, AgentReversalWrite},
+			RoleFinance:      {OrderRead, OrderExport, InvoiceRead, InvoiceReview, InvoiceExport, BusinessReportRead, BusinessReportExport, WithdrawalRead, WithdrawalReview, WithdrawalPay, AgentReversalWrite, CommissionBackfillWrite},
 			RoleOperations:   {UserRead, OrderRead, StatisticsRead, UserEmail},
 		}
 		for key, permissions := range templates {
@@ -111,10 +122,13 @@ func initializeRoles(db *gorm.DB) error {
 
 // Add only missing grants once; retain all existing roles and explicit denials.
 func migrateAgentPermissions(tx *gorm.DB) error {
-	grants := map[string][]Permission{
+	return addMissingRoleGrants(tx, map[string][]Permission{
 		BuiltInRoleAdmin: {AgentRead, AgentWrite, WithdrawalRead, WithdrawalReview, WithdrawalPay, AgentReversalWrite},
 		RoleFinance:      {WithdrawalRead, WithdrawalReview, WithdrawalPay, AgentReversalWrite},
-	}
+	})
+}
+
+func addMissingRoleGrants(tx *gorm.DB, grants map[string][]Permission) error {
 	for role, permissions := range grants {
 		var count int64
 		if err := tx.Model(&model.AuthzRole{}).Where(map[string]any{"key": role}).Count(&count).Error; err != nil {
@@ -136,5 +150,5 @@ func migrateAgentPermissions(tx *gorm.DB) error {
 			}
 		}
 	}
-	return tx.Model(&model.AuthzState{}).Where("id = ?", 1).Update("migration_version", authorizationMigrationVersion).Error
+	return nil
 }

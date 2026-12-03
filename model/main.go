@@ -365,7 +365,7 @@ func migrateDB() error {
 		&OfficialPaymentConfigVersion{},
 		&OfficialPaymentOrder{},
 		&ReferralReward{},
-		&AgentLevel{}, &AgentMember{}, &AgentAccount{}, &AgentLedger{}, &AgentCommission{}, &AgentOrderSnapshot{}, &AgentBankCard{}, &AgentWithdrawal{}, &AgentBalanceTransfer{}, &AgentCommissionReversal{}, &AgentOperation{},
+		&AgentLevel{}, &AgentMember{}, &AgentAccount{}, &AgentLedger{}, &AgentCommission{}, &AgentOrderSnapshot{}, &AgentBankCard{}, &AgentWithdrawal{}, &AgentBalanceTransfer{}, &AgentCommissionReversal{}, &AgentCommissionBackfill{}, &AgentOperation{},
 		&QuotaData{},
 		&Task{},
 		&TaskPlugin{},
@@ -394,6 +394,9 @@ func migrateDB() error {
 		return err
 	}
 	if err := migrateLogQueryIndexes(DB); err != nil {
+		return err
+	}
+	if err := migrateAgentBalanceTransferRate(DB); err != nil {
 		return err
 	}
 	if err := InitializeInvoiceOrderCutover(DB); err != nil {

@@ -34,6 +34,7 @@ import { getAgentAccount, getAgentLevels, getAgentMembers } from './api'
 import { AccountSummary } from './components/account-summary'
 import { AgentSettingsPanel } from './components/agent-settings'
 import { AgentTable } from './components/agent-table'
+import { CommissionBackfillPanel } from './components/commission-backfill-panel'
 import { CommissionTable } from './components/commission-table'
 import { LedgerTable } from './components/ledger-table'
 import { LevelEditor } from './components/level-editor'
@@ -81,6 +82,7 @@ export function AgentAdmin() {
   const canRead = usePermission('agent', 'read')
   const canWrite = usePermission('agent', 'write')
   const canReverse = usePermission('agent_reversal', 'write')
+  const canBackfill = usePermission('commission_backfill', 'write')
   const isRoot = useAuthStore(
     (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
   )
@@ -155,7 +157,9 @@ export function AgentAdmin() {
         ),
     },
   ]
-  const initialTab = canRead || canWrite ? 'levels' : 'reversals'
+  let initialTab = 'backfills'
+  if (canReverse) initialTab = 'reversals'
+  if (canRead || canWrite) initialTab = 'levels'
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>{t('Agent Management')}</SectionPageLayout.Title>
@@ -176,6 +180,11 @@ export function AgentAdmin() {
             {canReverse && (
               <TabsTrigger value='reversals'>
                 {t('Commission Reversals')}
+              </TabsTrigger>
+            )}
+            {canBackfill && (
+              <TabsTrigger value='backfills'>
+                {t('Commission backfills')}
               </TabsTrigger>
             )}
             {isRoot && (
@@ -226,6 +235,11 @@ export function AgentAdmin() {
           {canReverse && (
             <TabsContent value='reversals'>
               <ReversalPanel />
+            </TabsContent>
+          )}
+          {canBackfill && (
+            <TabsContent value='backfills'>
+              <CommissionBackfillPanel />
             </TabsContent>
           )}
           {isRoot && (

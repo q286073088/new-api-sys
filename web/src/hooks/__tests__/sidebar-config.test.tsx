@@ -103,6 +103,20 @@ function sidebarFor(
 }
 
 describe('role permissions and sidebar preferences', () => {
+  it('shows Agent Management to finance users with commission backfill permission', () => {
+    const { result } = sidebarFor(undefined, undefined, true, {
+      role: 10,
+      permissions: {
+        sidebar_settings: true,
+        admin_permissions: { commission_backfill: { write: true } },
+      },
+    })
+    const links = result.current.flatMap((group) => group.items)
+    expect(links).toContainEqual(
+      expect.objectContaining({ title: 'Agent Management', url: '/agents' })
+    )
+  })
+
   it('finance sees its three modules and cannot grant itself more entries through preferences', () => {
     const { result } = sidebarFor(
       undefined,
@@ -296,6 +310,7 @@ const activeAgentOverview = {
     delay_days: 3,
     minimum_withdrawal_cents: 10000,
     withdrawal_fee_bps: 100,
+    balance_transfer_rate_bps: 10000,
   },
 } satisfies AgentOverview
 

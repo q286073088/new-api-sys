@@ -47,6 +47,12 @@ const settingsSchema = z.object({
   delay_days: z.number().int().min(0).max(365),
   minimum_withdrawal_cents: z.number().int().min(1).max(MAX_AGENT_CENTS),
   withdrawal_fee_bps: z.number().int().min(0).max(9999),
+  balance_transfer_rate_bps: z
+    .number()
+    .int()
+    .min(10000)
+    .max(99999)
+    .default(10000),
 })
 
 function AgentSettingsForm(props: { settings: AgentSettings }) {
@@ -64,6 +70,13 @@ function AgentSettingsForm(props: { settings: AgentSettings }) {
       t('Enter a valid CNY amount with at most two decimal places.')
     ),
     fee: rateInput(t('The withdrawal fee must be below 100%.'), 9999),
+    conversionRate: rateInput(
+      t('Enter a multiplier from 100% to 999.99%.'),
+      99999
+    ).refine((value) => {
+      const rateBPS = decimalToUnits(value)
+      return rateBPS !== null && rateBPS >= 10000
+    }, t('Enter a multiplier from 100% to 999.99%.')),
   })
   const form = useForm({
     resolver: zodResolver(schema),
@@ -72,6 +85,7 @@ function AgentSettingsForm(props: { settings: AgentSettings }) {
       delay: String(props.settings.delay_days),
       minimum: unitsToDecimal(props.settings.minimum_withdrawal_cents),
       fee: unitsToDecimal(props.settings.withdrawal_fee_bps),
+      conversionRate: unitsToDecimal(props.settings.balance_transfer_rate_bps),
     },
   })
   const mutation = useAgentMutation(
@@ -82,6 +96,7 @@ function AgentSettingsForm(props: { settings: AgentSettings }) {
           delay_days: Number(value.delay),
           minimum_withdrawal_cents: decimalToUnits(value.minimum),
           withdrawal_fee_bps: decimalToUnits(value.fee),
+          balance_transfer_rate_bps: decimalToUnits(value.conversionRate),
         }),
         verify
       )
@@ -123,6 +138,18 @@ function AgentSettingsForm(props: { settings: AgentSettings }) {
             inputMode='decimal'
             disabled={mutation.isPending}
           />
+          <AgentInput
+            control={form.control}
+            name='conversionRate'
+            label={t('Cash-to-API conversion multiplier (%)')}
+            inputMode='decimal'
+            disabled={mutation.isPending}
+          />
+          <p className='text-muted-foreground text-sm'>
+            {t(
+              '100% matches the base recharge conversion; higher values grant extra API balance when agents convert cash.'
+            )}
+          </p>
           <p className='text-muted-foreground text-sm'>
             {t(
               'Changes apply to future commissions and withdrawals. Historical records keep their original rates.'
@@ -155,6 +182,7 @@ export function AgentSettingsPanel() {
               delay_days: 3,
               minimum_withdrawal_cents: 10000,
               withdrawal_fee_bps: 0,
+              balance_transfer_rate_bps: 10000,
             }
       )
     },

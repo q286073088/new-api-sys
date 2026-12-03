@@ -21,6 +21,7 @@ export interface AgentSettings {
   delay_days: number
   minimum_withdrawal_cents: number
   withdrawal_fee_bps: number
+  balance_transfer_rate_bps: number
 }
 
 export interface AgentLevel {
@@ -156,6 +157,7 @@ export interface AgentPathNode {
 export interface AgentBalanceTransferQuote {
   amount_cents: number
   quota: number
+  conversion_rate_bps: number
   base_price: string
   quota_per_unit: string
 }
@@ -166,4 +168,63 @@ export interface AgentBalanceTransfer extends AgentBalanceTransferQuote {
 }
 export interface BalanceTransferRequest extends AgentBalanceTransferQuote {
   request_key: string
+}
+
+export interface BackfillRecord {
+  id: number
+  top_up_id: number
+  trade_no: string
+  actor_id: number
+  reason: string
+  created_at: number
+}
+export interface CommissionBackfillPreview {
+  top_up_id: number
+  trade_no: string
+  user_id: number
+  username: string
+  order_status: string
+  complete_time: number
+  paid_cents: number
+  currency: string
+  paid_source: 'verified_payment' | 'legacy_epay' | 'manual_receipt' | ''
+  base_quota: number
+  base_source: 'order_snapshot' | 'current_base_price' | ''
+  base_price: string
+  quota_per_unit: string
+  referral_enabled: boolean
+  agent_enabled: boolean
+  referral_delay_days: number
+  agent_delay_days: number
+  path: AgentPathNode[]
+  referral_rewards: {
+    user_id: number
+    level: number
+    rate: number
+    base_quota: number
+    quota: number
+  }[]
+  agent_commissions: AgentCommission[]
+  eligible: boolean
+  blocked_reason:
+    | ''
+    | 'order_not_success'
+    | 'gift'
+    | 'balance_transfer'
+    | 'subscription'
+    | 'unsupported_order'
+    | 'already_rewarded'
+    | 'already_reversed'
+    | 'payment_compliance_disabled'
+    | 'unverified_cny_payment'
+    | 'invalid_base'
+    | 'no_rewards'
+    | 'already_backfilled'
+  preview_hash: string
+  backfill: BackfillRecord | null
+}
+export interface CommissionBackfillRequest {
+  trade_no: string
+  preview_hash: string
+  reason: string
 }
