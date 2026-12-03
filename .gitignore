@@ -47,3 +47,4 @@ go.work.sum
 
 /deploy/
 /.tmp-*.sql
+docs/.cos-config.json
