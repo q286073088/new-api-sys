@@ -27,6 +27,62 @@ function Write-Info($msg) { Write-Host "[飞心] $msg" -ForegroundColor Cyan }
 function Write-Ok($msg)   { Write-Host "[完成] $msg" -ForegroundColor Green }
 function Write-Warn($msg) { Write-Host "[提示] $msg" -ForegroundColor Yellow }
 
+function Write-Utf8NoBom([string]$Path, [string]$Content) {
+  [System.IO.File]::WriteAllText($Path, $Content, [System.Text.UTF8Encoding]::new($false))
+}
+
+# 安全解析 JSON / JSONC（剥离字符串外的注释与尾随逗号），防止覆盖已有配置
+function ConvertFrom-Jsonc([string]$Raw) {
+  if ([string]::IsNullOrWhiteSpace($Raw)) { return @{} }
+  $sb = [System.Text.StringBuilder]::new($Raw.Length)
+  $inString = $false
+  $escape = $false
+  $i = 0
+  while ($i -lt $Raw.Length) {
+    $ch = $Raw[$i]
+    if ($inString) {
+      [void]$sb.Append($ch)
+      if ($escape) {
+        $escape = $false
+      } elseif ($ch -eq '\') {
+        $escape = $true
+      } elseif ($ch -eq '"') {
+        $inString = $false
+      }
+      $i++
+      continue
+    }
+    if ($ch -eq '"') {
+      $inString = $true
+      [void]$sb.Append($ch)
+      $i++
+      continue
+    }
+    if ($ch -eq '/' -and ($i + 1) -lt $Raw.Length) {
+      $next = $Raw[$i + 1]
+      if ($next -eq '/') {
+        $i += 2
+        while ($i -lt $Raw.Length -and $Raw[$i] -ne "`n") { $i++ }
+        continue
+      }
+      if ($next -eq '*') {
+        $i += 2
+        while (($i + 1) -lt $Raw.Length -and -not ($Raw[$i] -eq '*' -and $Raw[$i + 1] -eq '/')) { $i++ }
+        $i += 2
+        continue
+      }
+    }
+    [void]$sb.Append($ch)
+    $i++
+  }
+  $cleaned = [regex]::Replace($sb.ToString(), ',(\s*[\}\]])', '$1')
+  $parsed = $cleaned | ConvertFrom-Json
+  if ($null -eq $parsed) { return @{} }
+  $map = @{}
+  foreach ($p in $parsed.PSObject.Properties) { $map[$p.Name] = $p.Value }
+  return $map
+}
+
 if ($Check) {
   Write-Info "正在检查 Claude Code 环境与飞心配置..."
   $cmd = Get-Command claude -ErrorAction SilentlyContinue
@@ -63,7 +119,7 @@ if ($Uninstall) {
       $obj.env.PSObject.Properties.Remove("ANTHROPIC_BASE_URL")
       $obj.env.PSObject.Properties.Remove("ANTHROPIC_AUTH_TOKEN")
     }
-    $obj | ConvertTo-Json -Depth 10 | Set-Content $SettingsFile -Encoding UTF8
+    Write-Utf8NoBom $SettingsFile (($obj | ConvertTo-Json -Depth 10) + "`n")
     Write-Ok "已移除 $SettingsFile 中的飞心配置（原文件已备份至 $bak）"
   } else {
     Write-Warn "未找到 $SettingsFile"
@@ -98,10 +154,12 @@ if (-not (Test-Path $ClaudeDir)) {
 $data = @{}
 if (Test-Path $SettingsFile) {
   Copy-Item $SettingsFile "$SettingsFile.bak.$(Get-Date -Format 'yyyyMMddHHmmss')" -Force
+  $rawSettings = Get-Content $SettingsFile -Raw -Encoding UTF8
   try {
-    $parsed = Get-Content $SettingsFile -Raw -Encoding UTF8 | ConvertFrom-Json
-    foreach ($p in $parsed.PSObject.Properties) { $data[$p.Name] = $p.Value }
-  } catch {}
+    $data = ConvertFrom-Jsonc $rawSettings
+  } catch {
+    throw "无法解析现有配置文件 $SettingsFile（已保留原文件与备份），请检查 JSON 格式后重试。"
+  }
 }
 $envObj = @{}
 if ($data.ContainsKey("env") -and $data["env"]) {
@@ -110,26 +168,32 @@ if ($data.ContainsKey("env") -and $data["env"]) {
 $envObj["ANTHROPIC_BASE_URL"] = $BaseUrl
 $envObj["ANTHROPIC_AUTH_TOKEN"] = $Key
 $data["env"] = $envObj
-$data | ConvertTo-Json -Depth 10 | Set-Content $SettingsFile -Encoding UTF8
+Write-Utf8NoBom $SettingsFile (($data | ConvertTo-Json -Depth 10) + "`n")
 Write-Ok "已写入 Claude Code 配置: $SettingsFile"
 
 if ($VsCode) {
   $vsDir = Split-Path $VsCodeFile -Parent
   if (-not (Test-Path $vsDir)) { New-Item -ItemType Directory -Path $vsDir -Force | Out-Null }
   $vsData = @{}
+  $vsCanWrite = $true
   if (Test-Path $VsCodeFile) {
     Copy-Item $VsCodeFile "$VsCodeFile.bak.$(Get-Date -Format 'yyyyMMddHHmmss')" -Force
+    $rawVs = Get-Content $VsCodeFile -Raw -Encoding UTF8
     try {
-      $parsed = Get-Content $VsCodeFile -Raw -Encoding UTF8 | ConvertFrom-Json
-      foreach ($p in $parsed.PSObject.Properties) { $vsData[$p.Name] = $p.Value }
-    } catch {}
+      $vsData = ConvertFrom-Jsonc $rawVs
+    } catch {
+      $vsCanWrite = $false
+      Write-Warn "现有 VS Code 配置文件无法解析为 JSON（已保留原文件），请手动将 claudeCode.environmentVariables 添加到 $VsCodeFile"
+    }
   }
-  $vsData["claudeCode.environmentVariables"] = @(
-    @{ name = "ANTHROPIC_BASE_URL"; value = $BaseUrl },
-    @{ name = "ANTHROPIC_AUTH_TOKEN"; value = $Key }
-  )
-  $vsData | ConvertTo-Json -Depth 10 | Set-Content $VsCodeFile -Encoding UTF8
-  Write-Ok "已写入 VS Code 配置: $VsCodeFile（请完全退出 VS Code 后重新打开）"
+  if ($vsCanWrite) {
+    $vsData["claudeCode.environmentVariables"] = @(
+      @{ name = "ANTHROPIC_BASE_URL"; value = $BaseUrl },
+      @{ name = "ANTHROPIC_AUTH_TOKEN"; value = $Key }
+    )
+    Write-Utf8NoBom $VsCodeFile (($vsData | ConvertTo-Json -Depth 10) + "`n")
+    Write-Ok "已写入 VS Code 配置: $VsCodeFile（请完全退出 VS Code 后重新打开）"
+  }
 }
 
 if ($env:ANTHROPIC_API_KEY) {

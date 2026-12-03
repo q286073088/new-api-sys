@@ -257,7 +257,12 @@ export function CommissionBackfillSnapshot(props: {
       {row.backfill && (
         <dl className='grid gap-3 text-sm sm:grid-cols-3'>
           {[
-            [t('Executed by'), fmt.number(row.backfill.actor_id)],
+            [
+              t('Executed by'),
+              row.backfill.actor_username
+                ? `${row.backfill.actor_username} (#${row.backfill.actor_id})`
+                : fmt.number(row.backfill.actor_id),
+            ],
             [t('Created At'), fmt.time(row.backfill.created_at)],
             [t('Backfill reason'), row.backfill.reason],
           ].map(([label, value]) => (

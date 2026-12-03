@@ -175,6 +175,7 @@ export interface BackfillRecord {
   top_up_id: number
   trade_no: string
   actor_id: number
+  actor_username?: string
   reason: string
   created_at: number
 }

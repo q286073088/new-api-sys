@@ -141,6 +141,15 @@ if command -v python3 >/dev/null 2>&1; then
   python3 - "$CONFIG_FILE" "$BASE_URL" "$API_KEY" "$MODEL_ID" <<'PY'
 import os, re, sys
 path, base_url, api_key, model_id = sys.argv[1:5]
+
+def escape_toml_str(val):
+    if any(c in val for c in ("\r", "\n", "\0")):
+        raise ValueError("配置值不能包含换行或空字符")
+    return val.replace("\\", "\\\\").replace('"', '\\"').replace("\t", "\\t")
+
+base_url = escape_toml_str(base_url)
+api_key = escape_toml_str(api_key)
+model_id = escape_toml_str(model_id) if model_id else ""
 text = ""
 if os.path.exists(path):
     with open(path, "r", encoding="utf-8") as f:

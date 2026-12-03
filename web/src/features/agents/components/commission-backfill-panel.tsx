@@ -135,7 +135,14 @@ export function CommissionBackfillPanel() {
         </Button>
       ),
     },
-    { accessorKey: 'actor_id', header: t('Executed by') },
+    {
+      id: 'actor',
+      header: t('Executed by'),
+      cell: ({ row }) =>
+        row.original.actor_username
+          ? `${row.original.actor_username} (#${row.original.actor_id})`
+          : fmt.number(row.original.actor_id),
+    },
     {
       id: 'created',
       header: t('Created At'),

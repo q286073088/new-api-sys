@@ -210,18 +210,44 @@ if [ "$DO_VSCODE" -eq 1 ]; then
     cp "$VS_FILE" "$VS_FILE.bak.$(date +%Y%m%d%H%M%S)"
   fi
   if command -v python3 >/dev/null 2>&1; then
-    python3 - "$VS_FILE" "$BASE_URL" "$API_KEY" <<'PY'
-import json, os, sys
+    if python3 - "$VS_FILE" "$BASE_URL" "$API_KEY" <<'PY'
+import json, os, re, sys
 path, base_url, api_key = sys.argv[1:4]
+
+def strip_jsonc(raw):
+    out, in_str, esc, i, n = [], False, False, 0, len(raw)
+    while i < n:
+        ch = raw[i]
+        if in_str:
+            out.append(ch)
+            if esc: esc = False
+            elif ch == "\\": esc = True
+            elif ch == '"': in_str = False
+            i += 1
+        elif ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+        elif ch == "/" and i + 1 < n and raw[i + 1] == "/":
+            i += 2
+            while i < n and raw[i] != "\n": i += 1
+        elif ch == "/" and i + 1 < n and raw[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (raw[i] == "*" and raw[i + 1] == "/"): i += 1
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
 data = {}
 if os.path.exists(path):
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception:
-        data = {}
+    with open(path, "r", encoding="utf-8") as f:
+        raw = f.read()
+    if raw.strip():
+        data = json.loads(strip_jsonc(raw))
 if not isinstance(data, dict):
-    data = {}
+    raise ValueError("VS Code settings root is not a JSON object")
 data["claudeCode.environmentVariables"] = [
     {"name": "ANTHROPIC_BASE_URL", "value": base_url},
     {"name": "ANTHROPIC_AUTH_TOKEN", "value": api_key},
@@ -230,7 +256,11 @@ with open(path, "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2, ensure_ascii=False)
     f.write("\n")
 PY
-    ok "已写入 VS Code 配置: $VS_FILE（请完全退出 VS Code 后重新打开）"
+    then
+      ok "已写入 VS Code 配置: $VS_FILE（请完全退出 VS Code 后重新打开）"
+    else
+      warn "现有 VS Code 配置文件无法解析（已保留原文件），请手动将 claudeCode.environmentVariables 加入 $VS_FILE"
+    fi
   else
     warn "缺少 python3，请手动将 claudeCode.environmentVariables 加入 $VS_FILE"
   fi

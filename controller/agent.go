@@ -548,7 +548,26 @@ func AdminReverseAgentCommissions(c *gin.Context) {
 }
 
 func AdminGetCommissionBackfills(c *gin.Context) {
-	respondAgentPage[model.AgentCommissionBackfill](c, model.DB.Model(&model.AgentCommissionBackfill{}), "id DESC")
+	offset, size, ok := agentPage(c)
+	if !ok {
+		return
+	}
+	query := model.DB.Model(&model.AgentCommissionBackfill{})
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		agentError(c, err)
+		return
+	}
+	var items []model.AgentCommissionBackfill
+	if err := query.Order("id DESC").Offset(offset).Limit(size).Find(&items).Error; err != nil {
+		agentError(c, err)
+		return
+	}
+	if err := model.PopulateCommissionBackfillActors(model.DB, items); err != nil {
+		agentError(c, err)
+		return
+	}
+	common.ApiSuccess(c, agentPageResponse[model.AgentCommissionBackfill]{Items: items, Total: total})
 }
 
 func AdminPreviewCommissionBackfill(c *gin.Context) {

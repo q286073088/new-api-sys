@@ -131,14 +131,15 @@ type AgentCommissionReversal struct {
 
 // AgentCommissionBackfill freezes an explicit, once-per-order reward backfill.
 type AgentCommissionBackfill struct {
-	ID          int      `json:"id"`
-	TopUpID     int      `json:"top_up_id" gorm:"uniqueIndex"`
-	TradeNo     string   `json:"trade_no" gorm:"type:varchar(255)"`
-	ActorID     int      `json:"actor_id"`
-	Reason      string   `json:"reason" gorm:"type:varchar(500)"`
-	PreviewHash string   `json:"-" gorm:"type:varchar(64)"`
-	Snapshot    LongText `json:"-"`
-	CreatedAt   int64    `json:"created_at"`
+	ID            int      `json:"id"`
+	TopUpID       int      `json:"top_up_id" gorm:"uniqueIndex"`
+	TradeNo       string   `json:"trade_no" gorm:"type:varchar(255)"`
+	ActorID       int      `json:"actor_id"`
+	ActorUsername string   `json:"actor_username" gorm:"-"`
+	Reason        string   `json:"reason" gorm:"type:varchar(500)"`
+	PreviewHash   string   `json:"-" gorm:"type:varchar(64)"`
+	Snapshot      LongText `json:"-"`
+	CreatedAt     int64    `json:"created_at"`
 }
 
 // In-transaction business trail is retained even when the separate audit DB is

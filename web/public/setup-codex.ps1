@@ -25,6 +25,17 @@ function Write-Info($msg) { Write-Host "[飞心] $msg" -ForegroundColor Cyan }
 function Write-Ok($msg)   { Write-Host "[完成] $msg" -ForegroundColor Green }
 function Write-Warn($msg) { Write-Host "[提示] $msg" -ForegroundColor Yellow }
 
+function Write-Utf8NoBom([string]$Path, [string]$Content) {
+  [System.IO.File]::WriteAllText($Path, $Content, [System.Text.UTF8Encoding]::new($false))
+}
+
+function Escape-TomlBasicString([string]$Value) {
+  if ($Value -match '[\r\n\0]') {
+    throw "配置值不能包含换行或空字符"
+  }
+  return $Value.Replace('\', '\\').Replace('"', '\"').Replace("`t", '\t')
+}
+
 if ($Check) {
   Write-Info "正在检查 Codex 环境与飞心配置..."
   $cmd = Get-Command codex -ErrorAction SilentlyContinue
@@ -58,7 +69,7 @@ if ($Uninstall) {
     $text = Get-Content $ConfigFile -Raw -Encoding UTF8
     $text = [regex]::Replace($text, '(?m)^model_provider\s*=\s*"feixin"\r?\n?', '')
     $text = [regex]::Replace($text, '(?ms)^\[model_providers\.feixin\]\r?\n.*?(?=^\[|\z)', '')
-    Set-Content $ConfigFile ($text.Trim() + "`n") -Encoding UTF8
+    Write-Utf8NoBom $ConfigFile ($text.Trim() + "`n")
     Write-Ok "已移除 $ConfigFile 中的飞心配置（原文件已备份至 $bak）"
   } else {
     Write-Warn "未找到 $ConfigFile"
@@ -72,6 +83,10 @@ if (-not $Key) {
 if (-not $Key) {
   throw "请通过 -Key 'sk-你的飞心密钥' 传入飞心 API Key"
 }
+
+$EscapedKey = Escape-TomlBasicString $Key
+$EscapedBaseUrl = Escape-TomlBasicString $BaseUrl
+$EscapedModel = if ($Model) { Escape-TomlBasicString $Model } else { "" }
 
 if (-not $SkipInstall) {
   if (Get-Command codex -ErrorAction SilentlyContinue) {
@@ -99,11 +114,11 @@ $top = if ($secMatch.Success) { $text.Substring(0, $secMatch.Index) } else { $te
 $rest = if ($secMatch.Success) { $text.Substring($secMatch.Index) } else { "" }
 $rest = [regex]::Replace($rest, '(?ms)^\[model_providers\.feixin\]\r?\n.*?(?=^\[|\z)', '').Trim()
 
-if ($Model) {
+if ($EscapedModel) {
   if ($top -match '(?m)^model\s*=') {
-    $top = [regex]::Replace($top, '(?m)^model\s*=.*$', "model = `"$Model`"")
+    $top = [regex]::Replace($top, '(?m)^model\s*=.*$', "model = `"$EscapedModel`"")
   } else {
-    $top = "model = `"$Model`"`n" + $top
+    $top = "model = `"$EscapedModel`"`n" + $top
   }
 } elseif (-not ($top -match '(?m)^model\s*=')) {
   $top = "model = `"gpt-5.4`"`n" + $top
@@ -122,15 +137,15 @@ if (-not ($top -match '(?m)^model_reasoning_effort\s*=')) {
 $feixinBlock = @"
 [model_providers.feixin]
 name = "飞心"
-base_url = "$BaseUrl"
+base_url = "$EscapedBaseUrl"
 wire_api = "responses"
 supports_websockets = false
-experimental_bearer_token = "$Key"
+experimental_bearer_token = "$EscapedKey"
 "@
 
 $parts = @($top.Trim(), $feixinBlock.Trim(), $rest) | Where-Object { $_ -and $_.Trim() -ne "" }
 $out = ($parts -join "`n`n") + "`n"
-Set-Content $ConfigFile $out -Encoding UTF8
+Write-Utf8NoBom $ConfigFile $out
 
 Write-Ok "已写入 Codex 配置: $ConfigFile"
 Write-Ok "配置完成！请完全退出 Codex CLI / 桌面客户端后重新打开，并新建会话测试使用。"

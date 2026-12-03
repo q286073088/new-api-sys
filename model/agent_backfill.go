@@ -82,6 +82,11 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 		if err := common.UnmarshalJsonStr(string(existing.Snapshot), p); err != nil {
 			return nil, err
 		}
+		records := []AgentCommissionBackfill{existing}
+		if err := PopulateCommissionBackfillActors(tx, records); err != nil {
+			return nil, err
+		}
+		existing = records[0]
 		p.Eligible, p.BlockedReason, p.PreviewHash, p.Backfill = false, "already_backfilled", "", &existing
 		return p, nil
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -306,4 +311,38 @@ func BackfillOrderCommissions(request CommissionBackfillRequest, actorID int) er
 		}
 		return agentOperation(tx, "commission_backfill", order.Id, actorID, common.GetJsonString(map[string]any{"backfill_id": record.ID, "reason": request.Reason, "preview_hash": p.PreviewHash}))
 	})
+}
+
+// PopulateCommissionBackfillActors 批量填充补发记录的操作人用户名。
+func PopulateCommissionBackfillActors(tx *gorm.DB, items []AgentCommissionBackfill) error {
+	if len(items) == 0 {
+		return nil
+	}
+	idSet := make(map[int]struct{}, len(items))
+	ids := make([]int, 0, len(items))
+	for i := range items {
+		actorID := items[i].ActorID
+		if actorID <= 0 {
+			continue
+		}
+		if _, exists := idSet[actorID]; !exists {
+			idSet[actorID] = struct{}{}
+			ids = append(ids, actorID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var users []User
+	if err := tx.Unscoped().Select("id", "username").Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return err
+	}
+	names := make(map[int]string, len(users))
+	for i := range users {
+		names[users[i].Id] = users[i].Username
+	}
+	for i := range items {
+		items[i].ActorUsername = names[items[i].ActorID]
+	}
+	return nil
 }
