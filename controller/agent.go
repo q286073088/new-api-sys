@@ -570,6 +570,13 @@ func AdminBackfillCommissions(c *gin.Context) {
 		agentError(c, err)
 		return
 	}
-	auditAgentAction(c, "commission_backfill", 0)
+	model.RecordAuditLog(c, model.AuditLog{
+		Category:  model.AuditCategoryOperation,
+		UserId:    c.GetInt("id"),
+		ActorRole: c.GetInt("role"),
+		Action:    "agent.commission_backfill",
+		Success:   true,
+		Content:   strings.TrimSpace(request.TradeNo),
+	})
 	common.ApiSuccess(c, nil)
 }

@@ -92,6 +92,28 @@ export function CommissionBackfillPanel() {
     !currentPreview.blocked_reason &&
     !!currentPreview.preview_hash &&
     !mutation.isPending
+  const runPreview = (targetTradeNo: string) => {
+    setConfirmation(null)
+    const requestId = ++previewRequestId.current
+    setPreviewSnapshot(null)
+    setPreviewErrorRequestId(null)
+    preview.reset()
+    preview.mutate(targetTradeNo, {
+      onSuccess: (snapshot) => {
+        if (
+          requestId === previewRequestId.current &&
+          form.getValues('trade_no').trim() === targetTradeNo
+        ) {
+          setPreviewSnapshot(snapshot)
+        }
+      },
+      onError: () => {
+        if (requestId === previewRequestId.current) {
+          setPreviewErrorRequestId(requestId)
+        }
+      },
+    })
+  }
   const historyColumns: ColumnDef<BackfillRecord>[] = [
     {
       accessorKey: 'trade_no',
@@ -104,28 +126,9 @@ export function CommissionBackfillPanel() {
           className='h-auto max-w-64 p-0 text-start break-all whitespace-normal'
           disabled={mutation.isPending || preview.isPending}
           onClick={() => {
-            setConfirmation(null)
             form.setValue('trade_no', row.original.trade_no)
             form.setValue('reason', '')
-            const requestId = ++previewRequestId.current
-            setPreviewSnapshot(null)
-            setPreviewErrorRequestId(null)
-            preview.reset()
-            preview.mutate(row.original.trade_no, {
-              onSuccess: (snapshot) => {
-                if (
-                  requestId === previewRequestId.current &&
-                  form.getValues('trade_no').trim() === row.original.trade_no
-                ) {
-                  setPreviewSnapshot(snapshot)
-                }
-              },
-              onError: () => {
-                if (requestId === previewRequestId.current) {
-                  setPreviewErrorRequestId(requestId)
-                }
-              },
-            })
+            runPreview(row.original.trade_no)
           }}
         >
           {row.original.trade_no}
@@ -191,28 +194,7 @@ export function CommissionBackfillPanel() {
               variant='outline'
               className='w-full sm:w-auto'
               disabled={!tradeNo || preview.isPending || mutation.isPending}
-              onClick={() => {
-                setConfirmation(null)
-                const requestId = ++previewRequestId.current
-                setPreviewSnapshot(null)
-                setPreviewErrorRequestId(null)
-                preview.reset()
-                preview.mutate(tradeNo, {
-                  onSuccess: (snapshot) => {
-                    if (
-                      requestId === previewRequestId.current &&
-                      form.getValues('trade_no').trim() === tradeNo
-                    ) {
-                      setPreviewSnapshot(snapshot)
-                    }
-                  },
-                  onError: () => {
-                    if (requestId === previewRequestId.current) {
-                      setPreviewErrorRequestId(requestId)
-                    }
-                  },
-                })
-              }}
+              onClick={() => runPreview(tradeNo)}
             >
               {preview.isPending
                 ? t('Loading preview…')

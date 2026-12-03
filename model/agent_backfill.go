@@ -58,10 +58,7 @@ func PreviewCommissionBackfill(tradeNo string, actorID int) (*CommissionBackfill
 	var preview *CommissionBackfillPreview
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var order TopUp
-		if err := lockForUpdate(tx).Where("trade_no = ?", tradeNo).First(&order).Error; err != nil {
-			return err
-		}
-		if err := lockAgentFinance(tx); err != nil {
+		if err := tx.Where("trade_no = ?", tradeNo).First(&order).Error; err != nil {
 			return err
 		}
 		var err error
@@ -122,7 +119,7 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 	}
 	switch provider {
 	case PaymentProviderEpay, PaymentProviderAdmin, PaymentProviderStripe, PaymentProviderCreem,
-		PaymentProviderWaffo, PaymentProviderWaffoPancake, PaymentProviderAlipayOfficial, PaymentProviderWechatOfficial:
+		PaymentProviderWaffo, PaymentProviderWaffoPancake, PaymentProviderAlipayOfficial, PaymentProviderAlipayAIWeb, PaymentProviderWechatOfficial:
 	default:
 		if order.PaymentProvider != "" || (provider != "alipay" && provider != "wxpay" && provider != "qqpay") {
 			p.BlockedReason = "unsupported_order"

@@ -1130,6 +1130,11 @@ func TestCommissionBackfillRequiresPermissionAndBoundSessionProof(t *testing.T) 
 				return
 			}
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var audit model.AuditLog
+			require.NoError(t, model.LOG_DB.Where("action = ?", "agent.commission_backfill").Order("id DESC").First(&audit).Error)
+			assert.Equal(t, order.TradeNo, audit.Content)
+			assert.Equal(t, operator.Id, audit.UserId)
+			assert.Equal(t, common.RoleAdminUser, audit.ActorRole)
 			assert.Equal(t, http.StatusForbidden, authorizationTestRequest(router, "POST", path, body, bundle.AccessToken, proof).Code, "verification proof is single use")
 			proof = issueSecurityEnrollmentProof(t, identity, operation, "password")
 			assert.Equal(t, http.StatusOK, authorizationTestRequest(router, "POST", path, body, bundle.AccessToken, proof).Code, "a verified retry is idempotent")

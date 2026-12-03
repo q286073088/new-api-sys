@@ -905,4 +905,23 @@ func TestCommissionBackfillEligibilityAndStalePreview(t *testing.T) {
 	var count int64
 	require.NoError(t, DB.Model(&AgentCommissionBackfill{}).Count(&count).Error)
 	assert.Zero(t, count)
+
+	// Official Alipay AI Web orders are eligible and read-only previews never acquire write locks.
+	operation_setting.GetPaymentSetting().ComplianceConfirmed = true
+	aiWebOrder := TopUp{UserId: buyer, TradeNo: "backfill-alipay-ai-web", PaymentProvider: PaymentProviderAlipayAIWeb, Status: common.TopUpStatusSuccess, CompleteTime: 100, ReferralBaseQuota: &base, PaymentCurrency: "CNY", PaidAmountCents: &paid}
+	require.NoError(t, DB.Create(&aiWebOrder).Error)
+	recorder := &migrationSQLRecorder{}
+	previousLogger := DB.Logger
+	DB.Logger = recorder
+	t.Cleanup(func() { DB.Logger = previousLogger })
+	aiWebPreview, err := PreviewCommissionBackfill(aiWebOrder.TradeNo, 1)
+	DB.Logger = previousLogger
+	require.NoError(t, err)
+	require.True(t, aiWebPreview.Eligible, aiWebPreview.BlockedReason)
+	assert.Equal(t, "verified_payment", aiWebPreview.PaidSource)
+	for _, stmt := range recorder.statements {
+		upper := strings.ToUpper(strings.TrimSpace(stmt))
+		assert.False(t, strings.HasPrefix(upper, "INSERT") || strings.HasPrefix(upper, "UPDATE") || strings.HasPrefix(upper, "DELETE") || strings.Contains(upper, "FOR UPDATE"), "preview must stay read-only: %s", stmt)
+	}
+	require.NoError(t, BackfillOrderCommissions(CommissionBackfillRequest{TradeNo: aiWebOrder.TradeNo, PreviewHash: aiWebPreview.PreviewHash, Reason: "Alipay AI web backfill"}, 1))
 }
