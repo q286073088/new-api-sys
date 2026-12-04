@@ -924,4 +924,25 @@ func TestCommissionBackfillEligibilityAndStalePreview(t *testing.T) {
 		assert.False(t, strings.HasPrefix(upper, "INSERT") || strings.HasPrefix(upper, "UPDATE") || strings.HasPrefix(upper, "DELETE") || strings.Contains(upper, "FOR UPDATE"), "preview must stay read-only: %s", stmt)
 	}
 	require.NoError(t, BackfillOrderCommissions(CommissionBackfillRequest{TradeNo: aiWebOrder.TradeNo, PreviewHash: aiWebPreview.PreviewHash, Reason: "Alipay AI web backfill"}, 1))
+
+	// Legacy official payment orders without PaidAmountCents fall back to OfficialPaymentOrder CNY receipts.
+	legacyOfficialOrder := TopUp{UserId: buyer, TradeNo: "OP-legacy-official", PaymentMethod: PaymentProviderAlipayOfficial, PaymentProvider: PaymentProviderAlipayOfficial, Status: common.TopUpStatusSuccess, CompleteTime: 100, ReferralBaseQuota: &base}
+	require.NoError(t, DB.Create(&legacyOfficialOrder).Error)
+	require.NoError(t, DB.Create(&OfficialPaymentOrder{TradeNo: legacyOfficialOrder.TradeNo, UserID: buyer, Kind: "topup", Provider: PaymentProviderAlipayOfficial, Currency: "CNY", TotalCents: paid, Status: common.TopUpStatusSuccess}).Error)
+	legacyOfficialPreview, err := PreviewCommissionBackfill(legacyOfficialOrder.TradeNo, 1)
+	require.NoError(t, err)
+	require.True(t, legacyOfficialPreview.Eligible, legacyOfficialPreview.BlockedReason)
+	assert.Equal(t, paid, legacyOfficialPreview.PaidCents)
+	assert.Equal(t, "verified_payment", legacyOfficialPreview.PaidSource)
+	require.NoError(t, BackfillOrderCommissions(CommissionBackfillRequest{TradeNo: legacyOfficialOrder.TradeNo, PreviewHash: legacyOfficialPreview.PreviewHash, Reason: "Legacy official backfill"}, 1))
+
+	// Blocked previews still expose the user's invitation path for diagnostics.
+	blockedOfficial := TopUp{UserId: buyer, TradeNo: "OP-blocked-official", PaymentMethod: PaymentProviderAlipayOfficial, PaymentProvider: PaymentProviderAlipayOfficial, Status: common.TopUpStatusSuccess, CompleteTime: 100, ReferralBaseQuota: &base}
+	require.NoError(t, DB.Create(&blockedOfficial).Error)
+	require.NoError(t, DB.Create(&AgentOrderSnapshot{TopUpID: blockedOfficial.Id, Reason: "unverified_paid_amount"}).Error)
+	blockedPreview, err := PreviewCommissionBackfill(blockedOfficial.TradeNo, 1)
+	require.NoError(t, err)
+	assert.False(t, blockedPreview.Eligible)
+	assert.Equal(t, "unverified_cny_payment", blockedPreview.BlockedReason)
+	assert.NotEmpty(t, blockedPreview.Path)
 }

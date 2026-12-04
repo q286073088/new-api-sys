@@ -97,6 +97,9 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 		return nil, err
 	}
 	p.Username = source.Username
+	if path, pathErr := agentInvitationPath(tx, order.UserId); pathErr == nil {
+		p.Path = path
+	}
 	provider := order.PaymentProvider
 	if provider == "" {
 		provider = order.PaymentMethod
@@ -163,6 +166,23 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 			amount := decimal.NewFromFloat(order.Money)
 			if amount.IsPositive() && amount.Equal(amount.Truncate(2)) && amount.LessThanOrEqual(decimal.NewFromInt(MaxAgentCents).Div(decimal.NewFromInt(100))) {
 				p.PaidCents, p.PaidSource = amount.Mul(decimal.NewFromInt(100)).IntPart(), "legacy_epay"
+			}
+		}
+	} else if currency == "" && order.PaidAmountCents == nil && IsOfficialPaymentProvider(provider) {
+		if err := tx.Model(&AgentOrderSnapshot{}).Where("top_up_id = ?", order.Id).Count(&count).Error; err != nil {
+			return nil, err
+		}
+		if count == 0 {
+			var official OfficialPaymentOrder
+			err := tx.Where("trade_no = ? AND provider = ? AND kind = ? AND status = ?", order.TradeNo, provider, "topup", common.TopUpStatusSuccess).First(&official).Error
+			if err == nil {
+				if strings.EqualFold(strings.TrimSpace(official.Currency), "CNY") && official.TotalCents > 0 && official.TotalCents <= MaxAgentCents {
+					p.PaidCents, p.PaidSource = official.TotalCents, "verified_payment"
+				}
+			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, err
+			} else if order.InvoiceAmountCents != nil && *order.InvoiceAmountCents > 0 && *order.InvoiceAmountCents <= MaxAgentCents {
+				p.PaidCents, p.PaidSource = *order.InvoiceAmountCents, "verified_payment"
 			}
 		}
 	}
