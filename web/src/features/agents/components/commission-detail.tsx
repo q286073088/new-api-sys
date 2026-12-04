@@ -45,8 +45,18 @@ export function CommissionDetail(props: {
         {[
           [t('Trade number'), row.trade_no],
           [t('Top-up ID'), row.top_up_id],
-          [t('Agent user ID'), row.user_id],
-          [t('Paying user ID'), row.invitee_id],
+          [
+            t('Agent user ID'),
+            row.agent_name
+              ? `${row.agent_name} (#${row.user_id})`
+              : row.user_id,
+          ],
+          [
+            t('Paying user ID'),
+            row.invitee_name
+              ? `${row.invitee_name} (#${row.invitee_id})`
+              : row.invitee_id,
+          ],
           [t('Paid amount'), fmt.money(row.paid_cents)],
           [t('Commission amount'), fmt.money(row.amount_cents)],
           [t('Commission rate'), fmt.rate(row.rate_bps)],

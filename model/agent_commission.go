@@ -231,3 +231,43 @@ func SettleDueAgentCommissions(ctx context.Context, now int64) (int, error) {
 		}
 	}
 }
+
+// PopulateAgentCommissionNames 批量填充代理用户与充值用户的显示昵称（优先 display_name，回退 username）。
+func PopulateAgentCommissionNames(tx *gorm.DB, items []AgentCommission) error {
+	if len(items) == 0 {
+		return nil
+	}
+	idSet := make(map[int]struct{}, len(items)*2)
+	ids := make([]int, 0, len(items)*2)
+	for i := range items {
+		for _, id := range []int{items[i].UserID, items[i].InviteeID} {
+			if id <= 0 {
+				continue
+			}
+			if _, exists := idSet[id]; !exists {
+				idSet[id] = struct{}{}
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var users []User
+	if err := tx.Unscoped().Select("id", "username", "display_name").Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return err
+	}
+	names := make(map[int]string, len(users))
+	for i := range users {
+		name := strings.TrimSpace(users[i].DisplayName)
+		if name == "" {
+			name = users[i].Username
+		}
+		names[users[i].Id] = name
+	}
+	for i := range items {
+		items[i].AgentName = names[items[i].UserID]
+		items[i].InviteeName = names[items[i].InviteeID]
+	}
+	return nil
+}

@@ -22,7 +22,7 @@ import {
   useReactTable,
   type ColumnDef,
 } from '@tanstack/react-table'
-import { useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { DataTablePagination, DataTableView } from '@/components/data-table'
@@ -39,11 +39,21 @@ export function AgentTable<T extends { id?: number; user_id?: number }>(props: {
   name: string
   columns: ColumnDef<T>[]
   fetchPage: (params: AgentListParams) => Promise<AgentPage<T>>
-  filters?: Pick<AgentListParams, 'user_id' | 'status'>
+  filters?: Pick<
+    AgentListParams,
+    'user_id' | 'status' | 'start_timestamp' | 'end_timestamp'
+  >
+  toolbar?: ReactNode
 }) {
   const { t } = useTranslation()
   const scope = useAgentScope()
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 20 })
+  const filtersKey = JSON.stringify(props.filters ?? null)
+  useEffect(() => {
+    setPagination((current) =>
+      current.pageIndex === 0 ? current : { ...current, pageIndex: 0 }
+    )
+  }, [filtersKey])
   const query = useQuery({
     queryKey: [...scope, props.name, props.filters, pagination],
     queryFn: () =>
@@ -67,7 +77,8 @@ export function AgentTable<T extends { id?: number; user_id?: number }>(props: {
   if (query.isError) return <ErrorState onRetry={() => void query.refetch()} />
   return (
     <div className='min-w-0 space-y-3'>
-      <div className='flex justify-end'>
+      <div className='flex flex-wrap items-end justify-between gap-3'>
+        <div className='min-w-0 flex-1'>{props.toolbar}</div>
         <Button
           variant='outline'
           size='sm'

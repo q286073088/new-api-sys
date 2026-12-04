@@ -68,7 +68,9 @@ type AgentCommission struct {
 	TopUpID                int    `json:"top_up_id" gorm:"uniqueIndex:idx_agent_order_user"`
 	TradeNo                string `json:"trade_no" gorm:"type:varchar(255);index"`
 	UserID                 int    `json:"user_id" gorm:"uniqueIndex:idx_agent_order_user;index"`
+	AgentName              string `json:"agent_name,omitempty" gorm:"-"`
 	InviteeID              int    `json:"invitee_id"`
+	InviteeName            string `json:"invitee_name,omitempty" gorm:"-"`
 	PaidCents              int64  `json:"paid_cents"`
 	RateBPS                int    `json:"rate_bps"`
 	CoveredRateBPS         int    `json:"covered_rate_bps"`

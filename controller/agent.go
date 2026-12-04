@@ -195,6 +195,27 @@ func agentCommissions(c *gin.Context, self bool) {
 	if !ok {
 		return
 	}
+	var startTimestamp, endTimestamp int64
+	if raw := strings.TrimSpace(c.Query("start_timestamp")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed < 0 {
+			agentError(c, model.AgentError("无效的时间筛选参数"))
+			return
+		}
+		startTimestamp = parsed
+	}
+	if raw := strings.TrimSpace(c.Query("end_timestamp")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed < 0 {
+			agentError(c, model.AgentError("无效的时间筛选参数"))
+			return
+		}
+		endTimestamp = parsed
+	}
+	if startTimestamp > 0 && endTimestamp > 0 && startTimestamp > endTimestamp {
+		agentError(c, model.AgentError("开始时间不能晚于结束时间"))
+		return
+	}
 	q := model.DB.Model(&model.AgentCommission{})
 	if userID > 0 {
 		q = q.Where("user_id = ?", userID)
@@ -202,7 +223,30 @@ func agentCommissions(c *gin.Context, self bool) {
 	if status := c.Query("status"); status != "" {
 		q = q.Where("status = ?", status)
 	}
-	respondAgentPage[model.AgentCommission](c, q, "id DESC")
+	if startTimestamp > 0 {
+		q = q.Where("created_at >= ?", startTimestamp)
+	}
+	if endTimestamp > 0 {
+		q = q.Where("created_at <= ?", endTimestamp)
+	}
+	offset, size, ok := agentPage(c)
+	if !ok {
+		return
+	}
+	response := agentPageResponse[model.AgentCommission]{Items: []model.AgentCommission{}}
+	if err := q.Count(&response.Total).Error; err != nil {
+		agentError(c, err)
+		return
+	}
+	if err := q.Order("id DESC").Offset(offset).Limit(size).Find(&response.Items).Error; err != nil {
+		agentError(c, err)
+		return
+	}
+	if err := model.PopulateAgentCommissionNames(model.DB, response.Items); err != nil {
+		agentError(c, err)
+		return
+	}
+	common.ApiSuccess(c, response)
 }
 func GetAgentCommissions(c *gin.Context)      { agentCommissions(c, true) }
 func AdminGetAgentCommissions(c *gin.Context) { agentCommissions(c, false) }

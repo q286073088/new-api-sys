@@ -56,7 +56,9 @@ export interface AgentCommission {
   top_up_id: number
   trade_no: string
   user_id: number
+  agent_name?: string
   invitee_id: number
+  invitee_name?: string
   paid_cents: number
   rate_bps: number
   covered_rate_bps: number
@@ -146,6 +148,8 @@ export interface AgentListParams {
   page_size: number
   user_id?: number
   status?: WithdrawalStatus
+  start_timestamp?: number
+  end_timestamp?: number
 }
 export interface AgentPathNode {
   user_id: number
