@@ -38,7 +38,7 @@ function Escape-TomlBasicString([string]$Value) {
 
 if ($Check) {
   Write-Info "正在检查 Codex 环境与飞心配置..."
-  $cmd = Get-Command codex -ErrorAction SilentlyContinue
+  $cmd = Get-Command codex.cmd, codex.exe, codex -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($cmd) {
     Write-Ok "已检测到 Codex CLI: $($cmd.Source)"
   } else {
@@ -89,11 +89,16 @@ $EscapedBaseUrl = Escape-TomlBasicString $BaseUrl
 $EscapedModel = if ($Model) { Escape-TomlBasicString $Model } else { "" }
 
 if (-not $SkipInstall) {
-  if (Get-Command codex -ErrorAction SilentlyContinue) {
+  $codexCmd = Get-Command codex.cmd, codex.exe, codex -ErrorAction SilentlyContinue | Select-Object -First 1
+  $npmCmd = Get-Command npm.cmd, npm -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($codexCmd) {
     Write-Ok "已安装 Codex CLI"
-  } elseif (Get-Command npm -ErrorAction SilentlyContinue) {
+  } elseif ($npmCmd) {
     Write-Info "正在通过国内 npm 镜像安装 @openai/codex（无需梯子）..."
-    npm install -g @openai/codex --registry=$NpmRegistry
+    & $npmCmd.Source install -g @openai/codex --registry=$NpmRegistry
+    if ($LASTEXITCODE -ne 0) {
+      throw "npm 安装 @openai/codex 失败 (exit=$LASTEXITCODE)"
+    }
   } else {
     throw "未检测到 npm，请先安装 Node.js (>=18) 后再执行本脚本。"
   }
@@ -148,4 +153,7 @@ $out = ($parts -join "`n`n") + "`n"
 Write-Utf8NoBom $ConfigFile $out
 
 Write-Ok "已写入 Codex 配置: $ConfigFile"
+if ((Get-ExecutionPolicy) -in @("Restricted", "AllSigned")) {
+  Write-Warn "当前 PowerShell 执行策略为 $(Get-ExecutionPolicy)，若直接运行 codex 提示未签名，请改用 codex.cmd 启动，或执行: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned"
+}
 Write-Ok "配置完成！请完全退出 Codex CLI / 桌面客户端后重新打开，并新建会话测试使用。"

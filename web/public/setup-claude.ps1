@@ -85,7 +85,7 @@ function ConvertFrom-Jsonc([string]$Raw) {
 
 if ($Check) {
   Write-Info "正在检查 Claude Code 环境与飞心配置..."
-  $cmd = Get-Command claude -ErrorAction SilentlyContinue
+  $cmd = Get-Command claude.cmd, claude.exe, claude -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($cmd) {
     Write-Ok "已检测到 Claude Code CLI: $($cmd.Source)"
   } else {
@@ -135,14 +135,19 @@ if (-not $Key) {
 }
 
 if (-not $SkipInstall) {
-  if (Get-Command claude -ErrorAction SilentlyContinue) {
+  $claudeCmd = Get-Command claude.cmd, claude.exe, claude -ErrorAction SilentlyContinue | Select-Object -First 1
+  $npmCmd = Get-Command npm.cmd, npm -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($claudeCmd) {
     Write-Ok "已安装 Claude Code CLI"
   } elseif ($Official) {
     Write-Info "正在通过官方脚本安装 Claude Code..."
     irm https://claude.ai/install.ps1 | iex
-  } elseif (Get-Command npm -ErrorAction SilentlyContinue) {
+  } elseif ($npmCmd) {
     Write-Info "正在通过国内 npm 镜像安装 @anthropic-ai/claude-code（无需梯子）..."
-    npm install -g @anthropic-ai/claude-code --registry=$NpmRegistry
+    & $npmCmd.Source install -g @anthropic-ai/claude-code --registry=$NpmRegistry
+    if ($LASTEXITCODE -ne 0) {
+      throw "npm 安装 @anthropic-ai/claude-code 失败 (exit=$LASTEXITCODE)"
+    }
   } else {
     throw "未检测到 npm，无法通过国内镜像安装。请先安装 Node.js (>=18)，或添加 -Official 参数使用官方安装脚本。"
   }
@@ -198,6 +203,9 @@ if ($VsCode) {
 
 if ($env:ANTHROPIC_API_KEY) {
   Write-Warn "当前会话存在 ANTHROPIC_API_KEY 环境变量，请移除后重开 PowerShell，以免触发 401。"
+}
+if ((Get-ExecutionPolicy) -in @("Restricted", "AllSigned")) {
+  Write-Warn "当前 PowerShell 执行策略为 $(Get-ExecutionPolicy)，若直接运行 claude 提示未签名，请改用 claude.cmd 启动，或执行: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned"
 }
 
 Write-Ok "配置完成！请关闭当前 PowerShell 并重新打开一个新窗口，输入 claude 启动（输入 /status 确认 Base URL 为 $BaseUrl）。"
