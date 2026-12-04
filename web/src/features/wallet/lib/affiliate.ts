@@ -33,7 +33,7 @@ export function generateAffiliateLink(
   const source = normalizeInviteSource(inviteSource)
   if (source === null) return ''
   const url = new URL('/sign-up', window.location.origin)
-  url.searchParams.set('aff', affCode)
-  if (source) url.searchParams.set('source', source)
+  url.searchParams.set('a', affCode)
+  if (source) url.searchParams.set('s', source)
   return url.toString()
 }

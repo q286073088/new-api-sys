@@ -49,8 +49,8 @@ it('previews and copies the URL-encoded trimmed channel using the shared copy bu
   }) as HTMLInputElement
   const url = new URL(preview.value)
   expect(url.pathname).toBe('/sign-up')
-  expect(url.searchParams.get('aff')).toBe('owner+code')
-  expect(url.searchParams.get('source')).toBe('中文 & 合作')
+  expect(url.searchParams.get('a')).toBe('owner+code')
+  expect(url.searchParams.get('s')).toBe('中文 & 合作')
   expect(preview.value).toContain('%E4%B8%AD%E6%96%87')
   await user.click(screen.getByRole('button', { name: 'Copy referral link' }))
   await waitFor(() =>
@@ -60,7 +60,7 @@ it('previews and copies the URL-encoded trimmed channel using the shared copy bu
   await user.clear(
     screen.getByRole('textbox', { name: 'Invite channel (optional)' })
   )
-  expect(new URL(preview.value).searchParams.has('source')).toBe(false)
+  expect(new URL(preview.value).searchParams.has('s')).toBe(false)
 })
 
 it('counts Unicode characters, rejects overlong channels and control characters, and never copies invalid links', async () => {
@@ -110,7 +110,7 @@ it('does not show or copy the previous account link while the new account is loa
           name: 'Referral link',
         }) as HTMLInputElement
       ).value
-    ).toContain('aff=first-code')
+    ).toContain('a=first-code')
   )
   act(() =>
     useAuthStore.getState().auth.setUser({ id: 2, username: 'second', role: 1 })
@@ -129,7 +129,7 @@ it('does not show or copy the previous account link while the new account is loa
           name: 'Referral link',
         }) as HTMLInputElement
       ).value
-    ).toContain('aff=second-code')
+    ).toContain('a=second-code')
   )
   expect(post).toHaveBeenCalledWith(
     '/api/user/aff',
@@ -163,7 +163,7 @@ it('ignores an old account response that arrives after the active account respon
           name: 'Referral link',
         }) as HTMLInputElement
       ).value
-    ).toContain('aff=second-code')
+    ).toContain('a=second-code')
   )
   await act(async () =>
     finishFirst({ data: { success: true, data: 'first-code' } })
@@ -171,7 +171,7 @@ it('ignores an old account response that arrives after the active account respon
   expect(
     (screen.getByRole('textbox', { name: 'Referral link' }) as HTMLInputElement)
       .value
-  ).toContain('aff=second-code')
+  ).toContain('a=second-code')
 })
 
 it('reuses channel sharing in the wallet without removing the balance transfer action', async () => {
@@ -199,7 +199,7 @@ it('reuses channel sharing in the wallet without removing the balance transfer a
   expect(
     (screen.getByRole('textbox', { name: 'Referral link' }) as HTMLInputElement)
       .value
-  ).toContain('source=partner')
+  ).toContain('s=partner')
   await user.click(screen.getByRole('button', { name: 'Transfer to Balance' }))
   expect(transfer).toHaveBeenCalledOnce()
 })

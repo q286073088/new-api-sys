@@ -214,6 +214,24 @@ describe('pending registration attribution', () => {
     })
   })
 
+  test('supports short query parameters a and s as aliases for aff and source', () => {
+    captureReferralAttribution('?a=short-owner&s=%E7%A4%BE%E7%BE%A4')
+    expect(getReferralAttribution()).toEqual({
+      aff_code: 'short-owner',
+      invite_source: '社群',
+    })
+    captureReferralAttribution('?s=unrelated')
+    expect(getReferralAttribution()).toEqual({
+      aff_code: 'short-owner',
+      invite_source: '社群',
+    })
+    captureReferralAttribution('?a=')
+    expect(getReferralAttribution()).toEqual({
+      aff_code: '',
+      invite_source: '',
+    })
+  })
+
   test.each(['?aff=', '?aff=%20%20'])(
     'an explicit empty code clears both previous fields: %s',
     (search) => {

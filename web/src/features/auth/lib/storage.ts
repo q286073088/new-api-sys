@@ -102,6 +102,12 @@ export function saveAffiliateCode(code: string, source = ''): void {
 
 export function captureReferralAttribution(search: string): void {
   const params = new URLSearchParams(search)
-  if (!params.has('aff')) return
-  saveAffiliateCode(params.get('aff') ?? '', params.get('source') ?? '')
+  if (!params.has('aff') && !params.has('a')) return
+  const code = params.has('aff')
+    ? (params.get('aff') ?? '')
+    : (params.get('a') ?? '')
+  const source = params.has('source')
+    ? (params.get('source') ?? '')
+    : (params.get('s') ?? '')
+  saveAffiliateCode(code, source)
 }
