@@ -235,6 +235,9 @@ func HandleStreamResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 		}
 		err = helper.ObjectData(c, response)
 		if err != nil {
+			if c.Request.Context().Err() != nil {
+				return nil
+			}
 			logger.LogError(c, "send_stream_response_failed: "+err.Error())
 			return types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
 		}
@@ -390,6 +393,9 @@ func HandleStreamFinalResponse(c *gin.Context, info *relaycommon.RelayInfo, clau
 }
 
 func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (*dto.Usage, *types.NewAPIError) {
+	if writer, ok := helper.UnwrapWriterAs[interface{ TrackTextOutputWrites() }](c.Writer); ok {
+		writer.TrackTextOutputWrites()
+	}
 	mappedModelName := info.GetUpstreamModelName()
 	claudeInfo := &ClaudeResponseInfo{
 		ResponseId:   helper.GetResponseID(c),
@@ -398,17 +404,56 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 		ResponseText: strings.Builder{},
 		Usage:        &dto.Usage{},
 	}
-	var err *types.NewAPIError
+	var (
+		err                         *types.NewAPIError
+		clientGoneOutput            string
+		clientGoneOutputWasCaptured bool
+	)
 	// 必须在扫描开始前声明，提前断流才能被判为不完整。
 	info.StreamStatus = relaycommon.NewStreamStatusRequiringTerminal(types.RelayFormatClaude)
 	helper.StreamScannerHandler(c, resp, info, func(data string, sr *helper.StreamResult) {
+		if !clientGoneOutputWasCaptured && c.Request.Context().Err() != nil {
+			clientGoneOutput = claudeInfo.ResponseText.String()
+			clientGoneOutputWasCaptured = true
+		}
+		outputBeforeEvent := claudeInfo.ResponseText.String()
+		outputWriteCountBefore := 0
+		if writer, ok := helper.UnwrapWriterAs[interface {
+			TextResponseDiagnostics() relaycommon.TextResponseDiagnostics
+		}](c.Writer); ok {
+			outputWriteCountBefore = writer.TextResponseDiagnostics().OutputWriteCount
+		}
 		err = HandleStreamResponseData(c, info, claudeInfo, data)
+		if !clientGoneOutputWasCaptured && c.Request.Context().Err() != nil {
+			clientGoneOutput = outputBeforeEvent
+			if writer, ok := helper.UnwrapWriterAs[interface {
+				TextResponseDiagnostics() relaycommon.TextResponseDiagnostics
+			}](c.Writer); ok && writer.TextResponseDiagnostics().OutputWriteCount > outputWriteCountBefore {
+				clientGoneOutput = claudeInfo.ResponseText.String()
+			}
+			clientGoneOutputWasCaptured = true
+		}
 		if err != nil {
 			sr.Stop(err)
 		}
 	})
 	if err != nil {
 		return nil, err
+	}
+	clientGoneWithoutTerminal := info.StreamStatus.Diagnostics != nil &&
+		!info.StreamStatus.Diagnostics.ClientGoneAt.IsZero() &&
+		!info.StreamStatus.Diagnostics.TerminalEventSeen
+	if clientGoneWithoutTerminal {
+		partialOutput := claudeInfo.ResponseText.String()
+		if clientGoneOutputWasCaptured {
+			partialOutput = clientGoneOutput
+		}
+		estimateClaudeMissingOutputUsage(c, info, mappedModelName, claudeInfo.Usage, partialOutput)
+		return claudeInfo.Usage, types.NewOpenAIError(
+			fmt.Errorf("上游响应在完成前中断"),
+			service.ErrorCodeStreamIncomplete,
+			http.StatusBadGateway,
+		)
 	}
 	// 断流检查必须早于 message_stop，客户端不能先收到正常结束再收到错误。
 	if truncated := service.StreamResponseError(info); truncated != nil {

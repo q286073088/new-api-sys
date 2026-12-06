@@ -62,6 +62,7 @@ type textResponseWriter struct {
 	released           bool
 	keepaliveOnly      bool
 	diagnosticState    relaycommon.TextResponseDiagnostics
+	trackOutputWrites  bool
 	diagnosticSnapshot atomic.Pointer[relaycommon.TextResponseDiagnostics]
 }
 
@@ -110,6 +111,13 @@ func guardTextResponse(c *gin.Context) func(*types.NewAPIError) *types.NewAPIErr
 		}
 		return apiErr
 	}
+}
+
+// TrackTextOutputWrites enables successful output-write tracking for partial billing.
+func (w *textResponseWriter) TrackTextOutputWrites() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.trackOutputWrites = true
 }
 
 // TextResponseDiagnostics does not wait for an in-progress downstream write.
@@ -177,7 +185,12 @@ func (w *textResponseWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.released {
-		return w.ResponseWriter.Write(p)
+		written, err := w.ResponseWriter.Write(p)
+		if w.trackOutputWrites && err == nil && written == len(p) && containsTextOutputData(p) {
+			w.diagnosticState.OutputWriteCount++
+			w.publishDiagnostics()
+		}
+		return written, err
 	}
 	w.pending.Write(p)
 	if strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
@@ -214,6 +227,16 @@ func (w *textResponseWriter) Write(p []byte) (int, error) {
 
 	return len(p), nil
 }
+func containsTextOutputData(data []byte) bool {
+	for line := range strings.SplitSeq(string(data), "\n") {
+		data, ok := strings.CutPrefix(strings.TrimSpace(line), "data:")
+		if ok && textStreamHasOutput(strings.TrimSpace(data)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w *textResponseWriter) Flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -231,6 +254,7 @@ func (w *textResponseWriter) release() error {
 		w.ResponseWriter.WriteHeader(w.status)
 		w.committed = true
 	}
+	outputWritten := w.trackOutputWrites && containsTextOutputData(w.pending.Bytes())
 	written, err := w.ResponseWriter.Write(w.pending.Bytes())
 	if err == nil && written != w.pending.Len() {
 		err = io.ErrShortWrite
@@ -240,6 +264,9 @@ func (w *textResponseWriter) release() error {
 	w.diagnosticState.BufferedBytes = 0
 	if err == nil && !w.diagnosticState.FirstOutputObservedAt.IsZero() && w.diagnosticState.FirstOutputWrittenAt.IsZero() {
 		w.diagnosticState.FirstOutputWrittenAt = time.Now()
+	}
+	if err == nil && outputWritten {
+		w.diagnosticState.OutputWriteCount++
 	}
 	w.publishDiagnostics()
 	return err

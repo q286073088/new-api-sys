@@ -482,7 +482,12 @@ func validateTextOutput(ctx *gin.Context, info *relaycommon.RelayInfo, usage *dt
 			return err
 		}
 	} else {
-		if StreamResponseError(info) == nil {
+		interrupted := StreamResponseError(info) != nil
+		if !interrupted && info != nil && info.StreamStatus != nil && info.StreamStatus.Diagnostics != nil &&
+			!info.StreamStatus.Diagnostics.ClientGoneAt.IsZero() && !info.StreamStatus.Diagnostics.TerminalEventSeen {
+			interrupted = true
+		}
+		if !interrupted {
 			return types.NewOpenAIError(fmt.Errorf("partial text settlement requires an interrupted stream"), ErrorCodeStreamIncomplete, http.StatusBadGateway)
 		}
 		billable := effectiveBillingUsage(usage)

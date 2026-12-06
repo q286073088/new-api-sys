@@ -410,6 +410,47 @@ func textResponseAccountingDB(t *testing.T, dialect common.DatabaseType) *gorm.D
 	return db
 }
 
+type cancelAfterTextResponseWriter struct {
+	gin.ResponseWriter
+	cancel context.CancelFunc
+}
+
+func (w *cancelAfterTextResponseWriter) cancelAfterWrite(data string) {
+	if strings.Contains(data, "partial answer") {
+		w.cancel()
+	}
+}
+
+func (w *cancelAfterTextResponseWriter) Write(data []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(data)
+	w.cancelAfterWrite(string(data))
+	return n, err
+}
+
+func (w *cancelAfterTextResponseWriter) WriteString(data string) (int, error) {
+	n, err := w.ResponseWriter.WriteString(data)
+	w.cancelAfterWrite(data)
+	return n, err
+}
+
+type failAfterTextResponseWriter struct {
+	gin.ResponseWriter
+	cancel context.CancelFunc
+	needle string
+}
+
+func (w *failAfterTextResponseWriter) Write(data []byte) (int, error) {
+	if strings.Contains(string(data), w.needle) {
+		w.cancel()
+		return 0, io.ErrClosedPipe
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *failAfterTextResponseWriter) WriteString(data string) (int, error) {
+	return w.Write([]byte(data))
+}
+
 // Exercise real reservation and settlement for wallet and subscription funding.
 func TestTextResponseTruncatedStreamSettlement(t *testing.T) {
 	oldRedis, oldBatch := common.RedisEnabled, common.BatchUpdateEnabled
@@ -422,12 +463,14 @@ func TestTextResponseTruncatedStreamSettlement(t *testing.T) {
 		t.Run(string(dialect), func(t *testing.T) {
 			db := textResponseAccountingDB(t, dialect)
 			for _, preference := range []string{"wallet_only", "subscription_only"} {
-				for _, ending := range []string{"eof", "read_error", "downstream_cancel", "target_partial", "keepalive_only"} {
+				for _, ending := range []string{"eof", "read_error", "downstream_cancel", "target_partial", "keepalive_only", "client_cancel_partial", "client_cancel_no_output", "client_cancel_drain_partial", "client_cancel_drain_usage", "client_cancel_write_error_partial"} {
 					t.Run(preference+"/"+ending, func(t *testing.T) {
 						key := preference + "_" + ending
 						mappedModelName := "deepseek-v3"
 						if ending == "target_partial" || ending == "keepalive_only" {
 							mappedModelName = "gpt-4o"
+						} else if strings.HasPrefix(ending, "client_cancel_") {
+							mappedModelName = "claude-opus-5-5"
 						}
 						user := model.User{Username: key, Quota: 2000000, Status: common.UserStatusEnabled}
 						require.NoError(t, db.Create(&user).Error)
@@ -466,6 +509,9 @@ func TestTextResponseTruncatedStreamSettlement(t *testing.T) {
 							PriceData:             hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
 							TieredBillingSnapshot: &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: "p * 2 + c * 4", ExprHash: billingexpr.ExprHashString("p * 2 + c * 4"), QuotaPerUnit: common.QuotaPerUnit, GroupRatio: 1},
 						}
+						if strings.HasPrefix(ending, "client_cancel_") {
+							info.ClaudeConvertInfo = &relaycommon.ClaudeConvertInfo{}
+						}
 						info.UpstreamModelName = mappedModelName
 						info.SetEstimatePromptTokens(100)
 						require.Nil(t, service.PreConsumeBilling(c, 5000, info))
@@ -481,27 +527,74 @@ func TestTextResponseTruncatedStreamSettlement(t *testing.T) {
 						case "target_partial":
 							body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n" +
 								"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":0,\"total_tokens\":100}}\n\n"
+						case "client_cancel_partial":
+							body = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\n" +
+								"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+								"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello partial answer\"}}\n\n"
+						case "client_cancel_no_output":
+							body = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\n"
+						case "client_cancel_drain_partial":
+							body = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\n" +
+								"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hello partial answer\"}}\n\n" +
+								"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\" never delivered " + strings.Repeat("upstream tail ", 30) + "\"}}\n\n"
+						case "client_cancel_write_error_partial":
+							body = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\n" +
+								"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hello partial answer\"}}\n\n" +
+								"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\" never delivered " + strings.Repeat("upstream tail ", 30) + "\"}}\n\n"
+						case "client_cancel_drain_usage":
+							body = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\n" +
+								"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"hello partial answer\"}}\n\n" +
+								"data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\" never delivered " + strings.Repeat("upstream tail ", 30) + "\"}}\n\n" +
+								"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":11}}\n\n"
 						default:
 							body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n" +
 								"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":10,\"total_tokens\":110}}\n\n"
 						}
-						var reader io.Reader = strings.NewReader(body)
+						var responseBody io.ReadCloser = io.NopCloser(strings.NewReader(body))
 						if ending == "read_error" {
-							reader = io.MultiReader(reader, failedStreamReader{})
+							responseBody = io.NopCloser(io.MultiReader(strings.NewReader(body), failedStreamReader{}))
 						}
 						if ending == "downstream_cancel" {
 							ctx, cancel := context.WithCancel(c.Request.Context())
 							c.Request = c.Request.WithContext(ctx)
 							cancel()
 						}
+						if ending == "client_cancel_no_output" {
+							ctx, cancel := context.WithCancel(c.Request.Context())
+							c.Request = c.Request.WithContext(ctx)
+							cancel()
+						}
+						if strings.HasPrefix(ending, "client_cancel_") && ending != "client_cancel_no_output" {
+							ctx, cancel := context.WithCancel(c.Request.Context())
+							c.Request = c.Request.WithContext(ctx)
+							if ending == "client_cancel_write_error_partial" {
+								c.Writer = &failAfterTextResponseWriter{ResponseWriter: c.Writer, cancel: cancel, needle: "never delivered"}
+							} else {
+								c.Writer = &cancelAfterTextResponseWriter{ResponseWriter: c.Writer, cancel: cancel}
+							}
+							t.Cleanup(cancel)
+							pipeReader, pipeWriter := io.Pipe()
+							responseBody = pipeReader
+							go func() {
+								_, _ = io.WriteString(pipeWriter, body)
+								<-ctx.Done()
+								_ = pipeWriter.Close()
+							}()
+						}
 						finish := guardTextResponse(c)
 						if ending == "keepalive_only" {
 							helper.SetEventStreamHeaders(c)
 							require.NoError(t, helper.PingData(c))
 						}
-						resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(reader)}
-						usage, apiErr := openai.OaiStreamHandler(c, info, resp)
-						if ending == "target_partial" || ending == "keepalive_only" {
+						resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: responseBody}
+						var usage *dto.Usage
+						var apiErr *types.NewAPIError
+						if strings.HasPrefix(ending, "client_cancel_") {
+							usage, apiErr = claude.ClaudeStreamHandler(c, resp, info)
+						} else {
+							usage, apiErr = openai.OaiStreamHandler(c, info, resp)
+						}
+						if ending == "target_partial" || ending == "keepalive_only" || strings.HasPrefix(ending, "client_cancel_") {
 							settleInterruptedTextResponse(c, info, mappedModelName, usage, apiErr)
 						}
 						apiErr = finish(apiErr)
@@ -512,9 +605,30 @@ func TestTextResponseTruncatedStreamSettlement(t *testing.T) {
 							require.Nil(t, service.PostTextConsumeQuota(c, info, usage, nil))
 							wantCharge = 120
 							assert.False(t, info.Billing.NeedsRefund())
-						} else if ending == "target_partial" {
+						} else if ending == "target_partial" || (strings.HasPrefix(ending, "client_cancel_") && ending != "client_cancel_no_output") {
 							require.NotNil(t, apiErr)
 							require.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
+							if strings.HasPrefix(ending, "client_cancel_") && ending != "client_cancel_no_output" {
+								require.NotNil(t, info.StreamStatus.Diagnostics)
+								assert.False(t, info.StreamStatus.Diagnostics.ClientGoneAt.IsZero())
+								require.NotNil(t, usage)
+								assert.Positive(t, usage.CompletionTokens)
+								require.NotNil(t, usage.BillingUsage)
+								if ending == "client_cancel_drain_usage" {
+									assert.Equal(t, 11, usage.CompletionTokens, "the upstream usage delta must override any estimate")
+									assert.False(t, usage.BillingUsage.Estimated)
+								} else {
+									assert.True(t, usage.BillingUsage.Estimated)
+								}
+								if ending == "client_cancel_write_error_partial" {
+									assert.Equal(t, service.EstimateTokenByModel(mappedModelName, "hello partial answer"), usage.CompletionTokens,
+										"an output frame whose downstream write failed must not be charged")
+								}
+								if ending == "client_cancel_drain_partial" {
+									assert.Equal(t, service.EstimateTokenByModel(mappedModelName, "hello partial answer"), usage.CompletionTokens,
+										"text consumed only from the upstream drain after disconnect must not be charged")
+								}
+							}
 							assert.Equal(t, http.StatusOK, recorder.Code, "the already committed stream status must remain 200")
 							assert.True(t, types.IsSkipRetryError(apiErr), "delivered output must prevent retry")
 							assert.False(t, info.Billing.NeedsRefund(), "the delivered partial output must settle the reservation")

@@ -58,6 +58,7 @@ const TextResponseDiagnosticsContextKey = "text_response_diagnostics"
 // TextResponseDiagnostics contains only state and timing, never response content.
 type TextResponseDiagnostics struct {
 	SnapshotAt            time.Time
+	OutputWriteCount      int // Complete output-bearing SSE writes accepted by the downstream writer.
 	FirstOutputObservedAt time.Time
 	FirstOutputWrittenAt  time.Time
 	BufferedBytes         int
