@@ -100,6 +100,11 @@ type StreamDiagnostics struct {
 	PingIntervalSeconds int
 }
 
+// ClientDisconnectedBeforeTerminal reports a downstream cancellation before the upstream protocol completed.
+func (d *StreamDiagnostics) ClientDisconnectedBeforeTerminal() bool {
+	return d != nil && !d.ClientGoneAt.IsZero() && !d.TerminalEventSeen
+}
+
 type StreamStatus struct {
 	EndReason   StreamEndReason
 	EndError    error

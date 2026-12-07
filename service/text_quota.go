@@ -483,8 +483,7 @@ func validateTextOutput(ctx *gin.Context, info *relaycommon.RelayInfo, usage *dt
 		}
 	} else {
 		interrupted := StreamResponseError(info) != nil
-		if !interrupted && info != nil && info.StreamStatus != nil && info.StreamStatus.Diagnostics != nil &&
-			!info.StreamStatus.Diagnostics.ClientGoneAt.IsZero() && !info.StreamStatus.Diagnostics.TerminalEventSeen {
+		if !interrupted && info != nil && info.StreamStatus != nil && info.StreamStatus.Diagnostics.ClientDisconnectedBeforeTerminal() {
 			interrupted = true
 		}
 		if !interrupted {

@@ -17,6 +17,12 @@ import (
 )
 
 func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (*dto.Usage, *types.NewAPIError) {
+	if writer, ok := helper.UnwrapWriterAs[interface{ TrackTextOutputWrites() }](c.Writer); ok {
+		writer.TrackTextOutputWrites()
+	}
+	outputWriter, _ := helper.UnwrapWriterAs[interface {
+		TextResponseDiagnostics() relaycommon.TextResponseDiagnostics
+	}](c.Writer)
 	mappedModelName := info.GetUpstreamModelName()
 	responseID := helper.GetResponseID(c)
 	created := common.GetTimestamp()
@@ -40,21 +46,39 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 	}
 	var streamErr *types.NewAPIError
 	var streamFailure error
-	// streamFailed means a Responses-native terminal error was sent successfully.
-	// The caller still receives an interruption error so only supported model
-	// families with delivered output can settle the partial usage.
+	var downstreamWriteErr *types.NewAPIError
+	var deliveredOutput string
+	// Continue consuming upstream events after a downstream write fails: its final
+	// usage may still determine the charge, while deliveredOutput tracks sent text.
+	downstreamWriteFailed := false
+	// streamFailed means an upstream error was converted into a Responses-native
+	// terminal failure. The caller still receives an interruption error so only
+	// supported model families with delivered output can settle partial usage.
 	streamFailed := false
 
 	sendResponsesEvent := func(eventType string, payload dto.ResponsesStreamResponse) bool {
 		payload.Type = eventType
+		if downstreamWriteFailed || c.Request.Context().Err() != nil {
+			return true
+		}
 		data, err := common.Marshal(payload)
 		if err != nil {
 			streamErr = types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
 			return false
 		}
-		if err := helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: eventType}, string(data)); err != nil {
-			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponse, http.StatusInternalServerError)
-			return false
+		outputWriteCount := 0
+		if outputWriter != nil {
+			outputWriteCount = outputWriter.TextResponseDiagnostics().OutputWriteCount
+		}
+		writeErr := helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: eventType}, string(data))
+		if outputWriter != nil && outputWriter.TextResponseDiagnostics().OutputWriteCount > outputWriteCount {
+			deliveredOutput = claudeInfo.ResponseText.String()
+		}
+		if writeErr != nil {
+			downstreamWriteErr = types.NewOpenAIError(writeErr, types.ErrorCodeBadResponse, http.StatusInternalServerError)
+			streamErr = downstreamWriteErr
+			downstreamWriteFailed = true
+			return true
 		}
 		return true
 	}
@@ -172,7 +196,23 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 			}
 		}
 	})
-	if streamErr != nil {
+	diagnostics := info.StreamStatus.Diagnostics
+	terminalEventSeen := diagnostics != nil && diagnostics.TerminalEventSeen
+	if diagnostics.ClientDisconnectedBeforeTerminal() {
+		estimateClaudeMissingOutputUsage(c, info, mappedModelName, claudeInfo.Usage, deliveredOutput)
+		return claudeInfo.Usage, types.NewOpenAIError(
+			fmt.Errorf("上游响应在完成前中断"),
+			service.ErrorCodeStreamIncomplete,
+			http.StatusBadGateway,
+		)
+	}
+	if streamErr == downstreamWriteErr && !terminalEventSeen {
+		if truncated := service.StreamResponseError(info); truncated != nil {
+			estimateClaudeMissingOutputUsage(c, info, mappedModelName, claudeInfo.Usage, deliveredOutput)
+			return claudeInfo.Usage, truncated
+		}
+	}
+	if streamErr != nil && !(streamErr == downstreamWriteErr && terminalEventSeen) {
 		return nil, streamErr
 	}
 	if streamFailed {
@@ -205,6 +245,9 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 		if !sendResult(result) {
 			return nil, streamErr
 		}
+	}
+	if streamErr != nil && !(streamErr == downstreamWriteErr && terminalEventSeen) {
+		return nil, streamErr
 	}
 	return claudeInfo.Usage, nil
 }

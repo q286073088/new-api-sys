@@ -441,7 +441,9 @@ type failAfterTextResponseWriter struct {
 
 func (w *failAfterTextResponseWriter) Write(data []byte) (int, error) {
 	if strings.Contains(string(data), w.needle) {
-		w.cancel()
+		if w.cancel != nil {
+			w.cancel()
+		}
 		return 0, io.ErrClosedPipe
 	}
 	return w.ResponseWriter.Write(data)
@@ -463,13 +465,15 @@ func TestTextResponseTruncatedStreamSettlement(t *testing.T) {
 		t.Run(string(dialect), func(t *testing.T) {
 			db := textResponseAccountingDB(t, dialect)
 			for _, preference := range []string{"wallet_only", "subscription_only"} {
-				for _, ending := range []string{"eof", "read_error", "downstream_cancel", "target_partial", "keepalive_only", "client_cancel_partial", "client_cancel_no_output", "client_cancel_drain_partial", "client_cancel_drain_usage", "client_cancel_write_error_partial"} {
+				for _, ending := range []string{"eof", "read_error", "downstream_cancel", "target_partial", "keepalive_only", "client_cancel_partial", "responses_cancel_partial", "responses_cancel_write_error_partial", "responses_cancel_write_error_without_context", "responses_cancel_drain_usage", "responses_cancel_drain_complete", "responses_cancel_no_output", "client_cancel_no_output", "client_cancel_drain_partial", "client_cancel_drain_usage", "client_cancel_write_error_partial"} {
 					t.Run(preference+"/"+ending, func(t *testing.T) {
 						key := preference + "_" + ending
+						isResponsesCancel := strings.HasPrefix(ending, "responses_cancel_")
+						isClientCancel := strings.HasPrefix(ending, "client_cancel_") || isResponsesCancel
 						mappedModelName := "deepseek-v3"
 						if ending == "target_partial" || ending == "keepalive_only" {
 							mappedModelName = "gpt-4o"
-						} else if strings.HasPrefix(ending, "client_cancel_") {
+						} else if isClientCancel {
 							mappedModelName = "claude-opus-5-5"
 						}
 						user := model.User{Username: key, Quota: 2000000, Status: common.UserStatusEnabled}
@@ -509,8 +513,13 @@ func TestTextResponseTruncatedStreamSettlement(t *testing.T) {
 							PriceData:             hosttypes.PriceData{GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1}},
 							TieredBillingSnapshot: &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: "p * 2 + c * 4", ExprHash: billingexpr.ExprHashString("p * 2 + c * 4"), QuotaPerUnit: common.QuotaPerUnit, GroupRatio: 1},
 						}
-						if strings.HasPrefix(ending, "client_cancel_") {
+						if isClientCancel {
 							info.ClaudeConvertInfo = &relaycommon.ClaudeConvertInfo{}
+						}
+						if isResponsesCancel {
+							info.RelayMode = relayconstant.RelayModeResponses
+							info.RelayFormat = types.RelayFormatOpenAIResponses
+							c.Request.URL.Path = "/v1/responses"
 						}
 						info.UpstreamModelName = mappedModelName
 						info.SetEstimatePromptTokens(100)
@@ -520,13 +529,32 @@ func TestTextResponseTruncatedStreamSettlement(t *testing.T) {
 							require.NoError(t, db.First(&sub, sub.Id).Error)
 							require.EqualValues(t, 5123, sub.AmountUsed)
 						}
+						const claudeResponsesMessageStart = `data: {"type":"message_start","message":{"id":"msg_1","role":"assistant","model":"claude-opus-5-5","usage":{"input_tokens":100,"output_tokens":0}}}` + "\n\n"
+						const claudeResponsesTextBlockStart = `data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}` + "\n\n"
+						const claudeResponsesPartialDelta = `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello partial answer"}}` + "\n\n"
+						claudeResponsesTailDelta := `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" never delivered ` + strings.Repeat("upstream tail ", 30) + `"}}` + "\n\n"
+						const claudeResponsesUsageDelta = `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":11}}` + "\n\n"
 						var body string
+						var drainAfterCancel string
 						switch ending {
 						case "keepalive_only":
 							body = "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"}}]}\n\n"
 						case "target_partial":
 							body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n" +
 								"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"}}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":0,\"total_tokens\":100}}\n\n"
+						case "responses_cancel_partial":
+							body = claudeResponsesMessageStart + claudeResponsesTextBlockStart + claudeResponsesPartialDelta
+							drainAfterCancel = claudeResponsesTailDelta
+						case "responses_cancel_write_error_partial", "responses_cancel_write_error_without_context":
+							body = claudeResponsesMessageStart + claudeResponsesTextBlockStart + claudeResponsesPartialDelta + claudeResponsesTailDelta
+						case "responses_cancel_drain_usage":
+							body = claudeResponsesMessageStart + claudeResponsesTextBlockStart + claudeResponsesPartialDelta
+							drainAfterCancel = claudeResponsesTailDelta + claudeResponsesUsageDelta
+						case "responses_cancel_drain_complete":
+							body = claudeResponsesMessageStart + claudeResponsesTextBlockStart + claudeResponsesPartialDelta
+							drainAfterCancel = claudeResponsesTailDelta + claudeResponsesUsageDelta + "data: {\"type\":\"message_stop\"}\n\n"
+						case "responses_cancel_no_output":
+							body = claudeResponsesMessageStart
 						case "client_cancel_partial":
 							body = "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"usage\":{\"input_tokens\":100,\"output_tokens\":0}}}\n\n" +
 								"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
@@ -559,27 +587,36 @@ func TestTextResponseTruncatedStreamSettlement(t *testing.T) {
 							c.Request = c.Request.WithContext(ctx)
 							cancel()
 						}
-						if ending == "client_cancel_no_output" {
+						if ending == "client_cancel_no_output" || ending == "responses_cancel_no_output" {
 							ctx, cancel := context.WithCancel(c.Request.Context())
 							c.Request = c.Request.WithContext(ctx)
 							cancel()
 						}
-						if strings.HasPrefix(ending, "client_cancel_") && ending != "client_cancel_no_output" {
+						if isClientCancel && ending != "client_cancel_no_output" && ending != "responses_cancel_no_output" {
 							ctx, cancel := context.WithCancel(c.Request.Context())
 							c.Request = c.Request.WithContext(ctx)
-							if ending == "client_cancel_write_error_partial" {
-								c.Writer = &failAfterTextResponseWriter{ResponseWriter: c.Writer, cancel: cancel, needle: "never delivered"}
+							if ending == "client_cancel_write_error_partial" || ending == "responses_cancel_write_error_partial" || ending == "responses_cancel_write_error_without_context" {
+								writerCancel := cancel
+								if ending == "responses_cancel_write_error_without_context" {
+									writerCancel = nil
+								}
+								c.Writer = &failAfterTextResponseWriter{ResponseWriter: c.Writer, cancel: writerCancel, needle: "never delivered"}
 							} else {
 								c.Writer = &cancelAfterTextResponseWriter{ResponseWriter: c.Writer, cancel: cancel}
 							}
 							t.Cleanup(cancel)
-							pipeReader, pipeWriter := io.Pipe()
-							responseBody = pipeReader
-							go func() {
-								_, _ = io.WriteString(pipeWriter, body)
-								<-ctx.Done()
-								_ = pipeWriter.Close()
-							}()
+							if ending != "responses_cancel_write_error_without_context" {
+								pipeReader, pipeWriter := io.Pipe()
+								responseBody = pipeReader
+								go func() {
+									_, _ = io.WriteString(pipeWriter, body)
+									<-ctx.Done()
+									if drainAfterCancel != "" {
+										_, _ = io.WriteString(pipeWriter, drainAfterCancel)
+									}
+									_ = pipeWriter.Close()
+								}()
+							}
 						}
 						finish := guardTextResponse(c)
 						if ending == "keepalive_only" {
@@ -589,32 +626,67 @@ func TestTextResponseTruncatedStreamSettlement(t *testing.T) {
 						resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: responseBody}
 						var usage *dto.Usage
 						var apiErr *types.NewAPIError
-						if strings.HasPrefix(ending, "client_cancel_") {
+						if isResponsesCancel {
+							usage, apiErr = claude.ClaudeResponsesStreamHandler(c, resp, info)
+						} else if isClientCancel {
 							usage, apiErr = claude.ClaudeStreamHandler(c, resp, info)
 						} else {
 							usage, apiErr = openai.OaiStreamHandler(c, info, resp)
 						}
-						if ending == "target_partial" || ending == "keepalive_only" || strings.HasPrefix(ending, "client_cancel_") {
+
+						if ending == "responses_cancel_partial" || ending == "responses_cancel_write_error_partial" || ending == "responses_cancel_write_error_without_context" {
+							assert.NotContains(t, recorder.Body.String(), "never delivered")
+							assert.NotContains(t, recorder.Body.String(), "upstream tail")
+						}
+						if ending == "target_partial" || ending == "keepalive_only" || isClientCancel {
 							settleInterruptedTextResponse(c, info, mappedModelName, usage, apiErr)
+						}
+						if ending == "responses_cancel_drain_complete" && apiErr == nil {
+							require.Nil(t, ConsumeResponsesQuota(c, info, usage))
 						}
 						apiErr = finish(apiErr)
 						wantCharge := 0
-						if ending == "downstream_cancel" {
+						if ending == "responses_cancel_drain_complete" {
+							require.NotNil(t, info.StreamStatus.Diagnostics)
+							assert.True(t, info.StreamStatus.Diagnostics.DrainedAfterClientGone)
+							assert.True(t, info.StreamStatus.Diagnostics.TerminalEventSeen)
+							require.Nil(t, apiErr)
+							require.NotNil(t, usage)
+							assert.Equal(t, 11, usage.CompletionTokens)
+							require.NotNil(t, usage.BillingUsage)
+							assert.False(t, usage.BillingUsage.Estimated)
+							assert.False(t, info.Billing.NeedsRefund())
+							require.NoError(t, db.First(&token, token.Id).Error)
+							wantCharge = 2000000 - token.RemainQuota
+							assert.Positive(t, wantCharge)
+							assert.Less(t, wantCharge, 5000)
+						} else if ending == "downstream_cancel" {
 							require.Nil(t, apiErr)
 							require.NotNil(t, usage)
 							require.Nil(t, service.PostTextConsumeQuota(c, info, usage, nil))
 							wantCharge = 120
 							assert.False(t, info.Billing.NeedsRefund())
-						} else if ending == "target_partial" || (strings.HasPrefix(ending, "client_cancel_") && ending != "client_cancel_no_output") {
+						} else if ending == "target_partial" || (isClientCancel && ending != "client_cancel_no_output" && ending != "responses_cancel_no_output") {
 							require.NotNil(t, apiErr)
 							require.Equal(t, service.ErrorCodeStreamIncomplete, apiErr.GetErrorCode())
-							if strings.HasPrefix(ending, "client_cancel_") && ending != "client_cancel_no_output" {
+							if isClientCancel && ending != "client_cancel_no_output" && ending != "responses_cancel_no_output" {
 								require.NotNil(t, info.StreamStatus.Diagnostics)
-								assert.False(t, info.StreamStatus.Diagnostics.ClientGoneAt.IsZero())
+								if ending == "responses_cancel_write_error_without_context" {
+									assert.True(t, info.StreamStatus.Diagnostics.ClientGoneAt.IsZero())
+								} else {
+									assert.False(t, info.StreamStatus.Diagnostics.ClientGoneAt.IsZero())
+								}
+								if isResponsesCancel {
+									assert.False(t, info.StreamStatus.Diagnostics.TerminalEventSeen)
+									switch ending {
+									case "responses_cancel_partial", "responses_cancel_drain_usage":
+										assert.True(t, info.StreamStatus.Diagnostics.DrainedAfterClientGone)
+									}
+								}
 								require.NotNil(t, usage)
 								assert.Positive(t, usage.CompletionTokens)
 								require.NotNil(t, usage.BillingUsage)
-								if ending == "client_cancel_drain_usage" {
+								if ending == "client_cancel_drain_usage" || ending == "responses_cancel_drain_usage" {
 									assert.Equal(t, 11, usage.CompletionTokens, "the upstream usage delta must override any estimate")
 									assert.False(t, usage.BillingUsage.Estimated)
 								} else {
@@ -624,7 +696,7 @@ func TestTextResponseTruncatedStreamSettlement(t *testing.T) {
 									assert.Equal(t, service.EstimateTokenByModel(mappedModelName, "hello partial answer"), usage.CompletionTokens,
 										"an output frame whose downstream write failed must not be charged")
 								}
-								if ending == "client_cancel_drain_partial" {
+								if ending == "client_cancel_drain_partial" || ending == "responses_cancel_partial" || ending == "responses_cancel_write_error_partial" || ending == "responses_cancel_write_error_without_context" {
 									assert.Equal(t, service.EstimateTokenByModel(mappedModelName, "hello partial answer"), usage.CompletionTokens,
 										"text consumed only from the upstream drain after disconnect must not be charged")
 								}

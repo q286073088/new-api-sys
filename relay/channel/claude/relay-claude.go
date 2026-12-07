@@ -440,9 +440,7 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 	if err != nil {
 		return nil, err
 	}
-	clientGoneWithoutTerminal := info.StreamStatus.Diagnostics != nil &&
-		!info.StreamStatus.Diagnostics.ClientGoneAt.IsZero() &&
-		!info.StreamStatus.Diagnostics.TerminalEventSeen
+	clientGoneWithoutTerminal := info.StreamStatus.Diagnostics.ClientDisconnectedBeforeTerminal()
 	if clientGoneWithoutTerminal {
 		partialOutput := claudeInfo.ResponseText.String()
 		if clientGoneOutputWasCaptured {
