@@ -52,6 +52,8 @@ export function CommissionBackfillSnapshot(props: {
     gift: t('Gift top-up'),
     balance_transfer: t('Balance transfer'),
     subscription: t('Subscription order'),
+    missing_topup_snapshot: t('Subscription payment snapshot is missing'),
+    order_mismatch: t('Order owner does not match'),
     unsupported_order: t('Unsupported order type'),
     already_rewarded: t('Rewards already exist'),
     already_reversed: t('Commissions were reversed'),
@@ -65,12 +67,24 @@ export function CommissionBackfillSnapshot(props: {
     verified_payment: t('Verified payment'),
     legacy_epay: t('Legacy Epay payment'),
     manual_receipt: t('Manual payment receipt'),
+    subscription_receipt: t('Verified subscription payment receipt'),
   }
   const baseSources = {
     order_snapshot: t('Order snapshot'),
     current_base_price: t(
       'Recalculated at current base price (without top-up discounts)'
     ),
+  }
+  let verifiedPaidAmount = '—'
+  if (row.paid_cents > 0) {
+    if (row.currency === 'CNY') {
+      verifiedPaidAmount = fmt.money(row.paid_cents)
+    } else {
+      verifiedPaidAmount = [
+        fmt.number(row.paid_cents / 100),
+        row.currency,
+      ].join(' ')
+    }
   }
   return (
     <section aria-label={t('Commission preview')} className='space-y-4'>
@@ -89,36 +103,41 @@ export function CommissionBackfillSnapshot(props: {
       <dl className='grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3'>
         {[
           [t('Trade number'), row.trade_no],
+          [
+            t('Order type'),
+            row.order_type === 'subscription'
+              ? t('Subscription order')
+              : t('Top-up'),
+          ],
           [t('Top-up ID'), fmt.number(row.top_up_id)],
           [t('Paying user'), row.username],
           [t('Paying user ID'), fmt.number(row.user_id)],
           [t('Order completed'), fmt.time(row.complete_time)],
           [t('Order status'), orderStatus],
-          [
-            t('Verified paid amount'),
-            row.currency === 'CNY'
-              ? fmt.money(row.paid_cents)
-              : [fmt.number(row.paid_cents / 100), row.currency].join(' '),
-          ],
+          [t('Verified paid amount'), verifiedPaidAmount],
           [
             t('Payment source'),
             row.paid_source ? paidSources[row.paid_source] : '—',
           ],
-          [t('Reward base (quota)'), fmt.number(row.base_quota)],
-          [
-            t('Reward base source'),
-            row.base_source ? baseSources[row.base_source] : '—',
-          ],
-          [t('Base price'), row.base_price || '—'],
-          [t('Quota per unit'), row.quota_per_unit || '—'],
-          [
-            t('Referral rewards'),
-            row.referral_enabled ? t('Enabled') : t('Disabled'),
-          ],
-          [
-            t('Referral reward delay'),
-            t('{{count}} days', { count: row.referral_delay_days }),
-          ],
+          ...(row.order_type === 'subscription'
+            ? []
+            : [
+                [t('Reward base (quota)'), fmt.number(row.base_quota)],
+                [
+                  t('Reward base source'),
+                  row.base_source ? baseSources[row.base_source] : '—',
+                ],
+                [t('Base price'), row.base_price || '—'],
+                [t('Quota per unit'), row.quota_per_unit || '—'],
+                [
+                  t('Referral rewards'),
+                  row.referral_enabled ? t('Enabled') : t('Disabled'),
+                ],
+                [
+                  t('Referral reward delay'),
+                  t('{{count}} days', { count: row.referral_delay_days }),
+                ],
+              ]),
           [
             t('Agent cash commissions'),
             row.agent_enabled ? t('Enabled') : t('Disabled'),
@@ -168,49 +187,51 @@ export function CommissionBackfillSnapshot(props: {
           emptyContent={t('No invitation path')}
         />
       </div>
-      <div className='space-y-2'>
-        <h3 className='font-medium'>
-          {t('Referral rewards (API invitation balance)')}
-        </h3>
-        <StaticDataTable
-          data={row.referral_rewards}
-          getRowKey={(reward) => reward.level}
-          columns={[
-            {
-              id: 'user',
-              header: t('User ID'),
-              cell: (reward) => fmt.number(reward.user_id),
-            },
-            {
-              id: 'level',
-              header: t('Reward level'),
-              cell: (reward) => fmt.number(reward.level),
-            },
-            {
-              id: 'rate',
-              header: t('Reward rate'),
-              cell: (reward) => fmt.rate(reward.rate * 100),
-            },
-            {
-              id: 'base',
-              header: t('Reward base (quota)'),
-              cell: (reward) => fmt.number(reward.base_quota),
-            },
-            {
-              id: 'quota',
-              header: t('Reward amount'),
-              cell: (reward) =>
-                formatQuotaWithCurrency(reward.quota, {
-                  digitsLarge: 2,
-                  digitsSmall: 4,
-                  abbreviate: true,
-                  locale,
-                }),
-            },
-          ]}
-          emptyContent={t('No referral rewards')}
-        />
-      </div>
+      {row.order_type !== 'subscription' && (
+        <div className='space-y-2'>
+          <h3 className='font-medium'>
+            {t('Referral rewards (API invitation balance)')}
+          </h3>
+          <StaticDataTable
+            data={row.referral_rewards}
+            getRowKey={(reward) => reward.level}
+            columns={[
+              {
+                id: 'user',
+                header: t('User ID'),
+                cell: (reward) => fmt.number(reward.user_id),
+              },
+              {
+                id: 'level',
+                header: t('Reward level'),
+                cell: (reward) => fmt.number(reward.level),
+              },
+              {
+                id: 'rate',
+                header: t('Reward rate'),
+                cell: (reward) => fmt.rate(reward.rate * 100),
+              },
+              {
+                id: 'base',
+                header: t('Reward base (quota)'),
+                cell: (reward) => fmt.number(reward.base_quota),
+              },
+              {
+                id: 'quota',
+                header: t('Reward amount'),
+                cell: (reward) =>
+                  formatQuotaWithCurrency(reward.quota, {
+                    digitsLarge: 2,
+                    digitsSmall: 4,
+                    abbreviate: true,
+                    locale,
+                  }),
+              },
+            ]}
+            emptyContent={t('No referral rewards')}
+          />
+        </div>
+      )}
       <div className='space-y-2'>
         <h3 className='font-medium'>{t('Agent cash commissions')}</h3>
         <StaticDataTable

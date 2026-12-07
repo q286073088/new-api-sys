@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -18,6 +19,7 @@ import (
 // Dates on planned rewards are intentionally zero. Both waiting periods start
 // at confirmation, while the signed preview freezes the calculation inputs.
 type CommissionBackfillPreview struct {
+	OrderType         string                   `json:"order_type"`
 	TopUpID           int                      `json:"top_up_id"`
 	TradeNo           string                   `json:"trade_no"`
 	UserID            int                      `json:"user_id"`
@@ -57,21 +59,135 @@ func PreviewCommissionBackfill(tradeNo string, actorID int) (*CommissionBackfill
 	}
 	var preview *CommissionBackfillPreview
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		var err error
 		var order TopUp
 		if err := tx.Where("trade_no = ?", tradeNo).First(&order).Error; err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			var subscription SubscriptionOrder
+			if subscriptionErr := tx.Where("trade_no = ?", tradeNo).First(&subscription).Error; subscriptionErr != nil {
+				if errors.Is(subscriptionErr, gorm.ErrRecordNotFound) {
+					return err
+				}
+				return subscriptionErr
+			}
+			preview, err = subscriptionBackfillWithoutTopUp(tx, &subscription)
 			return err
 		}
-		var err error
 		preview, err = commissionBackfillPreview(tx, &order, actorID)
 		return err
 	})
 	return preview, err
 }
 
+func subscriptionBackfillWithoutTopUp(tx *gorm.DB, order *SubscriptionOrder) (*CommissionBackfillPreview, error) {
+	referral, agents := setting.GetReferralSetting(), setting.GetAgentSetting()
+	provider := order.PaymentProvider
+	if provider == "" {
+		provider = order.PaymentMethod
+	}
+	p := &CommissionBackfillPreview{
+		OrderType: "subscription", TradeNo: order.TradeNo, UserID: order.UserId,
+		OrderStatus: order.Status, CompleteTime: order.CompleteTime,
+		ReferralEnabled: referral.Enabled, AgentEnabled: agents.Enabled,
+		ReferralDelayDays: referral.DelayDays, AgentDelayDays: agents.DelayDays,
+		Path: []agentPathNode{}, ReferralRewards: []ReferralReward{}, AgentCommissions: []AgentCommission{},
+	}
+	var source User
+	if err := tx.Select("id", "username").First(&source, order.UserId).Error; err != nil {
+		return nil, err
+	}
+	p.Username = source.Username
+	switch {
+	case order.Status != common.TopUpStatusSuccess:
+		p.BlockedReason = "order_not_success"
+	case provider == PaymentProviderBalance:
+		p.BlockedReason = "balance_transfer"
+	default:
+		p.BlockedReason = "missing_topup_snapshot"
+	}
+	return p, nil
+}
+
+func subscriptionReceiptPayment(order *SubscriptionOrder) (string, int64, string) {
+	provider := order.PaymentProvider
+	if provider == "" {
+		provider = order.PaymentMethod
+	}
+	switch provider {
+	case PaymentProviderEpay, "alipay", "wxpay", "qqpay":
+		var receipt struct {
+			Money string `json:"money"`
+		}
+		if order.ProviderPayload != "" && common.UnmarshalJsonStr(order.ProviderPayload, &receipt) == nil && receipt.Money != "" {
+			payment, err := VerifiedTopUpPayment("CNY", receipt.Money)
+			if err == nil {
+				return "CNY", payment.PaidAmount, "subscription_receipt"
+			}
+			return "CNY", 0, ""
+		}
+		if order.ProviderPayload != "" {
+			return "CNY", 0, ""
+		}
+		if !math.IsNaN(order.Money) && !math.IsInf(order.Money, 0) {
+			amount := decimal.NewFromFloat(order.Money)
+			if amount.IsPositive() && amount.Equal(amount.Truncate(2)) && amount.LessThanOrEqual(decimal.NewFromInt(MaxAgentCents).Div(decimal.NewFromInt(100))) {
+				return "CNY", amount.Mul(decimal.NewFromInt(100)).IntPart(), "legacy_epay"
+			}
+		}
+	case PaymentProviderStripe:
+		var receipt struct {
+			AmountTotal string `json:"amount_total"`
+			Currency    string `json:"currency"`
+		}
+		if common.UnmarshalJsonStr(order.ProviderPayload, &receipt) == nil {
+			currency := strings.ToUpper(strings.TrimSpace(receipt.Currency))
+			amount, err := strconv.ParseInt(receipt.AmountTotal, 10, 64)
+			if currency == "CNY" && err == nil && amount >= 0 {
+				return currency, amount, "subscription_receipt"
+			}
+			return currency, 0, ""
+		}
+	case PaymentProviderCreem:
+		var receipt struct {
+			Object struct {
+				Order struct {
+					AmountPaid int64  `json:"amount_paid"`
+					Currency   string `json:"currency"`
+				} `json:"order"`
+			} `json:"object"`
+		}
+		if common.UnmarshalJsonStr(order.ProviderPayload, &receipt) == nil {
+			currency := strings.ToUpper(strings.TrimSpace(receipt.Object.Order.Currency))
+			if currency == "CNY" && receipt.Object.Order.AmountPaid >= 0 {
+				return currency, receipt.Object.Order.AmountPaid, "subscription_receipt"
+			}
+			return currency, 0, ""
+		}
+	case PaymentProviderWaffoPancake:
+		var receipt struct {
+			Data struct {
+				Currency string `json:"currency"`
+				Amount   string `json:"amount"`
+			} `json:"data"`
+		}
+		if common.UnmarshalJsonStr(order.ProviderPayload, &receipt) == nil {
+			currency := strings.ToUpper(strings.TrimSpace(receipt.Data.Currency))
+			payment, err := VerifiedTopUpPayment(currency, receipt.Data.Amount)
+			if err == nil && currency == "CNY" {
+				return currency, payment.PaidAmount, "subscription_receipt"
+			}
+			return currency, 0, ""
+		}
+	}
+	return "", 0, ""
+}
+
 func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*CommissionBackfillPreview, error) {
 	referral, agents := setting.GetReferralSetting(), setting.GetAgentSetting()
 	p := &CommissionBackfillPreview{
-		TopUpID: order.Id, TradeNo: order.TradeNo, UserID: order.UserId,
+		OrderType: "topup", TopUpID: order.Id, TradeNo: order.TradeNo, UserID: order.UserId,
 		OrderStatus: order.Status, CompleteTime: order.CompleteTime,
 		ReferralEnabled: referral.Enabled, AgentEnabled: agents.Enabled,
 		ReferralDelayDays: referral.DelayDays, AgentDelayDays: agents.DelayDays,
@@ -92,6 +208,20 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
+	var subscriptionOrder *SubscriptionOrder
+	var subscription SubscriptionOrder
+	if err := tx.Where("trade_no = ?", order.TradeNo).First(&subscription).Error; err == nil {
+		if subscription.UserId != order.UserId {
+			p.BlockedReason = "order_mismatch"
+			return p, nil
+		}
+		subscriptionOrder = &subscription
+		p.OrderType = "subscription"
+		p.OrderStatus = subscription.Status
+		p.CompleteTime = subscription.CompleteTime
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
 	var source User
 	if err := tx.Select("id", "username").First(&source, order.UserId).Error; err != nil {
 		return nil, err
@@ -101,11 +231,16 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 		p.Path = path
 	}
 	provider := order.PaymentProvider
-	if provider == "" {
+	if subscriptionOrder != nil {
+		provider = subscriptionOrder.PaymentProvider
+		if provider == "" {
+			provider = subscriptionOrder.PaymentMethod
+		}
+	} else if provider == "" {
 		provider = order.PaymentMethod
 	}
 	switch {
-	case order.Status != common.TopUpStatusSuccess:
+	case order.Status != common.TopUpStatusSuccess || subscriptionOrder != nil && subscriptionOrder.Status != common.TopUpStatusSuccess:
 		p.BlockedReason = "order_not_success"
 	case order.IsGift:
 		p.BlockedReason = "gift"
@@ -118,13 +253,6 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 		return p, nil
 	}
 	var count int64
-	if err := tx.Model(&SubscriptionOrder{}).Where("trade_no = ?", order.TradeNo).Count(&count).Error; err != nil {
-		return nil, err
-	}
-	if count > 0 {
-		p.BlockedReason = "subscription"
-		return p, nil
-	}
 	switch provider {
 	case PaymentProviderEpay, PaymentProviderAdmin, PaymentProviderStripe, PaymentProviderCreem,
 		PaymentProviderWaffo, PaymentProviderWaffoPancake, PaymentProviderAlipayOfficial, PaymentProviderAlipayAIWeb, PaymentProviderWechatOfficial:
@@ -151,13 +279,25 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 			return p, nil
 		}
 	}
-	// Only exact cash receipts qualify. Historical Epay always used CNY Money;
-	// a new snapshot explicitly lacking verified payment must not use that fallback.
+	// Exact CNY cash receipts qualify. Subscription receipts are reconstructed
+	// only from their verified provider payload when no payment snapshot exists.
 	currency := strings.ToUpper(strings.TrimSpace(order.PaymentCurrency))
-	if currency == "CNY" && order.PaidAmountCents != nil {
+	if subscriptionOrder != nil {
+		if currency == "CNY" && order.PaidAmountCents != nil {
+			p.PaidCents, p.PaidSource = *order.PaidAmountCents, "verified_payment"
+		} else if currency == "" && order.PaidAmountCents == nil {
+			if err := tx.Model(&AgentOrderSnapshot{}).Where("top_up_id = ?", order.Id).Count(&count).Error; err != nil {
+				return nil, err
+			}
+			if count == 0 {
+				currency, p.PaidCents, p.PaidSource = subscriptionReceiptPayment(subscriptionOrder)
+			}
+		}
+	} else if currency == "CNY" && order.PaidAmountCents != nil {
 		p.PaidCents, p.PaidSource = *order.PaidAmountCents, "verified_payment"
 	} else if (currency == "" || currency == "CNY") && provider == PaymentProviderAdmin && order.PaidAmountCents == nil && order.InvoiceAmountCents != nil {
 		p.PaidCents, p.PaidSource = *order.InvoiceAmountCents, "manual_receipt"
+		currency = "CNY"
 	} else if currency == "" && order.PaidAmountCents == nil && (order.PaymentProvider == PaymentProviderEpay || order.PaymentProvider == "" && (provider == "alipay" || provider == "wxpay" || provider == "qqpay")) {
 		if err := tx.Model(&AgentOrderSnapshot{}).Where("top_up_id = ?", order.Id).Count(&count).Error; err != nil {
 			return nil, err
@@ -165,7 +305,7 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 		if count == 0 && !math.IsNaN(order.Money) && !math.IsInf(order.Money, 0) {
 			amount := decimal.NewFromFloat(order.Money)
 			if amount.IsPositive() && amount.Equal(amount.Truncate(2)) && amount.LessThanOrEqual(decimal.NewFromInt(MaxAgentCents).Div(decimal.NewFromInt(100))) {
-				p.PaidCents, p.PaidSource = amount.Mul(decimal.NewFromInt(100)).IntPart(), "legacy_epay"
+				p.PaidCents, p.PaidSource, currency = amount.Mul(decimal.NewFromInt(100)).IntPart(), "legacy_epay", "CNY"
 			}
 		}
 	} else if currency == "" && order.PaidAmountCents == nil && IsOfficialPaymentProvider(provider) {
@@ -177,23 +317,24 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 			err := tx.Where("trade_no = ? AND provider = ? AND kind = ? AND status = ?", order.TradeNo, provider, "topup", common.TopUpStatusSuccess).First(&official).Error
 			if err == nil {
 				if strings.EqualFold(strings.TrimSpace(official.Currency), "CNY") && official.TotalCents > 0 && official.TotalCents <= MaxAgentCents {
-					p.PaidCents, p.PaidSource = official.TotalCents, "verified_payment"
+					p.PaidCents, p.PaidSource, currency = official.TotalCents, "verified_payment", "CNY"
 				}
 			} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil, err
 			} else if order.InvoiceAmountCents != nil && *order.InvoiceAmountCents > 0 && *order.InvoiceAmountCents <= MaxAgentCents {
-				p.PaidCents, p.PaidSource = *order.InvoiceAmountCents, "verified_payment"
+				p.PaidCents, p.PaidSource, currency = *order.InvoiceAmountCents, "verified_payment", "CNY"
 			}
 		}
 	}
-	if p.PaidCents <= 0 || p.PaidCents > MaxAgentCents {
+	p.Currency = currency
+	if currency != "CNY" || p.PaidCents <= 0 || p.PaidCents > MaxAgentCents {
 		p.BlockedReason = "unverified_cny_payment"
 		return p, nil
 	}
 	p.Currency = "CNY"
-	if order.ReferralBaseQuota != nil {
+	if subscriptionOrder == nil && order.ReferralBaseQuota != nil {
 		p.BaseQuota, p.BaseSource = *order.ReferralBaseQuota, "order_snapshot"
-	} else {
+	} else if subscriptionOrder == nil {
 		// Referral bases use only the recharge price, never the agent cash multiplier.
 		quote, err := quoteAgentCashConversion(p.PaidCents, setting.AgentBalanceTransferDefaultRateBPS)
 		if err != nil {
@@ -203,7 +344,7 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 		p.BaseQuota, p.BaseSource = quote.Quota, "current_base_price"
 		p.BasePrice, p.QuotaPerUnit = quote.BasePrice, quote.QuotaPerUnit
 	}
-	if p.BaseQuota <= 0 || p.BaseQuota > common.MaxWalletQuota {
+	if subscriptionOrder == nil && (p.BaseQuota <= 0 || p.BaseQuota > common.MaxWalletQuota) {
 		p.BlockedReason = "invalid_base"
 		return p, nil
 	}
@@ -212,7 +353,7 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 		return nil, err
 	}
 	p.Path = path
-	if referral.Enabled {
+	if subscriptionOrder == nil && referral.Enabled {
 		for i, rate := range []float64{referral.Level1Percent, referral.Level2Percent} {
 			if i >= len(path) {
 				break
@@ -246,12 +387,13 @@ func commissionBackfillPreview(tx *gorm.DB, order *TopUp, actorID int) (*Commiss
 	// Bind every order field, calculation setting, and recipient to this actor.
 	// Recalculation at confirmation rejects changed relationships or settings.
 	payload, err := common.Marshal(struct {
-		Order    *TopUp
-		Preview  *CommissionBackfillPreview
-		Referral setting.ReferralSetting
-		Agents   setting.AgentSetting
-		ActorID  int
-	}{order, p, referral, agents, actorID})
+		Order        *TopUp
+		Subscription *SubscriptionOrder
+		Preview      *CommissionBackfillPreview
+		Referral     setting.ReferralSetting
+		Agents       setting.AgentSetting
+		ActorID      int
+	}{order, subscriptionOrder, p, referral, agents, actorID})
 	if err != nil {
 		return nil, err
 	}

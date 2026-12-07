@@ -236,6 +236,18 @@ func CompleteOfficialPayment(receipt OfficialPaymentReceipt, callerIP string) er
 			if subscriptionOrder.PaymentProvider != order.Provider || subscriptionOrder.Status != common.TopUpStatusPending {
 				return ErrPaymentMethodMismatch
 			}
+			subscriptionOrder.Status, subscriptionOrder.CompleteTime = common.TopUpStatusSuccess, common.GetTimestamp()
+			topUp, err := upsertSubscriptionTopUpTx(tx, &subscriptionOrder, receipt.Payment)
+			if err != nil {
+				return err
+			}
+			topUp.InvoiceAmountCents = &order.TotalCents
+			if err := tx.Save(topUp).Error; err != nil {
+				return err
+			}
+			if err := lockAgentFinance(tx); err != nil {
+				return err
+			}
 			var user User
 			if err := lockForUpdate(tx).Select("id").Where("id = ?", order.UserID).First(&user).Error; err != nil {
 				return err
@@ -249,13 +261,10 @@ func CompleteOfficialPayment(receipt OfficialPaymentReceipt, callerIP string) er
 				return err
 			}
 			groupChanged = sub.PrevUserGroup != ""
-			if err := tx.Create(&TopUp{UserId: order.UserID, Money: float64(order.TotalCents) / 100, TradeNo: order.TradeNo,
-				PaymentMethod: order.Provider, PaymentProvider: order.Provider, Status: common.TopUpStatusSuccess,
-				CreateTime: order.CreatedAt, CompleteTime: common.GetTimestamp(), InvoiceAmountCents: &order.TotalCents}).Error; err != nil {
+			if err := tx.Save(&subscriptionOrder).Error; err != nil {
 				return err
 			}
-			subscriptionOrder.Status, subscriptionOrder.CompleteTime = common.TopUpStatusSuccess, common.GetTimestamp()
-			if err := tx.Save(&subscriptionOrder).Error; err != nil {
+			if err := snapshotAgentCommissions(tx, topUp); err != nil {
 				return err
 			}
 		}

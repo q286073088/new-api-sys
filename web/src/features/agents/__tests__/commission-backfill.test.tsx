@@ -30,6 +30,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { CommissionBackfillPanel } from '../components/commission-backfill-panel'
 
 const previewSnapshot: CommissionBackfillPreview = {
+  order_type: 'topup',
   top_up_id: 125,
   trade_no: 'BACKFILL-125',
   user_id: 42,
@@ -153,6 +154,36 @@ function renderPanel() {
     </QueryClientProvider>
   )
 }
+
+it('shows subscription commissions without referral rewards', async () => {
+  backfillPreview = {
+    ...previewSnapshot,
+    order_type: 'subscription',
+    base_quota: 0,
+    base_source: '',
+    referral_rewards: [],
+  }
+  const user = userEvent.setup()
+  renderPanel()
+  await screen.findByRole('table')
+  await user.type(
+    screen.getByLabelText('Trade number'),
+    previewSnapshot.trade_no
+  )
+  await user.click(screen.getByRole('button', { name: 'Preview backfill' }))
+
+  const preview = await screen.findByRole('region', {
+    name: 'Commission preview',
+  })
+  expect(within(preview).getByText('Order type')).toBeVisible()
+  expect(within(preview).getByText('Subscription order')).toBeVisible()
+  expect(
+    within(preview).queryByText('Referral rewards (API invitation balance)')
+  ).not.toBeInTheDocument()
+  expect(
+    within(preview).getByRole('heading', { name: 'Agent cash commissions' })
+  ).toBeVisible()
+})
 
 it('does not allow confirmation before a successful preview', async () => {
   const user = userEvent.setup()
