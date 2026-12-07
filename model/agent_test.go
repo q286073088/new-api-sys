@@ -767,6 +767,228 @@ func TestCommissionBackfillDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestSubscriptionAgentCommissionDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupAgentDatabase(t, dialect)
+			agent := User{Username: "subscription-agent", AffCode: "subscription-agent", Status: common.UserStatusEnabled}
+			require.NoError(t, DB.Create(&agent).Error)
+			level := AgentLevel{Name: "subscription-level", RateBPS: 1000, Enabled: true}
+			require.NoError(t, SaveAgentLevel(&level, 1))
+			require.NoError(t, SaveAgentMember(&AgentMember{UserID: agent.Id, LevelID: level.ID, Enabled: true}, 1))
+
+			plan := SubscriptionPlan{
+				Title: "Commission Subscription", PriceAmount: 12.34, Currency: "CNY",
+				DurationUnit: SubscriptionDurationMonth, DurationValue: 1,
+				TotalAmount: 10000, Enabled: true,
+			}
+			require.NoError(t, DB.Create(&plan).Error)
+
+			currentBuyer := User{Username: "subscription-current-buyer", AffCode: "subscription-current-buyer", InviterId: agent.Id, Status: common.UserStatusEnabled}
+			require.NoError(t, DB.Create(&currentBuyer).Error)
+			currentOrder := SubscriptionOrder{
+				UserId: currentBuyer.Id, PlanId: plan.Id, Money: 12.34, TradeNo: "subscription-current-cash",
+				PaymentMethod: "alipay", PaymentProvider: PaymentProviderEpay,
+				Status: common.TopUpStatusPending, CreateTime: common.GetTimestamp(),
+			}
+			require.NoError(t, DB.Create(&currentOrder).Error)
+			receipt := &TopUpPayment{Currency: "CNY", PaidAmount: 1234}
+			require.NoError(t, CompleteSubscriptionOrder(currentOrder.TradeNo, "", PaymentProviderEpay, "alipay", receipt))
+			var currentTopUp TopUp
+			require.NoError(t, DB.Where("trade_no = ?", currentOrder.TradeNo).First(&currentTopUp).Error)
+			assert.Equal(t, PaymentProviderEpay, currentTopUp.PaymentProvider)
+			assert.Equal(t, "CNY", currentTopUp.PaymentCurrency)
+			require.NotNil(t, currentTopUp.PaidAmountCents)
+			assert.EqualValues(t, 1234, *currentTopUp.PaidAmountCents)
+			var currentCommissions []AgentCommission
+			require.NoError(t, DB.Where("top_up_id = ?", currentTopUp.Id).Find(&currentCommissions).Error)
+			require.Len(t, currentCommissions, 1)
+			assert.Equal(t, agent.Id, currentCommissions[0].UserID)
+			assert.EqualValues(t, 123, currentCommissions[0].AmountCents)
+			assert.Equal(t, currentOrder.TradeNo, currentCommissions[0].TradeNo)
+			assert.Equal(t, "pending", currentCommissions[0].Status)
+			require.NoError(t, CompleteSubscriptionOrder(currentOrder.TradeNo, "", PaymentProviderEpay, "alipay", &TopUpPayment{Currency: "CNY", PaidAmount: 99999}))
+			require.NoError(t, DB.Where("top_up_id = ?", currentTopUp.Id).Find(&currentCommissions).Error)
+			assert.Len(t, currentCommissions, 1, "duplicate provider callbacks must not duplicate commissions")
+			assert.EqualValues(t, 1234, *GetTopUpByTradeNo(currentOrder.TradeNo).PaidAmountCents)
+
+			lateBuyer := User{Username: "subscription-late-buyer", AffCode: "subscription-late-buyer", Status: common.UserStatusEnabled}
+			require.NoError(t, DB.Create(&lateBuyer).Error)
+			lateOrder := SubscriptionOrder{
+				UserId: lateBuyer.Id, PlanId: plan.Id, Money: 50, TradeNo: "subscription-late-cash",
+				PaymentMethod: "alipay", PaymentProvider: PaymentProviderEpay,
+				Status: common.TopUpStatusPending, CreateTime: common.GetTimestamp(),
+			}
+			require.NoError(t, DB.Create(&lateOrder).Error)
+			require.NoError(t, CompleteSubscriptionOrder(lateOrder.TradeNo, "", PaymentProviderEpay, "alipay", &TopUpPayment{Currency: "CNY", PaidAmount: 5000}))
+			lateTopUp := GetTopUpByTradeNo(lateOrder.TradeNo)
+			require.NotNil(t, lateTopUp)
+			require.NoError(t, DB.Transaction(func(tx *gorm.DB) error { return SetUserInviter(tx, lateBuyer.Id, agent.Id) }))
+			preview, err := PreviewCommissionBackfill(lateOrder.TradeNo, 7)
+			require.NoError(t, err)
+			require.True(t, preview.Eligible, preview.BlockedReason)
+			assert.Equal(t, "subscription", preview.OrderType)
+			assert.Zero(t, preview.BaseQuota, "subscriptions do not use top-up referral reward bases")
+			assert.Empty(t, preview.ReferralRewards, "subscription backfill only creates agent cash commissions")
+			require.Len(t, preview.AgentCommissions, 1)
+			assert.Equal(t, agent.Id, preview.AgentCommissions[0].UserID)
+			assert.EqualValues(t, 500, preview.AgentCommissions[0].AmountCents)
+			require.NoError(t, BackfillOrderCommissions(CommissionBackfillRequest{
+				TradeNo: lateOrder.TradeNo, PreviewHash: preview.PreviewHash, Reason: "补发订阅现金佣金",
+			}, 7))
+			var backfilled []AgentCommission
+			require.NoError(t, DB.Where("top_up_id = ?", lateTopUp.Id).Find(&backfilled).Error)
+			require.Len(t, backfilled, 1)
+			assert.EqualValues(t, 500, backfilled[0].AmountCents)
+			var referralRewards int64
+			require.NoError(t, DB.Model(&ReferralReward{}).Where("top_up_id = ?", lateTopUp.Id).Count(&referralRewards).Error)
+			assert.Zero(t, referralRewards)
+
+			balanceBuyer := User{Username: "subscription-balance-buyer", AffCode: "subscription-balance-buyer", InviterId: agent.Id, Quota: 5000, Status: common.UserStatusEnabled}
+			require.NoError(t, DB.Create(&balanceBuyer).Error)
+			balancePlan := SubscriptionPlan{
+				Title: "Balance Subscription", PriceAmount: 1.25, Currency: "CNY",
+				DurationUnit: SubscriptionDurationMonth, DurationValue: 1,
+				TotalAmount: 1000, Enabled: true,
+			}
+			require.NoError(t, DB.Create(&balancePlan).Error)
+			require.NoError(t, PurchaseSubscriptionWithBalance(balanceBuyer.Id, balancePlan.Id))
+			var balanceOrder SubscriptionOrder
+			require.NoError(t, DB.Where("user_id = ? AND payment_provider = ?", balanceBuyer.Id, PaymentProviderBalance).First(&balanceOrder).Error)
+			assert.Nil(t, GetTopUpByTradeNo(balanceOrder.TradeNo))
+			balancePreview, err := PreviewCommissionBackfill(balanceOrder.TradeNo, 7)
+			require.NoError(t, err)
+			assert.Equal(t, "balance_transfer", balancePreview.BlockedReason)
+			assert.False(t, balancePreview.Eligible)
+			var balanceCommissionCount int64
+			require.NoError(t, DB.Model(&AgentCommission{}).Where("trade_no = ?", balanceOrder.TradeNo).Count(&balanceCommissionCount).Error)
+			assert.Zero(t, balanceCommissionCount)
+
+			officialBuyer := User{Username: "subscription-official-buyer", AffCode: "subscription-official-buyer", InviterId: agent.Id, Status: common.UserStatusEnabled}
+			require.NoError(t, DB.Create(&officialBuyer).Error)
+			officialOrder := OfficialPaymentOrder{
+				TradeNo: "subscription-official-cash", UserID: officialBuyer.Id, Provider: PaymentProviderAlipayOfficial,
+				ConfigVersion: 1, Kind: "subscription", PlanID: plan.Id, TotalCents: 8888,
+				Currency: "CNY", AppID: "test-app", MerchantID: "test-merchant",
+				Status: common.TopUpStatusPending, CreatedAt: common.GetTimestamp(), ExpiresAt: common.GetTimestamp() + 3600,
+			}
+			require.NoError(t, CreateOfficialPaymentOrder(&officialOrder))
+			require.NoError(t, CompleteOfficialPayment(OfficialPaymentReceipt{
+				Provider: officialOrder.Provider, ConfigVersion: officialOrder.ConfigVersion,
+				TradeNo: officialOrder.TradeNo, PlatformTradeNo: "official-platform-trade",
+				AppID: officialOrder.AppID, MerchantID: officialOrder.MerchantID,
+				Currency: "CNY", TotalCents: officialOrder.TotalCents,
+				Payment: &TopUpPayment{Currency: "CNY", PaidAmount: 7700},
+			}, ""))
+			officialTopUp := GetTopUpByTradeNo(officialOrder.TradeNo)
+			require.NotNil(t, officialTopUp)
+			require.NotNil(t, officialTopUp.PaidAmountCents)
+			assert.EqualValues(t, 7700, *officialTopUp.PaidAmountCents, "commission uses verified payer cash, not checkout total")
+			var officialCommissions []AgentCommission
+			require.NoError(t, DB.Where("top_up_id = ?", officialTopUp.Id).Find(&officialCommissions).Error)
+			require.Len(t, officialCommissions, 1)
+			assert.EqualValues(t, 770, officialCommissions[0].AmountCents)
+		})
+	}
+}
+
+func TestSubscriptionCommissionBackfillLegacyReceiptMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			setupAgentDatabase(t, dialect)
+			agent := User{Username: "legacy-subscription-agent", AffCode: "legacy-subscription-agent", Status: common.UserStatusEnabled}
+			require.NoError(t, DB.Create(&agent).Error)
+			level := AgentLevel{Name: "legacy-subscription-level", RateBPS: 1000, Enabled: true}
+			require.NoError(t, SaveAgentLevel(&level, 1))
+			require.NoError(t, SaveAgentMember(&AgentMember{UserID: agent.Id, LevelID: level.ID, Enabled: true}, 1))
+			buyer := User{Username: "legacy-subscription-buyer", AffCode: "legacy-subscription-buyer", Status: common.UserStatusEnabled}
+			require.NoError(t, DB.Create(&buyer).Error)
+
+			stripePayload, err := common.Marshal(map[string]any{"amount_total": "8990", "currency": "cny"})
+			require.NoError(t, err)
+			creemPayload, err := common.Marshal(map[string]any{"object": map[string]any{"order": map[string]any{"amount_paid": 8990, "currency": "CNY"}}})
+			require.NoError(t, err)
+			pancakePayload, err := common.Marshal(map[string]any{"data": map[string]any{"amount": "89.90", "currency": "CNY"}})
+			require.NoError(t, err)
+			cases := []struct {
+				provider string
+				method   string
+				payload  string
+				paid     int64
+				source   string
+			}{
+				{provider: PaymentProviderEpay, method: "alipay", payload: common.GetJsonString(map[string]any{"Money": "89.90"}), paid: 8990, source: "subscription_receipt"},
+				{provider: PaymentProviderStripe, payload: string(stripePayload), paid: 8990, source: "subscription_receipt"},
+				{provider: PaymentProviderCreem, payload: string(creemPayload), paid: 8990, source: "subscription_receipt"},
+				{provider: PaymentProviderWaffoPancake, payload: string(pancakePayload), paid: 8990, source: "subscription_receipt"},
+				{provider: PaymentProviderEpay, method: "alipay", paid: 9999, source: "legacy_epay"},
+			}
+			for i, tc := range cases {
+				tradeNo := fmt.Sprintf("legacy-subscription-%d", i)
+				completedAt := common.GetTimestamp() - int64(i+1)*86400
+				subscription := SubscriptionOrder{
+					UserId: buyer.Id, Money: 99.99, TradeNo: tradeNo,
+					PaymentMethod: tc.method, PaymentProvider: tc.provider,
+					Status: common.TopUpStatusSuccess, CreateTime: completedAt - 60,
+					CompleteTime: completedAt, ProviderPayload: tc.payload,
+				}
+				require.NoError(t, DB.Create(&subscription).Error)
+				topUp := TopUp{
+					UserId: buyer.Id, Money: 99.99, TradeNo: tradeNo,
+					PaymentMethod: tc.method, Status: common.TopUpStatusSuccess,
+					CreateTime: completedAt - 60, CompleteTime: completedAt,
+				}
+				require.NoError(t, DB.Create(&topUp).Error)
+			}
+			require.NoError(t, DB.Transaction(func(tx *gorm.DB) error { return SetUserInviter(tx, buyer.Id, agent.Id) }))
+
+			for i, tc := range cases {
+				tradeNo := fmt.Sprintf("legacy-subscription-%d", i)
+				preview, err := PreviewCommissionBackfill(tradeNo, 9)
+				require.NoError(t, err)
+				require.True(t, preview.Eligible, preview.BlockedReason)
+				assert.Equal(t, "subscription", preview.OrderType)
+				assert.Equal(t, tc.paid, preview.PaidCents)
+				assert.Equal(t, tc.source, preview.PaidSource)
+				assert.Empty(t, preview.ReferralRewards)
+				require.Len(t, preview.AgentCommissions, 1)
+				assert.EqualValues(t, tc.paid/10, preview.AgentCommissions[0].AmountCents)
+			}
+
+			foreignPayload, err := common.Marshal(map[string]any{"amount_total": "8990", "currency": "usd"})
+			require.NoError(t, err)
+			foreign := SubscriptionOrder{
+				UserId: buyer.Id, Money: 99.99, TradeNo: "legacy-subscription-foreign",
+				PaymentProvider: PaymentProviderStripe, Status: common.TopUpStatusSuccess,
+				CompleteTime: common.GetTimestamp(), ProviderPayload: string(foreignPayload),
+			}
+			require.NoError(t, DB.Create(&foreign).Error)
+			foreignTopUp := TopUp{UserId: buyer.Id, Money: 99.99, TradeNo: foreign.TradeNo, Status: common.TopUpStatusSuccess, CompleteTime: foreign.CompleteTime}
+			require.NoError(t, DB.Create(&foreignTopUp).Error)
+			foreignPreview, err := PreviewCommissionBackfill(foreign.TradeNo, 9)
+			require.NoError(t, err)
+			assert.Equal(t, "unverified_cny_payment", foreignPreview.BlockedReason)
+			assert.False(t, foreignPreview.Eligible)
+
+			invoiceCents := int64(9999)
+			official := SubscriptionOrder{
+				UserId: buyer.Id, Money: 99.99, TradeNo: "legacy-subscription-official",
+				PaymentProvider: PaymentProviderAlipayOfficial, Status: common.TopUpStatusSuccess,
+				CompleteTime: common.GetTimestamp(),
+			}
+			require.NoError(t, DB.Create(&official).Error)
+			invoiceOnlyTopUp := TopUp{
+				UserId: buyer.Id, Money: 99.99, TradeNo: official.TradeNo, Status: common.TopUpStatusSuccess,
+				CompleteTime: official.CompleteTime, InvoiceAmountCents: &invoiceCents,
+			}
+			require.NoError(t, DB.Create(&invoiceOnlyTopUp).Error)
+			invoiceOnlyPreview, err := PreviewCommissionBackfill(official.TradeNo, 9)
+			require.NoError(t, err)
+			assert.Equal(t, "unverified_cny_payment", invoiceOnlyPreview.BlockedReason, "invoice total must not be treated as actual payer cash")
+		})
+	}
+}
+
 func TestCommissionBackfillLegacyUpgrade(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
@@ -850,9 +1072,6 @@ func TestCommissionBackfillEligibilityAndStalePreview(t *testing.T) {
 		{name: "unverified", change: func(o *TopUp) { o.PaymentProvider = PaymentProviderCreem; o.PaidAmountCents = nil }, blocked: "unverified_cny_payment"},
 		{name: "explicit-zero", change: func(o *TopUp) { v := int64(0); o.PaidAmountCents = &v }, blocked: "unverified_cny_payment"},
 		{name: "zero-base", change: func(o *TopUp) { v := 0; o.ReferralBaseQuota = &v }, blocked: "invalid_base"},
-		{name: "subscription", prepare: func(o TopUp) {
-			require.NoError(t, DB.Create(&SubscriptionOrder{TradeNo: o.TradeNo, UserId: buyer}).Error)
-		}, blocked: "subscription"},
 		{name: "cancelled-referral", prepare: func(o TopUp) {
 			require.NoError(t, DB.Create(&ReferralReward{TopUpID: o.Id, UserID: ids[0], Level: 1, Status: ReferralRewardCancelled}).Error)
 		}, blocked: "already_rewarded"},

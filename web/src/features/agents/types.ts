@@ -179,6 +179,7 @@ export interface BackfillRecord {
   created_at: number
 }
 export interface CommissionBackfillPreview {
+  order_type: 'topup' | 'subscription'
   top_up_id: number
   trade_no: string
   user_id: number
@@ -187,7 +188,12 @@ export interface CommissionBackfillPreview {
   complete_time: number
   paid_cents: number
   currency: string
-  paid_source: 'verified_payment' | 'legacy_epay' | 'manual_receipt' | ''
+  paid_source:
+    | 'verified_payment'
+    | 'legacy_epay'
+    | 'manual_receipt'
+    | 'subscription_receipt'
+    | ''
   base_quota: number
   base_source: 'order_snapshot' | 'current_base_price' | ''
   base_price: string
@@ -212,6 +218,8 @@ export interface CommissionBackfillPreview {
     | 'gift'
     | 'balance_transfer'
     | 'subscription'
+    | 'missing_topup_snapshot'
+    | 'order_mismatch'
     | 'unsupported_order'
     | 'already_rewarded'
     | 'already_reversed'

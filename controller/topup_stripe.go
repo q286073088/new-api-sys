@@ -283,15 +283,22 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 		return errors.New("missing Stripe order reference")
 	}
 
+	paidAmount, paidErr := strconv.ParseInt(event.GetObjectValue("amount_total"), 10, 64)
+	if paidErr != nil || paidAmount < 0 {
+		logger.LogError(ctx, fmt.Sprintf("Stripe invalid payment amount trade_no=%s", referenceId))
+		return errors.New("invalid Stripe payment amount")
+	}
+	currency := strings.ToUpper(event.GetObjectValue("currency"))
+	payment := &model.TopUpPayment{PaidAmount: paidAmount, Currency: currency}
 	LockOrder(referenceId)
 	defer UnlockOrder(referenceId)
 	payload := map[string]any{
 		"customer":     customerId,
 		"amount_total": event.GetObjectValue("amount_total"),
-		"currency":     strings.ToUpper(event.GetObjectValue("currency")),
+		"currency":     currency,
 		"event_type":   string(event.Type),
 	}
-	if err := model.CompleteSubscriptionOrder(referenceId, common.GetJsonString(payload), model.PaymentProviderStripe, ""); err == nil {
+	if err := model.CompleteSubscriptionOrder(referenceId, common.GetJsonString(payload), model.PaymentProviderStripe, "", payment); err == nil {
 		logger.LogInfo(ctx, fmt.Sprintf("Stripe 订阅订单处理成功 trade_no=%s event_type=%s client_ip=%s", referenceId, string(event.Type), callerIp))
 		return nil
 	} else if err != nil && !errors.Is(err, model.ErrSubscriptionOrderNotFound) {
@@ -299,20 +306,18 @@ func fulfillOrder(ctx context.Context, event stripe.Event, referenceId string, c
 		return err
 	}
 
-	paidAmount, paidErr := strconv.ParseInt(event.GetObjectValue("amount_total"), 10, 64)
 	listAmount, listErr := strconv.ParseInt(event.GetObjectValue("amount_subtotal"), 10, 64)
-	if paidErr != nil || listErr != nil || paidAmount < 0 || listAmount <= 0 {
+	if listErr != nil || listAmount <= 0 {
 		logger.LogError(ctx, fmt.Sprintf("Stripe invalid payment amounts trade_no=%s", referenceId))
 		return errors.New("invalid Stripe payment amounts")
 	}
-	err := model.Recharge(referenceId, customerId, callerIp, &model.TopUpPayment{PaidAmount: paidAmount, ListAmount: listAmount, Currency: event.GetObjectValue("currency")})
+	err := model.Recharge(referenceId, customerId, callerIp, &model.TopUpPayment{PaidAmount: paidAmount, ListAmount: listAmount, Currency: currency})
 	if err != nil {
 		logger.LogError(ctx, fmt.Sprintf("Stripe 充值处理失败 trade_no=%s event_type=%s client_ip=%s error=%q", referenceId, string(event.Type), callerIp, err.Error()))
 		return err
 	}
 
 	total, _ := strconv.ParseFloat(event.GetObjectValue("amount_total"), 64)
-	currency := strings.ToUpper(event.GetObjectValue("currency"))
 	logger.LogInfo(ctx, fmt.Sprintf("Stripe 充值成功 trade_no=%s amount_total=%.2f currency=%s event_type=%s client_ip=%s", referenceId, total/100, currency, string(event.Type), callerIp))
 	return nil
 }
